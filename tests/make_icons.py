@@ -1,6 +1,6 @@
 """Packs company logos into assets/logos.bin and assets/logos.txt, each a small lossless WebP drawn for a dark background.
 Usage: make_icons.py <dashboard-icons checkout> <unpacked @iconify-json/logos> <2factorauth/twofactorauth checkout> <word list> <unpacked simple-icons>... (newest first)
-Sources, best first: tests/logos (see assets/LOGOS.txt), Dashboard Icons (Apache-2.0), SVG Logos (CC0), Simple Icons (CC0), 2FA Directory
+Sources, best first: tests/logos (see assets/LOGO-CREDITS.txt), Dashboard Icons (Apache-2.0), SVG Logos (CC0), Simple Icons (CC0), 2FA Directory
 (which also says which sites each belongs to). The word list is google-10000-english's 20k.txt. Drawn by Chrome, so gradients come out right.
 tests/logo_names.txt has the corrections kept by hand.
 Each line of logos.txt: where the picture starts, its length, the logo's name, then other names, "=names" that must be the whole title, and sites. A name with ~ isn't one people's titles are matched with."""

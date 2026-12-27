@@ -1,4 +1,4 @@
-//! Company logos, built in so nothing has to be fetched. See `assets/LOGOS.txt` for where they come from.
+//! Company logos, built in so nothing has to be fetched. See `assets/LOGO-CREDITS.txt` for where they come from.
 //! `assets/logos.txt` has a line per logo: where its picture (lossless WebP) lies, its name, its other names and its sites (tests/make_icons.py).
 
 use crate::{groups::COLOURS, signs};
