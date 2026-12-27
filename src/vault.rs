@@ -405,12 +405,12 @@ pub fn read(path: &Path) -> Result<Vec<u8>, OpenError> {
     patiently(|| fs::read(path)).map_err(|e| OpenError::Io(e.to_string()))
 }
 
-/// Writes beside the target, flushes, checks, then swaps it in: a crash leaves the old file or the new one,
-/// never half of one. Once this returns the new one survives the power going off.
+/// The fewest copies that are kept in a folder of someone's own.
+pub const SECOND_KEPT: usize = 5;
+
 /// Writes a copy named after its day to a folder of someone's own, and leaves only the newest of those there. Nothing else in
 /// it is touched.
-pub fn keep_in(folder: &Path, day: &str, bytes: &[u8]) -> Result<(), String> {
-    const KEPT: usize = 5;
+pub fn keep_in(folder: &Path, day: &str, bytes: &[u8], kept: usize) -> Result<(), String> {
     if !folder.is_dir() {
         return Err("The folder isn't there.".into());
     }
@@ -418,12 +418,14 @@ pub fn keep_in(folder: &Path, day: &str, bytes: &[u8]) -> Result<(), String> {
     let ours = |name: &str| name.strip_prefix("Stash copy ").and_then(|rest| rest.strip_suffix(".vault")).is_some_and(|day| day.len() == 10 && day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
     let mut all: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(file_name(p))).collect();
     all.sort();
-    for old in all.iter().rev().skip(KEPT) {
+    for old in all.iter().rev().skip(kept.max(SECOND_KEPT)) {
         let _ = fs::remove_file(old);
     }
     Ok(())
 }
 
+/// Writes beside the target, flushes, checks, then swaps it in: a crash leaves the old file or the new one,
+/// never half of one. Once this returns the new one survives the power going off.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     swap_in(path, bytes, true)
 }

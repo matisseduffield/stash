@@ -11,6 +11,30 @@ pub enum Sound {
     Wrong,
     Lock,
     Switch,
+    /// Something was saved, and something was taken away.
+    Done,
+    Gone,
+}
+
+/// How loud all of them are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Volume {
+    Quiet,
+    #[default]
+    Normal,
+    Loud,
+}
+
+impl Volume {
+    pub const ALL: [Self; 3] = [Self::Quiet, Self::Normal, Self::Loud];
+
+    fn times(self) -> f32 {
+        match self {
+            Self::Quiet => 0.45,
+            Self::Normal => 1.0,
+            Self::Loud => 1.9,
+        }
+    }
 }
 
 const RATE: usize = 44_100;
@@ -33,6 +57,8 @@ const OPEN: &[Note] = &[note(0.0, 659.3, 659.3, 0.15, 0.10), note(0.085, 987.8, 
 const WRONG: &[Note] = &[note(0.0, 208.0, 196.0, 0.26, 0.045), note(0.115, 185.0, 174.6, 0.26, 0.06)];
 const LOCK: &[Note] = &[note(0.0, 784.0, 784.0, 0.13, 0.06), note(0.075, 523.3, 523.3, 0.15, 0.10)];
 const SWITCH: &[Note] = &[note(0.0, 1250.0, 1050.0, 0.09, 0.010)];
+const DONE: &[Note] = &[note(0.0, 587.3, 587.3, 0.12, 0.05), note(0.06, 880.0, 880.0, 0.13, 0.09)];
+const GONE: &[Note] = &[note(0.0, 520.0, 300.0, 0.17, 0.045)];
 
 fn notes(which: Sound) -> &'static [Note] {
     match which {
@@ -41,10 +67,12 @@ fn notes(which: Sound) -> &'static [Note] {
         Sound::Wrong => WRONG,
         Sound::Lock => LOCK,
         Sound::Switch => SWITCH,
+        Sound::Done => DONE,
+        Sound::Gone => GONE,
     }
 }
 
-fn samples(which: Sound) -> Vec<i16> {
+fn samples(which: Sound, volume: Volume) -> Vec<i16> {
     let notes = notes(which);
     let long = notes.iter().map(|n| n.at + n.fades * 7.0).fold(0.0, f32::max);
     let mut out = vec![0.0f32; (long * RATE as f32) as usize];
@@ -61,14 +89,14 @@ fn samples(which: Sound) -> Vec<i16> {
     }
     let end = out.len();
     let tail = RATE / 200;
-    out.iter().enumerate().map(|(i, v)| (v * ((end - i) as f32 / tail as f32).min(1.0) * f32::from(i16::MAX)) as i16).collect()
+    out.iter().enumerate().map(|(i, v)| (v * volume.times() * ((end - i) as f32 / tail as f32).min(1.0) * f32::from(i16::MAX)) as i16).collect()
 }
 
 /// The sound as a whole WAV file.
-pub fn wav(which: Sound) -> &'static [u8] {
-    static MADE: [OnceLock<Vec<u8>>; 5] = [const { OnceLock::new() }; 5];
-    MADE[which as usize].get_or_init(|| {
-        let samples = samples(which);
+pub fn wav(which: Sound, volume: Volume) -> &'static [u8] {
+    static MADE: [[OnceLock<Vec<u8>>; 7]; 3] = [const { [const { OnceLock::new() }; 7] }; 3];
+    MADE[volume as usize][which as usize].get_or_init(|| {
+        let samples = samples(which, volume);
         let long = (samples.len() * 2) as u32;
         let rate = RATE as u32;
         let mut file = Vec::with_capacity(44 + samples.len() * 2);
@@ -97,13 +125,14 @@ mod tests {
 
     #[test]
     fn they_are_short_and_soft() {
-        for which in [Sound::Copy, Sound::Open, Sound::Wrong, Sound::Lock, Sound::Switch] {
-            let file = wav(which);
+        let all = [Sound::Copy, Sound::Open, Sound::Wrong, Sound::Lock, Sound::Switch, Sound::Done, Sound::Gone];
+        for (which, volume) in all.into_iter().flat_map(|which| Volume::ALL.map(|volume| (which, volume))) {
+            let file = wav(which, volume);
             assert_eq!(&file[..4], b"RIFF");
             assert_eq!(u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize + 8, file.len());
             let heard: Vec<i32> = file[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]).into()).collect();
             let loudest = heard.iter().map(|v| v.abs()).max().unwrap();
-            assert!((1500..12_000).contains(&loudest), "{which:?}: {loudest}");
+            assert!((700..20_000).contains(&loudest), "{which:?} {volume:?}: {loudest}");
             assert!(heard.len() < RATE * 13 / 10, "{which:?}");
             // It starts and ends at nothing, so it never clicks.
             assert!(heard[0].abs() < 50 && heard.last().unwrap().abs() < 50, "{which:?}");

@@ -317,7 +317,19 @@ impl App {
                 (format!("Also kept in {}", short(&file_name(folder), 30)), said, "Stop")
             }
         };
-        let pressed = card(ui, |ui| entry(ui, &title, &sub, End::Button(button)).clicked);
+        let pressed = card(ui, |ui| {
+            let pressed = settings::lined(ui, Some((Glyph::Folder, settings::SKY)), &title, &sub, End::Button(button)).clicked;
+            self.come_and_go(ui, "second kept", picked.is_some(), |app, ui| {
+                rule(ui);
+                const KEPT: [usize; 4] = [5, 10, 30, 60];
+                let at = (0..KEPT.len()).min_by_key(|i| KEPT[*i].abs_diff(app.settings.second_kept)).unwrap_or(0);
+                if let Some(to) = settings::setting(ui, Glyph::Copies, settings::GRAPE, "Copies to keep there", End::Choice(&["5", "10", "30", "60"], at)).chosen {
+                    app.settings.second_kept = KEPT[to];
+                    app.save_settings();
+                }
+            });
+            pressed
+        });
         if !pressed {
             return;
         }
@@ -836,6 +848,7 @@ impl App {
         if file.is_none() && self.alone() == 0 {
             self.back();
             self.say(message);
+            sound::play(Sound::Done);
             return;
         }
         self.go(Page::Import(Box::new(Step::Done { message, name: source.name.clone(), partly: review.partly(), file })));

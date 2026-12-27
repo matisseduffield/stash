@@ -7,6 +7,10 @@ const LOWER: &[u8] = b"abcdefghijkmnpqrstuvwxyz";
 const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"23456789";
 const SYMBOLS: &[u8] = b"!@#$%^&*-_=+?.";
+/// Those too, for whoever never has to type one over.
+const ALL_LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+const ALL_UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const ALL_DIGITS: &[u8] = b"0123456789";
 
 pub const SHORTEST: usize = 8;
 pub const LONGEST: usize = 64;
@@ -28,8 +32,14 @@ fn below(end: usize) -> Result<usize, String> {
 
 /// Letters and numbers, with symbols if wanted, and at least one of each kind.
 pub fn password(length: usize, symbols: bool) -> Result<Zeroizing<String>, String> {
+    password_of(length, symbols, false)
+}
+
+/// The same, with the letters that look alike if they're wanted.
+pub fn password_of(length: usize, symbols: bool, lookalikes: bool) -> Result<Zeroizing<String>, String> {
     let length = length.clamp(SHORTEST, LONGEST);
-    let kinds: &[&[u8]] = if symbols { &[LOWER, UPPER, DIGITS, SYMBOLS] } else { &[LOWER, UPPER, DIGITS] };
+    let letters = if lookalikes { [ALL_LOWER, ALL_UPPER, ALL_DIGITS, SYMBOLS] } else { [LOWER, UPPER, DIGITS, SYMBOLS] };
+    let kinds = if symbols { &letters[..] } else { &letters[..3] };
     let all: Vec<u8> = kinds.concat();
     // Tried again until every kind is in it, which keeps each allowed password equally likely.
     loop {

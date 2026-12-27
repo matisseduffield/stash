@@ -8,7 +8,7 @@ const FILTERS: [(Tab, &str, Glyph, Color32); 2] =
 pub const COPIED: Color32 = Color32::from_rgb(0x7F, 0xDC, 0xA0);
 /// How long the rows take to come in after the popup opens, and when that can first be seen.
 const ARRIVE: f32 = 0.18;
-const UNSEEN: Duration = Duration::from_millis(if cfg!(windows) { 90 } else { 0 });
+const UNSEEN: Duration = Duration::from_millis(if cfg!(all(windows, not(test))) { 90 } else { 0 });
 
 /// Where the rows were when a filter was pressed, so that they can travel from there.
 pub struct Glide {
@@ -226,7 +226,7 @@ impl App {
     fn paint_row(&mut self, ui: &egui::Ui, row: &Row, pose: Pose) {
         let key = row.key();
         let next = self.copied.is_none() && self.wants_code() == Some(&key);
-        let below = self.under(row);
+        let below = self.under_popup(row);
         let picture = row.icon.and_then(|icon| self.picture(ui.ctx(), icon));
         // In the passwords a login has no code of its own, but it may still be fading out.
         let account = row.code.or_else(|| self.rows.iter().find(|r| r.key() == key)?.code).and_then(|code| self.account(code));

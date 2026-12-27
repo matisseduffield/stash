@@ -1,14 +1,13 @@
 //! Pictures of the popup without a window: the triangles a frame is made of, filled in by hand the way the graphics card does it.
 //!
-//! `STASH_PICTURES=<folder> cargo test pictures -- --ignored` puts them in that folder. Everything in them is made up.
+//! `STASH_PICTURES=<folder> cargo test pictures -- --ignored` puts one of each scene in that folder. Everything in them is made up.
 
-use super::tests::{KEYS, Screen, code, group, login};
+use super::tests::{Screen, made_up};
 use super::*;
 use eframe::{
-    egui::{ClippedPrimitive, Event as E, ImageData, Mesh, Pos2, TextureId, epaint::Primitive, epaint::textures::TexturesDelta},
+    egui::{Pos2, ClippedPrimitive, ImageData, Mesh, TextureId, epaint::Primitive, epaint::textures::TexturesDelta},
     epaint::ClippedShape,
 };
-use std::collections::HashMap;
 
 /// What the last frame drew, and the pictures and letters it was drawn with.
 #[derive(Default)]
@@ -119,31 +118,79 @@ fn looked_up((size, dots): &([usize; 2], Vec<Color32>), u: f32, v: f32) -> [f32;
     std::array::from_fn(|i| four.iter().map(|(dot, part)| dot[i] * part).sum())
 }
 
-const WALL: Color32 = Color32::from_rgb(0x49, 0x69, 0x5F);
+const WALL: Color32 = Color32::from_rgb(0x4A, 0x45, 0x66);
 
+/// `STASH_PICTURES=<folder> cargo test pictures -- --ignored`
 #[test]
 #[ignore = "only when pictures are wanted"]
 fn pictures() {
-    let folder = std::path::PathBuf::from(std::env::var_os("STASH_PICTURES").expect("STASH_PICTURES says where they go"));
-    let scale = std::env::var("STASH_SCALE").ok().and_then(|scale| scale.parse().ok()).unwrap_or(2.0);
-    let save = |name: &str, screen: &Screen, size: Vec2| screen.paper.draw(&screen.ctx, size, scale, WALL).save(folder.join(format!("{name}.png"))).unwrap();
-    let start = || {
-        let logins = ["Spotify", "GitHub", "Netflix", "Discord", "Steam", "PayPal"].map(|title| login(title, "sam@example.com", "correct horse battery staple"));
-        let codes = [("GitHub", KEYS[0]), ("Discord", KEYS[1]), ("PayPal", "JBSWY3DPEHPK3PXP")].map(|(title, key)| code(title, "sam@example.com", key));
-        let mut screen = Screen::scaled(logins.to_vec(), codes.to_vec(), vec![group("Work", &["id GitHub sam@example.com"])], scale);
-        screen.wait(30);
-        screen
+    let folder = PathBuf::from(std::env::var_os("STASH_PICTURES").expect("STASH_PICTURES says where they go"));
+    let save = |name: &str, s: &Screen| s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join(format!("{name}.png"))).unwrap();
+    let start = |advanced: bool| {
+        let mut s = made_up();
+        s.app.settings.advanced = advanced;
+        s
     };
-    let mut screen = start();
-    let size = screen.app.size / scale;
-    save("list", &screen, size);
-    screen.write("git");
-    screen.wait(30);
-    let size = screen.app.size / scale;
-    save("search", &screen, size);
-    let mut screen = start();
-    screen.frame(vec![E::PointerMoved(pos2(100.0, 110.0))]);
-    screen.settings(Section::Passwords);
-    screen.wait(30);
-    save("settings", &screen, settings::SIZE);
+    std::thread::scope(|all| {
+        for (section, name) in [(Section::General, "1 general"), (Section::Popup, "2 popup"), (Section::Security, "3 security"), (Section::About, "5 about")] {
+            let (save, start) = (&save, &start);
+            all.spawn(move || {
+                let mut s = start(false);
+                s.settings(section);
+                save(name, &s);
+                if section != Section::About {
+                    let mut s = start(true);
+                    s.settings(section);
+                    save(&format!("{name} advanced"), &s);
+                    s.scroll(-900.0);
+                    save(&format!("{name} advanced below"), &s);
+                }
+            });
+        }
+        all.spawn(|| {
+            let mut s = start(false);
+            save("0 popup", &s);
+            s.settings(Section::Import);
+            save("4 backup", &s);
+        });
+        all.spawn(|| {
+            let mut s = start(false);
+            s.app.settings.second = Some(std::env::temp_dir().join("Backups"));
+            s.settings(Section::Import);
+            save("4 backup elsewhere", &s);
+            s.settings(Section::Security);
+            s.click("New passwords");
+            s.wait(2);
+            save("6 new passwords", &s);
+            s.settings(Section::Security);
+            s.click("Easy to guess");
+            save("7 easy", &s);
+            s.settings(Section::About);
+            s.click("Keys in the popup");
+            save("8 keys", &s);
+            s.settings(Section::General);
+            s.click("Open from anywhere");
+            save("9 shortcuts", &s);
+            s.click("Others");
+            save("9 listening", &s);
+            s.keys(&[Key::Escape]);
+            s.app.settings.sounds = true;
+            s.app.settings.still = false;
+            s.app.settle();
+            s.click("After copying: Show");
+            s.wait(4);
+            save("m1 choice", &s);
+            s.settings(Section::Security);
+            s.wait(8);
+            save("m2 numbers", &s);
+            s.time += 1.0;
+            s.wait(2);
+            s.click("New passwords");
+            s.time += 1.0;
+            s.wait(2);
+            s.click("Make another");
+            s.wait(8);
+            save("m3 letters", &s);
+        });
+    });
 }

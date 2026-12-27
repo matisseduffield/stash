@@ -50,7 +50,7 @@ impl App {
             let pose = Pose { rect: spot(place), seen, selected: pointed.unwrap_or(0) == at, pointed: pointed == Some(at) };
             let inside = Inside {
                 picture: row.icon.and_then(|icon| self.picture(ui.ctx(), icon)),
-                below: self.under(row),
+                below: if self.settings.few_names { "" } else { self.under(row) },
                 face: Some(if has_code { Face::Code } else { Face::Hidden }),
                 account: has_code.then_some(&sample.code),
                 covered: self.settings.hide_codes && pointed != Some(at),
@@ -65,10 +65,14 @@ impl App {
 
 /// Something like a desktop for it to stand on.
 fn backdrop(painter: &egui::Painter, rect: Rect) {
-    let (light, dark) = (Color32::from_rgb(0x3A, 0x54, 0x50), Color32::from_rgb(0x1F, 0x2B, 0x32));
+    shaded(painter, rect, Color32::from_rgb(0x3A, 0x54, 0x50), Color32::from_rgb(0x1F, 0x2B, 0x32));
+}
+
+/// A card that goes from one colour in its top left corner to another.
+pub fn shaded(painter: &egui::Painter, rect: Rect, light: Color32, dark: Color32) {
     let shade = |at: egui::Pos2| light.lerp_to_gamma(dark, ((at.x - rect.min.x) / rect.width() * 0.6 + (at.y - rect.min.y) / rect.height() * 0.4).clamp(0.0, 1.0));
     let mut edge = Vec::new();
-    egui::epaint::tessellator::path::rounded_rectangle(&mut edge, egui::epaint::RoundedRect::new(rect, 12.0));
+    egui::epaint::tessellator::path::rounded_rectangle(&mut edge, egui::epaint::RoundedRect::new(rect, 14.0));
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.center(), shade(rect.center()));
     for (i, at) in edge.iter().enumerate() {
@@ -77,5 +81,5 @@ fn backdrop(painter: &egui::Painter, rect: Rect) {
     }
     painter.add(mesh);
     // A mesh has no soft edge of its own.
-    painter.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, white(20.0)), egui::StrokeKind::Middle);
+    painter.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, white(20.0)), egui::StrokeKind::Middle);
 }

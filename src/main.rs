@@ -3,12 +3,22 @@
 mod find;
 mod app;
 mod platform;
+#[cfg(windows)]
+// Not everything in it is for an app with an icon file.
+#[allow(dead_code)]
+mod taskbar;
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
+mod watch;
 
 use eframe::egui;
 use stash::NAME;
 
 fn main() -> eframe::Result {
     platform::harden();
+    if std::env::args().any(|arg| arg == "--quit") {
+        std::process::exit(i32::from(!platform::quit_running()));
+    }
     let quietly = std::env::args().any(|arg| arg == "--minimized");
     if !platform::first_instance(quietly) {
         return Ok(());

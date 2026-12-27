@@ -35,7 +35,7 @@ pub struct Draft {
     key: Zeroizing<String>,
     code: Option<Account>,
     /// The password was copied from its box, so a site may have it already.
-    taken: bool,
+    pub taken: bool,
     /// Said once that leaving loses the changes.
     warned: bool,
 }
@@ -63,8 +63,8 @@ impl Draft {
             made: false,
             options: false,
             turns: 0,
-            length: 20,
-            symbols: true,
+            length: app.settings.make_length,
+            symbols: app.settings.make_symbols,
             guessed: false,
             menu: None,
             key: Zeroizing::default(),
@@ -588,6 +588,7 @@ impl App {
             }
             self.back();
             self.say(format!("{title} removed."));
+            sound::play(Sound::Gone);
             if let Some(note) = &mut self.note {
                 (note.undo, note.until) = (Some(Gone::Login(0)), Instant::now() + Duration::from_secs(12));
             }
@@ -595,7 +596,7 @@ impl App {
     }
 
     fn make_password(&mut self, draft: &mut Draft) {
-        match make::password(draft.length, draft.symbols) {
+        match make::password_of(draft.length, draft.symbols, self.settings.make_lookalikes) {
             Ok(new) => {
                 draft.now.password = new;
                 (draft.seen, draft.made) = (true, true);
@@ -613,25 +614,8 @@ impl App {
         let y = whole.min.y + 14.0;
         ui.painter().text(pos2(whole.min.x + 14.0, y), Align2::LEFT_CENTER, "Length", medium(13.0), look().quiet);
         let track = Rect::from_center_size(pos2(whole.min.x + VALUE + 55.0, y), vec2(110.0, 22.0));
-        let slide = ui.interact(track.expand2(vec2(7.0, 0.0)), Id::unique("length"), Sense::click_and_drag());
-        slide.widget_info(|| egui::WidgetInfo::slider(true, draft.length as f64, "Password length"));
-        let span = (make::LONGEST - make::SHORTEST) as f32;
-        let mut length = draft.length;
-        if let Some(at) = slide.interact_pointer_pos().filter(|_| slide.dragged() || slide.clicked()) {
-            length = make::SHORTEST + (((at.x - track.min.x) / track.width()).clamp(0.0, 1.0) * span).round() as usize;
-        }
-        if slide.has_focus() {
-            ui.memory_mut(|m| m.set_focus_lock_filter(slide.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
-            let pressed = |key| ui.input(|i| i.key_pressed(key));
-            length = (length + usize::from(pressed(Key::ArrowRight))).min(make::LONGEST).saturating_sub(usize::from(pressed(Key::ArrowLeft))).max(make::SHORTEST);
-        }
-        let x = track.min.x + (draft.length - make::SHORTEST) as f32 / span * track.width();
-        let painter = ui.painter();
-        painter.rect_filled(Rect::from_min_max(pos2(track.min.x, y - 1.5), pos2(track.max.x, y + 1.5)), 1.5, Color32::from_white_alpha(32));
-        painter.rect_filled(Rect::from_min_max(pos2(track.min.x, y - 1.5), pos2(x, y + 1.5)), 1.5, look::BLUE);
-        painter.circle_filled(pos2(x, y), 6.5, Color32::WHITE);
-        settings::ring(&ui, Rect::from_center_size(pos2(x, y), Vec2::splat(20.0)), 10, &slide, look().text);
-        painter.text(pos2(track.max.x + 14.0, y), Align2::LEFT_CENTER, draft.length, bold(13.0), look().text);
+        let length = length_slider(&ui, track, draft.length);
+        ui.painter().text(pos2(track.max.x + 14.0, y), Align2::LEFT_CENTER, draft.length, bold(13.0), look().text);
         let mut again = length != draft.length;
         draft.length = length;
         let flip = Rect::from_min_max(pos2(track.max.x + 40.0, y - 14.0), pos2(whole.max.x - 8.0, y + 14.0));
@@ -685,6 +669,7 @@ impl App {
         }
         self.back();
         self.say(if new { format!("{title} added.") } else { format!("{title} saved.") });
+        sound::play(Sound::Done);
     }
 
     /// Saves what's been filled in, whatever that is.
@@ -806,6 +791,30 @@ impl App {
             self.trouble(ui, whole);
         }
     }
+}
+
+/// How long a password should be, by dragging or with the arrow keys. Gives what it is now.
+pub fn length_slider(ui: &egui::Ui, track: Rect, now: usize) -> usize {
+    let y = track.center().y;
+    let slide = ui.interact(track.expand2(vec2(7.0, 0.0)), Id::unique("length"), Sense::click_and_drag());
+    slide.widget_info(|| egui::WidgetInfo::slider(true, now as f64, "Password length"));
+    let span = (make::LONGEST - make::SHORTEST) as f32;
+    let mut length = now;
+    if let Some(at) = slide.interact_pointer_pos().filter(|_| slide.dragged() || slide.clicked()) {
+        length = make::SHORTEST + (((at.x - track.min.x) / track.width()).clamp(0.0, 1.0) * span).round() as usize;
+    }
+    if slide.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(slide.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let pressed = |key| ui.input(|i| i.key_pressed(key));
+        length = (length + usize::from(pressed(Key::ArrowRight))).min(make::LONGEST).saturating_sub(usize::from(pressed(Key::ArrowLeft))).max(make::SHORTEST);
+    }
+    let x = track.min.x + (length - make::SHORTEST) as f32 / span * track.width();
+    let painter = ui.painter();
+    painter.rect_filled(Rect::from_min_max(pos2(track.min.x, y - 1.5), pos2(track.max.x, y + 1.5)), 1.5, Color32::from_white_alpha(32));
+    painter.rect_filled(Rect::from_min_max(pos2(track.min.x, y - 1.5), pos2(x, y + 1.5)), 1.5, look::BLUE);
+    painter.circle_filled(pos2(x, y), 6.5, Color32::WHITE);
+    settings::ring(ui, Rect::from_center_size(pos2(x, y), Vec2::splat(20.0)), 10, &slide, look().text);
+    length
 }
 
 /// How tall the top of a form is.

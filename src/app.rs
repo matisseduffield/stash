@@ -19,12 +19,12 @@ mod settings;
 mod sound;
 mod tags;
 mod tiles;
-#[cfg(all(test, not(windows)))]
-mod safety;
-#[cfg(all(test, not(windows)))]
-mod tests;
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod pictures;
+#[cfg(test)]
+mod safety;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     platform::{self, Event, Shortcut, Window},
@@ -35,7 +35,7 @@ use stash::{
     NAME,
     groups::{self, Group},
     icons,
-    sounds::Sound,
+    sounds::{Sound, Volume},
     logins::{Login, Passwords},
     otp::{self, Account, Kind},
     qr,
@@ -65,8 +65,6 @@ const KEPT_LOGOS: usize = 32;
 const AMBER: Color32 = Color32::from_rgb(0xFF, 0xC7, 0x5C);
 const ERROR: Color32 = Color32::from_rgb(0xFF, 0xB0, 0xA4);
 
-/// After a password is copied, the same login's code is what's needed next.
-const CODE_NEXT: Duration = Duration::from_secs(90);
 const SHORTEST_PASSWORD: usize = 8;
 
 /// Kept beside the vault, unencrypted: nothing here says what accounts there are.
@@ -106,6 +104,50 @@ struct Settings {
     with_windows: bool,
     /// Shows the options that hardly anyone needs.
     advanced: bool,
+    #[serde(deserialize_with = "known")]
+    volume: Volume,
+    /// What a right click on the icon opens: the settings rather than the popup.
+    icon_settings: bool,
+    /// What the popup shows first.
+    #[serde(deserialize_with = "known")]
+    opens_on: Tab,
+    /// Usernames are only in the popup where two logins have the same name.
+    few_names: bool,
+    #[serde(deserialize_with = "known")]
+    size: Size,
+    /// Seconds. After a password is copied, the same login's code is what's needed next.
+    code_ready: u64,
+    /// Locks as soon as the popup or the settings are closed.
+    lock_closed: bool,
+    /// Seconds until a password that's shown is covered again, or 0 for never.
+    cover_after: u64,
+    /// What a new password is made of.
+    make_length: usize,
+    make_symbols: bool,
+    make_lookalikes: bool,
+    /// How many copies stay in the folder picked for them.
+    second_kept: usize,
+}
+
+/// How large everything is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Size {
+    #[default]
+    Normal,
+    Large,
+    Larger,
+}
+
+impl Size {
+    const ALL: [Self; 3] = [Self::Normal, Self::Large, Self::Larger];
+
+    fn times(self) -> f32 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Large => 1.15,
+            Self::Larger => 1.3,
+        }
+    }
 }
 
 /// What the list starts with.
@@ -153,6 +195,18 @@ impl Default for Settings {
             count_down: true,
             with_windows: true,
             advanced: false,
+            volume: Volume::Normal,
+            icon_settings: false,
+            opens_on: Tab::All,
+            few_names: false,
+            size: Size::Normal,
+            code_ready: 90,
+            lock_closed: false,
+            cover_after: 0,
+            make_length: 20,
+            make_symbols: true,
+            make_lookalikes: false,
+            second_kept: vault::SECOND_KEPT,
         }
     }
 }
@@ -160,12 +214,22 @@ impl Default for Settings {
 impl Settings {
     /// Nothing protects this file, so whatever it says, things still lock and copied secrets still get wiped.
     fn sensible(self) -> Self {
-        Self { lock_after: self.lock_after.clamp(1, 60), clear_after: self.clear_after.clamp(5, 60), ..self }
+        Self {
+            lock_after: self.lock_after.clamp(1, 60),
+            clear_after: self.clear_after.clamp(5, 60),
+            code_ready: self.code_ready.clamp(10, 300),
+            // Anything else would be hard to tell from never.
+            cover_after: self.cover_after.min(60),
+            make_length: self.make_length.clamp(stash::make::SHORTEST, stash::make::LONGEST),
+            second_kept: self.second_kept.clamp(vault::SECOND_KEPT, 60),
+            shortcut: self.shortcut.allowed().unwrap_or_default(),
+            ..self
+        }
     }
 }
 
 /// Which part of the list is showing.
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 enum Tab {
     #[default]
     All,
@@ -206,6 +270,10 @@ enum Page {
     Recover(Box<recover::Step>),
     ShowQr { at: usize, size: usize, cells: Vec<bool> },
     ChangePassword,
+    /// What new passwords are like, with one of them to look at.
+    Making(Zeroizing<String>),
+    /// The keys that work in the popup.
+    Keys,
 }
 
 /// A page to come back to from one further in, by what it's about: places in the lists shift when something's removed.
@@ -267,7 +335,9 @@ pub struct App {
     rows: Vec<Row>,
     /// What `alone` found, until the rows change: every code is held against every login for it.
     alone: Cell<Option<usize>>,
-    /// Always everything when the popup opens.
+    /// The logins with a password that's easy to guess, kept for as long.
+    easy: Option<Vec<usize>>,
+    /// What the settings say when the popup opens.
     tab: Tab,
     /// The rows as they were drawn last, and how far down each was.
     places: Vec<(Row, f32)>,
@@ -307,6 +377,10 @@ pub struct App {
     by_key: bool,
     /// The password is written out in the right-click menu.
     peek: bool,
+    /// Since when it is.
+    peeked: Option<Instant>,
+    /// The settings are waiting for the keys that should open the popup.
+    listening: bool,
     /// Said where the master password is asked for.
     why_locked: String,
     /// The menu of icons, while it's open.
@@ -377,6 +451,7 @@ impl App {
             exports: Default::default(),
             rows: Vec::new(),
             alone: Cell::default(),
+            easy: None,
             tab: Tab::All,
             places: Vec::new(),
             glide: None,
@@ -401,6 +476,8 @@ impl App {
             copied: None,
             code_next: None,
             peek: false,
+            peeked: None,
+            listening: false,
             by_key: false,
             why_locked: String::new(),
             picker: None,
@@ -662,6 +739,7 @@ impl App {
         // It may have been removed since its password was copied, or its code may have gone elsewhere.
         self.code_next.take_if(|(key, _)| !self.rows.iter().any(|row| row.code.is_some() && row.key() == *key));
         self.alone.take();
+        self.easy = None;
         self.places.clear();
         self.glide = None;
     }
@@ -695,6 +773,7 @@ impl App {
             self.trail.clear();
         }
         self.peek = false;
+        self.listening = false;
         self.shut_picker();
         self.page = page;
         self.moved = true;
@@ -752,6 +831,10 @@ impl App {
             self.pictures.clear();
         }
         self.window.hide();
+        // The codes stay if they may on this PC, as they always do.
+        if self.settings.lock_closed && (self.passwords.is_some() || (!self.remember && self.lock.is_some())) {
+            self.lock_and_say("Locked when it was closed.".into());
+        }
     }
 
     /// "Copied" has been seen. If that was the code, the login has had all it needs.
@@ -921,6 +1004,12 @@ impl App {
         if self.settings.whole_addresses { &row.user } else { &row.shown }
     }
 
+    /// The same in the popup, where it can be left out if the name says enough.
+    fn under_popup<'a>(&self, row: &'a Row) -> &'a str {
+        let twin = || self.rows.iter().any(|other| other.name == row.name && other.key() != row.key());
+        if self.settings.few_names && !twin() { "" } else { self.under(row) }
+    }
+
     fn password(&self, row: &Row) -> Option<&Zeroizing<String>> {
         Some(&self.logins().get(row.login?)?.password).filter(|p| !p.is_empty())
     }
@@ -975,7 +1064,7 @@ impl App {
 
     /// The login whose password was just used, while its code is still likely to be wanted.
     fn wants_code(&self) -> Option<&str> {
-        self.code_next.as_ref().filter(|(_, when)| when.elapsed() < CODE_NEXT).map(|(key, _)| key.as_str())
+        self.code_next.as_ref().filter(|(_, when)| when.elapsed() < Duration::from_secs(self.settings.code_ready)).map(|(key, _)| key.as_str())
     }
 
     /// Asked to wait with the code, now that the password was copied. Not any more once the code was.
@@ -1073,7 +1162,7 @@ impl App {
                     }
                     (self.opened, self.had_focus) = (Instant::now(), false);
                     self.settle();
-                    (self.tab, self.glide) = (Tab::All, None);
+                    (self.tab, self.glide) = (self.settings.opens_on, None);
                     self.last_touch = self.idle_check();
                     self.forget_row();
                     self.rebuild();
@@ -1089,6 +1178,31 @@ impl App {
                     }
                     if platform::anchor() != self.settings.anchor {
                         self.save_settings();
+                    }
+                }
+                Event::Settings => {
+                    // Only what's open has any to show. Otherwise the popup asks for the password first.
+                    if self.lock.is_some() && !self.in_settings {
+                        self.open_settings(Section::General);
+                    }
+                }
+                Event::Closed => {
+                    if !self.in_settings {
+                        self.leave();
+                    }
+                }
+                // As when it loses the focus.
+                Event::Beside if !self.goes_by_itself() => {}
+                Event::Beside if self.waits_for_code() => platform::watch(),
+                Event::Beside => self.leave(),
+                // Nothing that isn't saved is lost to it.
+                Event::Quit => {
+                    let unsaved = self.unfinished.is_some() || self.waiting_import.is_some() || self.changed(&self.page);
+                    if !unsaved {
+                        self.lock_up(!self.remember);
+                        self.quitting = true;
+                        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.ctx.request_repaint();
                     }
                 }
                 Event::Locked if self.settings.with_windows => {
@@ -1132,6 +1246,11 @@ impl App {
         Instant::now()
     }
 
+    /// Whether a click beside it closes it, which it doesn't while something is being filled in.
+    fn goes_by_itself(&self) -> bool {
+        !self.in_settings && matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock)
+    }
+
     fn take_input(&mut self, ctx: &egui::Context) {
         let (touched, dropped, focused, closing) = ctx.input(|i| {
             (!i.events.is_empty(), i.raw.dropped_files.clone(), i.viewport().focused == Some(true), i.viewport().close_requested())
@@ -1145,11 +1264,14 @@ impl App {
             self.last_touch = self.idle_check();
         }
         if focused {
+            if !self.had_focus {
+                platform::has_focus();
+            }
             self.had_focus = true;
         } else if self.had_focus && self.opened.elapsed() > Duration::from_millis(250) && !self.waits_for_code() {
             // Clicking anywhere else closes it, except while it's waiting for something from there.
             self.had_focus = false;
-            if !self.in_settings && matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock) {
+            if self.goes_by_itself() {
                 self.leave();
             }
         }
@@ -1234,6 +1356,7 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.take_input(&ctx);
+        self.cover_again(&ctx);
         let look = look();
         if self.in_settings {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel)).show(ui, |ui| self.settings_window(ui));
@@ -1294,7 +1417,7 @@ impl App {
             && let Some((_, since)) = &self.code_next
         {
             // It doesn't wait for ever.
-            ctx.request_repaint_after(CODE_NEXT.saturating_sub(since.elapsed()));
+            ctx.request_repaint_after(Duration::from_secs(self.settings.code_ready).saturating_sub(since.elapsed()));
         }
     }
 }
@@ -1310,6 +1433,22 @@ impl App {
             ctx.request_repaint();
         }
         self.moved
+    }
+
+    /// A password that's shown doesn't stay so for ever, if that's what the settings say.
+    fn cover_again(&mut self, ctx: &egui::Context) {
+        if !self.peek {
+            self.peeked = None;
+            return;
+        }
+        let since = *self.peeked.get_or_insert_with(Instant::now);
+        if self.settings.cover_after == 0 {
+            return;
+        }
+        match Duration::from_secs(self.settings.cover_after).checked_sub(since.elapsed()).filter(|left| !left.is_zero()) {
+            Some(left) => ctx.request_repaint_after(left),
+            None => (self.peek, self.peeked) = (false, None),
+        }
     }
 
     fn page(&mut self, ui: &mut egui::Ui) {
@@ -1349,6 +1488,8 @@ impl App {
             Page::Recover(step) => self.recover_page(ui, step),
             Page::ShowQr { at, size, cells } => self.qr_page(ui, *at, *size, cells),
             Page::ChangePassword => self.change_page(ui),
+            Page::Making(sample) => self.making_page(ui, sample),
+            Page::Keys => self.keys_page(ui),
         }
         if !self.moved {
             self.page = page;
@@ -1579,9 +1720,9 @@ impl App {
         let Some(sealed) = self.lock.as_ref().and_then(|lock| vault::seal(&self.contents, self.passwords.as_ref(), lock).ok()) else { return };
         let (send, receive) = mpsc::channel();
         let ctx = self.ctx.clone();
-        let day = vault::date(local(now));
+        let (day, kept) = (vault::date(local(now)), self.settings.second_kept);
         std::thread::spawn(move || {
-            let _ = send.send(vault::keep_in(&folder, &day, &sealed.bytes));
+            let _ = send.send(vault::keep_in(&folder, &day, &sealed.bytes, kept));
             ctx.request_repaint();
         });
         self.aside = Some(receive);
@@ -1863,6 +2004,11 @@ impl App {
         if self.tab() == Tab::All {
             self.held = ui.min_rect().max.y - start;
         } else {
+            if self.held == 0.0 && !self.unlocking() {
+                // It opened with a filter on, so nobody has seen it with everything in it yet.
+                let missing = self.rows.len().min(self.room()).saturating_sub(self.places.len());
+                self.held = ui.min_rect().max.y - start + missing as f32 * ROW;
+            }
             ui.expand_to_include_y(start + self.held);
         }
     }
@@ -2149,7 +2295,7 @@ fn look() -> &'static Look {
     &LOOK
 }
 
-#[cfg(any(not(test), windows))]
+#[cfg(not(test))]
 fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
@@ -2173,7 +2319,7 @@ fn put(accounts: &mut Vec<Account>, code: Account) {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 use safety::now;
 
 /// Seconds by the clock on the wall, for dates people see: in Adelaide it's still yesterday in London until 10:30.

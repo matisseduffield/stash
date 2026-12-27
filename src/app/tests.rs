@@ -1,58 +1,43 @@
 //! The whole app without a window: frames are run by hand, and what's drawn is read back.
 //! Two widgets with the same id fail any of these.
 
-use super::*;
-use super::pictures::Paper;
+use super::{pictures::Paper, *};
 use eframe::egui::{Event as E, PointerButton, RawInput};
 use std::sync::{Mutex, OnceLock};
 
 pub struct Screen {
     pub ctx: egui::Context,
     pub app: App,
+    pub paper: Paper,
     tell: mpsc::Sender<Event>,
-    time: f64,
+    pub time: f64,
     /// Everything written in the last frame, and everything that can be pressed.
     texts: Vec<(String, Rect)>,
     parts: Vec<(String, Rect)>,
     focused: bool,
     /// How long it could be left alone for.
     delay: Duration,
-    /// What the last frame looks like. Only kept when pictures are wanted.
-    pub paper: Paper,
-    draws: bool,
 }
 
-pub fn login(title: &str, user: &str, password: &str) -> Login {
+fn login(title: &str, user: &str, password: &str) -> Login {
     Login { id: format!("id {title} {user}"), title: title.into(), username: user.into(), password: Zeroizing::new(password.into()), ..Default::default() }
 }
 
-pub fn code(issuer: &str, name: &str, key: &str) -> Account {
+fn code(issuer: &str, name: &str, key: &str) -> Account {
     Account::from_key(issuer, name, key).unwrap()
 }
 
-pub fn group(name: &str, members: &[&str]) -> Group {
+fn group(name: &str, members: &[&str]) -> Group {
     Group { name: name.into(), colour: 0, members: members.iter().map(|m| (*m).to_owned()).collect() }
 }
 
 impl Screen {
     /// Unlocked, with these in it.
     fn with(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>) -> Self {
-        Self::made(logins, accounts, groups, None)
-    }
-
-    /// The same, ready to be drawn with this many dots to a point.
-    pub fn scaled(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>, scale: f32) -> Self {
-        Self::made(logins, accounts, groups, Some(scale))
-    }
-
-    fn made(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>, scale: Option<f32>) -> Self {
         static LOCK: OnceLock<Lock> = OnceLock::new();
         static ALONE: Mutex<u32> = Mutex::new(0);
         let lock = LOCK.get_or_init(|| Lock::new("correct horse").unwrap()).clone();
         let ctx = egui::Context::default();
-        if let Some(scale) = scale {
-            ctx.set_pixels_per_point(scale);
-        }
         ctx.enable_accesskit();
         ctx.options_mut(|o| o.warn_on_id_clash = true);
         let mut count = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -71,7 +56,7 @@ impl Screen {
         app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, removed: Vec::new() }), lock);
         app.go(Page::List);
         app.save().unwrap();
-        let mut screen = Self { ctx, app, tell, time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, delay: Duration::MAX, paper: Paper::default(), draws: scale.is_some() };
+        let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, delay: Duration::MAX };
         screen.wait(2);
         screen
     }
@@ -83,10 +68,9 @@ impl Screen {
         }
     }
 
-    pub fn frame(&mut self, events: Vec<E>) {
+    fn frame(&mut self, events: Vec<E>) {
         self.time += 1.0 / 60.0;
-        let size = if self.app.in_settings { settings::SIZE } else { vec2(WIDTH, 620.0) };
-        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)), time: Some(self.time), events, focused: self.focused, ..Default::default() };
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size())), time: Some(self.time), events, focused: self.focused, ..Default::default() };
         input.viewports.entry(input.viewport_id).or_default().focused = Some(self.focused);
         self.app.take_events();
         let mut out = self.ctx.clone().run_ui(input, |ui| self.app.draw(ui));
@@ -101,12 +85,22 @@ impl Screen {
                 self.parts.push((name.to_owned(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))));
             }
         }
-        if self.draws {
-            self.paper.take(std::mem::take(&mut out.textures_delta), std::mem::take(&mut out.shapes));
-        }
-        out.drop_without_applying_deltas();
+        self.paper.take(std::mem::take(&mut out.textures_delta), std::mem::take(&mut out.shapes));
         if let Some((clash, _)) = self.texts.iter().find(|(t, _)| t.contains('🔥')) {
             panic!("{clash}");
+        }
+    }
+
+    pub fn size(&self) -> Vec2 {
+        if self.app.in_settings { settings::SIZE } else { vec2(WIDTH, 620.0) }
+    }
+
+    /// Turns the wheel over the middle of the page.
+    pub fn scroll(&mut self, by: f32) {
+        self.frame(vec![E::PointerMoved(pos2(560.0, 330.0))]);
+        self.frame(vec![E::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        for _ in 0..40 {
+            self.wait(1);
         }
     }
 
@@ -130,8 +124,8 @@ impl Screen {
     }
 
     /// Presses the first thing whose name starts like this.
-    fn click(&mut self, name: &str) {
-        let Some((_, spot)) = self.parts.iter().find(|(n, _)| n.starts_with(name)) else {
+    pub fn click(&mut self, name: &str) {
+        let Some((_, spot)) = self.parts.iter().find(|(n, _)| n == name).or_else(|| self.parts.iter().find(|(n, _)| n.starts_with(name))) else {
             panic!("no {name} in {:?}", self.parts.iter().map(|(n, _)| n).collect::<Vec<_>>());
         };
         self.click_at(spot.center());
@@ -158,7 +152,7 @@ impl Screen {
         self.app.contents.groups.iter().map(|g| (g.name.as_str(), g.members.len())).collect()
     }
 
-    fn keys(&mut self, keys: &[Key]) {
+    pub fn keys(&mut self, keys: &[Key]) {
         for key in keys {
             self.frame(vec![pressed(*key, true)]);
             self.frame(vec![pressed(*key, false)]);
@@ -166,7 +160,7 @@ impl Screen {
         self.wait(1);
     }
 
-    pub fn write(&mut self, text: &str) {
+    fn write(&mut self, text: &str) {
         for c in text.chars() {
             self.frame(vec![E::Text(c.into())]);
         }
@@ -203,7 +197,7 @@ fn written(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 }
 
 
-pub const KEYS: [&str; 2] = ["GEZDGNBVGY3TQOJQ", "MFRGGZDFMZTWQ2LK"];
+const KEYS: [&str; 2] = ["GEZDGNBVGY3TQOJQ", "MFRGGZDFMZTWQ2LK"];
 
 fn counter(next: u64) -> Account {
     let mut code = code("Bank", "sam", KEYS[1]);
@@ -398,7 +392,7 @@ fn escape_goes_back_to_the_guesses() {
 fn a_new_master_password_that_isnt_right_yet() {
     let mut s = Screen::with(github(), Vec::new(), Vec::new());
     s.settings(Section::Security);
-    s.click("Change: Master");
+    s.click("Master password");
     s.write("correct horse");
     s.keys(&[Key::Tab]);
     s.write("short");
@@ -623,11 +617,20 @@ fn every_option_is_kept() {
     s.settings(Section::General);
     s.click("After copying: Stay");
     s.click("Animations");
-    assert!(!s.sees("Where everything is kept"));
+    assert!(!s.sees("Right-click the icon"));
     s.click("Advanced options");
-    assert!(s.sees("Where everything is kept"));
+    s.click("Right-click the icon: Settings");
+    s.click("Size: Large");
+    s.wait(2);
+    s.click("Size: Normal");
+    s.wait(2);
     s.click("Popup");
+    s.click("Opens with: Codes");
     s.click("Rows: 8");
+    s.click("Usernames: Only");
+    s.scroll(-900.0);
+    s.click("After a password, offer");
+    s.click("3 minutes");
     s.click("First in the list: A to Z");
     s.click("Shorten Gmail");
     s.click("Hide codes");
@@ -638,7 +641,13 @@ fn every_option_is_kept() {
     s.click("45 minutes");
     s.click("Clear what was copied");
     s.click("5 seconds");
+    s.scroll(-900.0);
+    s.click("Lock as soon as");
+    s.click("Cover a shown");
+    s.click("10 seconds");
     let now = saved(&s);
+    assert_eq!((now.icon_settings, now.size, now.opens_on, now.few_names), (true, Size::Normal, Tab::Codes, true));
+    assert_eq!((now.code_ready, now.lock_closed, now.cover_after), (180, true, 10));
     assert_eq!((now.after, now.still, now.first_look, now.order), (After::Stay, false, 8, Order::Name));
     assert_eq!((now.whole_addresses, now.hide_codes, now.count_down, now.with_windows), (true, true, false, false));
     assert_eq!((now.lock_after, now.clear_after), (45, 5));
@@ -653,6 +662,152 @@ fn every_option_is_kept() {
     s.time += 1.0;
     s.wait(2);
     assert!(!s.sees("Lock when Windows"));
+}
+
+/// Accounts of nobody, for the pictures.
+pub fn made_up() -> Screen {
+    let all = [
+        ("GitHub", "alex@example.com", "K7m#vQ2x!Rw9TzLp4hNd"),
+        ("Netflix", "alex@example.com", "Sunflower2019"),
+        ("Spotify", "alexplays", "Sunflower2019"),
+        ("Discord", "alexplays", "tR8$wLk3^mQz7Vbn!pXc"),
+        ("Amazon", "alex@example.com", "password123456"),
+        ("Dropbox", "alex@example.com", "kitten7"),
+        ("Reddit", "quietfox", "yG5&hJn2*Kd9WqRt=sZm"),
+        ("Twitch", "alexplays", "Fp4!xCv8@Bm3HjLw+eQa"),
+    ];
+    let logins = all.map(|(name, user, password)| login(name, user, password)).to_vec();
+    let codes = vec![code("GitHub", "alex@example.com", KEYS[0]), code("Discord", "alexplays", KEYS[1])];
+    Screen::with(logins, codes, vec![group("Games", &["id Discord alexplays", "id Twitch alexplays"]), group("Work", &["id GitHub alex@example.com"])])
+}
+
+#[test]
+fn the_new_options_cant_make_it_weaker() {
+    let file = r#"{"cover_after": 900, "make_length": 3, "second_kept": 0, "code_ready": 0, "shortcut": {"Own": [2, 67]}, "size": "Huge", "opens_on": 4}"#;
+    let odd = serde_json::from_str::<Settings>(file).unwrap().sensible();
+    assert_eq!((odd.cover_after, odd.make_length, odd.second_kept, odd.code_ready), (60, stash::make::SHORTEST, 5, 10));
+    // Ctrl and C belongs to every other program.
+    assert_eq!((odd.shortcut, odd.size, odd.opens_on), (Shortcut::CtrlAlt2, Size::Normal, Tab::All));
+    // As it was before any of these were there.
+    let plain = Settings::default();
+    assert_eq!((plain.lock_after, plain.clear_after, plain.make_length, plain.make_symbols, plain.make_lookalikes), (15, 30, 20, true, false));
+    assert!(!plain.sounds && plain.with_windows);
+}
+
+#[test]
+fn keys_of_ones_own() {
+    let mut s = mixed();
+    s.settings(Section::General);
+    let press = |s: &mut Screen, key: Key, modifiers: Modifiers| {
+        s.frame(vec![E::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        s.wait(1);
+    };
+    s.click("Open from anywhere");
+    s.click("Others");
+    assert!(s.app.listening && s.sees("Press the keys"));
+    // Holding them isn't pressing anything yet.
+    press(&mut s, Key::ControlLeft, Modifiers::CTRL);
+    press(&mut s, Key::ShiftLeft, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(s.app.listening && s.app.note.is_none());
+    // One held key isn't enough: that's what other programs use.
+    press(&mut s, Key::C, Modifiers::CTRL);
+    assert!(s.app.listening && s.note().starts_with("Hold two"));
+    press(&mut s, Key::K, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(!s.app.listening && saved(&s).shortcut == Shortcut::Own(platform::CTRL | platform::SHIFT, b'K'));
+    s.click("Open from anywhere: Ctrl Shift K");
+    s.click("Others");
+    // One of the usual ones stays what it was.
+    press(&mut s, Key::S, Modifiers::CTRL | Modifiers::ALT);
+    assert_eq!(saved(&s).shortcut, Shortcut::CtrlAltS);
+    s.click("Open from anywhere");
+    s.click("Others");
+    s.keys(&[Key::Escape]);
+    assert!(!s.app.listening && s.app.in_settings && saved(&s).shortcut == Shortcut::CtrlAltS);
+}
+
+#[test]
+fn everything_can_be_larger() {
+    let mut s = mixed();
+    s.app.settings.advanced = true;
+    s.settings(Section::General);
+    let at = s.ctx.pixels_per_point();
+    s.click("Size: Larger");
+    s.wait(2);
+    assert!((s.ctx.pixels_per_point() / at - 1.3).abs() < 0.001 && saved(&s).size == Size::Larger);
+    s.click("Size: Normal");
+    s.wait(1);
+    assert!((s.ctx.pixels_per_point() - at).abs() < 0.001);
+}
+
+#[test]
+fn locked_as_soon_as_its_closed() {
+    let mut s = mixed();
+    s.event(Event::Closed);
+    assert!(s.app.passwords.is_some());
+    s.app.settings.lock_closed = true;
+    s.event(Event::Closed);
+    assert!(s.app.passwords.is_none());
+    // The settings too.
+    let mut s = mixed();
+    s.app.settings.lock_closed = true;
+    s.settings(Section::General);
+    s.click("Close settings");
+    assert!(s.app.passwords.is_none());
+}
+
+#[test]
+fn it_opens_with_what_was_chosen() {
+    let mut s = mixed();
+    s.app.settings.opens_on = Tab::Codes;
+    s.app.held = 0.0;
+    s.event(Event::Opened);
+    let names = |s: &Screen| s.app.shown().iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    assert!(names(&s).contains(&"Zebra".to_owned()) && !names(&s).contains(&"Netflix".to_owned()));
+    s.app.settings.opens_on = Tab::Passwords;
+    s.event(Event::Opened);
+    assert!(names(&s).contains(&"Netflix".to_owned()) && !names(&s).contains(&"Zebra".to_owned()));
+    // The icon's right click goes on to the settings, but only once it's unlocked.
+    s.event(Event::Settings);
+    assert!(s.app.in_settings);
+}
+
+#[test]
+fn a_shown_password_is_covered_again() {
+    let mut s = viewing(vec![login("Aaa", "sam", "first-secret")], Vec::new(), Vec::new());
+    s.app.settings.cover_after = 5;
+    s.click("Show password");
+    assert!(written_out(&s, "first-secret"));
+    s.app.peeked = Some(Instant::now() - Duration::from_secs(6));
+    s.wait(2);
+    assert!(!s.app.peek && !written_out(&s, "first-secret"));
+}
+
+#[test]
+fn new_passwords_are_made_as_chosen() {
+    let mut s = mixed();
+    s.settings(Section::Security);
+    s.click("New passwords");
+    s.wait(1);
+    let Page::Making(sample) = &s.app.page else { panic!("somewhere else") };
+    assert!(sample.chars().count() == 20 && !sample.contains(['l', 'I', 'O', '0', '1']));
+    s.click("Symbols");
+    s.click("Leave out letters");
+    s.wait(1);
+    let Page::Making(sample) = &s.app.page else { panic!("somewhere else") };
+    assert!(sample.chars().all(|c| c.is_ascii_alphanumeric()));
+    let now = saved(&s);
+    assert_eq!((now.make_symbols, now.make_lookalikes, now.make_length), (false, true, 20));
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Settings));
+}
+
+#[test]
+fn usernames_only_where_they_help() {
+    let mut s = Screen::with(vec![login("Mail", "sam", "x"), login("Mail", "kim", "y"), login("Netflix", "robin", "z")], Vec::new(), Vec::new());
+    assert!(s.sees("robin"));
+    s.app.settings.few_names = true;
+    s.wait(1);
+    assert!(s.sees("sam") && s.sees("kim") && !s.sees("robin"));
 }
 
 #[test]
@@ -767,7 +922,7 @@ fn from_the_check_to_a_password_and_back() {
     s.app.go(Page::Checkup(checkup::Kind::Short));
     s.app.forget_passwords();
     s.wait(1);
-    assert!(matches!(s.app.page, Page::Settings) && s.sees("Unlock them"));
+    assert!(matches!(s.app.page, Page::Settings) && s.sees("Check your passwords"));
 }
 
 /// Sections, pages further in, switches, choices, menus and notes: all of it moves, a press counts right away, and then
@@ -1538,6 +1693,77 @@ fn the_door_answers() {
 }
 
 #[test]
+fn asked_to_stop() {
+    let mut s = mixed();
+    s.settings(Section::Passwords);
+    s.app.new_entry();
+    if let Page::Entry(draft) = &mut s.app.page {
+        draft.taken = true;
+    }
+    s.wait(1);
+    s.event(Event::Quit);
+    assert!(!s.app.quitting && s.app.passwords.is_some());
+    s.app.go(Page::List);
+    s.event(Event::Quit);
+    assert!(s.app.quitting && s.app.passwords.is_none());
+}
+
+/// Locking never waits for anything that moves or sounds: it's done by the end of the frame it was asked for in.
+#[test]
+fn locking_is_at_once() {
+    let mut s = mixed();
+    (s.app.settings.still, s.app.settings.sounds) = (false, true);
+    s.app.settle();
+    s.settings(Section::Security);
+    let spot = s.parts.iter().find(|(name, _)| name == "Lock now").unwrap().1.center();
+    let button = |pressed| E::PointerButton { pos: spot, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    s.frame(vec![E::PointerMoved(spot)]);
+    s.frame(vec![button(true)]);
+    s.frame(vec![button(false)]);
+    assert!(s.app.passwords.is_none() && s.app.lock.is_none());
+    assert_eq!(sound::HEARD.get(), Some(Sound::Lock));
+    let mut s = mixed();
+    (s.app.settings.still, s.app.settings.sounds) = (false, true);
+    s.app.settle();
+    s.tell.send(Event::Locked).unwrap();
+    s.app.take_events();
+    assert!(s.app.passwords.is_none());
+    motion::settle(true);
+}
+
+#[test]
+fn sounds_are_a_choice() {
+    let mut s = mixed();
+    assert!(!s.app.settings.sounds);
+    s.settings(Section::General);
+    sound::HEARD.set(None);
+    s.click("After copying: Stay open");
+    assert!(sound::HEARD.get().is_none() && !s.sees("Volume"));
+    s.click("Sounds");
+    assert_eq!(sound::HEARD.get(), Some(Sound::Open));
+    s.wait(2);
+    s.click("Volume: Quiet");
+    assert!(saved(&s).sounds && saved(&s).volume == Volume::Quiet);
+    s.click("After copying: Close");
+    assert_eq!(sound::HEARD.get(), Some(Sound::Switch));
+}
+
+/// Numbers count up when their page opens, and end on what's true.
+#[test]
+fn numbers_count_up() {
+    let mut s = Screen::with(many(9), Vec::new(), Vec::new());
+    s.app.settings.still = false;
+    s.app.settle();
+    s.settings(Section::About);
+    let tile = |s: &Screen| s.texts.iter().filter(|(t, r)| r.min.x > 200.0 && r.min.y > 200.0 && t.parse::<usize>().is_ok()).map(|(t, _)| t.parse::<usize>().unwrap()).max().unwrap();
+    assert!(tile(&s) < 9);
+    s.time += 1.0;
+    s.wait(2);
+    assert_eq!(tile(&s), 9);
+    motion::settle(true);
+}
+
+#[test]
 fn a_rows_page_by_keys() {
     let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[]), group("B", &[])]);
     s.write("git");
@@ -1592,4 +1818,19 @@ fn a_copy_in_another_folder_once_a_day() {
     std::fs::remove_dir_all(&folder).unwrap();
     copied(&mut s);
     assert!(!s.app.second_problem);
+}
+
+#[test]
+fn a_popup_without_the_focus_goes_when_someone_clicks_beside_it() {
+    let mut s = Screen::with(vec![login("Harbour", "sam", "made-up-1")], Vec::new(), Vec::new());
+    s.app.query = "har".into();
+    s.tell.send(Event::Beside).unwrap();
+    s.app.take_events();
+    assert!(s.app.query.is_empty(), "it closed");
+    // The settings are an ordinary window, and stay. What's typed there isn't lost.
+    s.app.open_settings(Section::General);
+    s.app.query = "har".into();
+    s.tell.send(Event::Beside).unwrap();
+    s.app.take_events();
+    assert!(s.app.in_settings && s.app.query == "har");
 }

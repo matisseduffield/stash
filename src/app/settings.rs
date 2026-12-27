@@ -48,7 +48,7 @@ pub enum End<'a> {
     Menu(&'a [&'a str], usize),
     Keys(&'a [&'a str]),
     /// A menu of keys to press, where no keys at all means it's off.
-    KeyMenu(&'a [&'a [&'a str]], usize),
+    KeyMenu(&'a [Vec<&'a str>], usize),
     Button(&'a str),
 }
 
@@ -322,7 +322,10 @@ impl App {
     }
 
     pub fn settings_page(&mut self, ui: &mut egui::Ui) {
-        // An open menu takes Escape for itself.
+        // Listening for keys takes Escape for itself, and so does an open menu.
+        if self.listening && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.listening = false;
+        }
         if !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             if matches!(self.section, Section::Passwords | Section::Codes) && !self.query.is_empty() {
                 self.query.clear();
@@ -494,6 +497,7 @@ impl App {
         }) {
             self.back();
             self.say(format!("{title} code removed."));
+            sound::play(Sound::Gone);
             if let Some(note) = &mut self.note {
                 (note.undo, note.until) = (Some(Gone::Code(0)), Instant::now() + Duration::from_secs(12));
             }
@@ -539,7 +543,15 @@ const SIDEBAR: Color32 = Color32::from_rgb(0x1B, 0x1D, 0x1F);
 /// What floats over the rest: menus and notes.
 const RAISED: Color32 = Color32::from_rgb(0x30, 0x34, 0x37);
 pub const SHADOW: egui::Shadow = egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(110) };
-const GREEN: Color32 = Color32::from_rgb(0x34, 0xC1, 0x6B);
+const LEAF: Color32 = Color32::from_rgb(0x34, 0xA8, 0x53);
+
+/// What the drawings of the settings stand on. The same few in every section.
+pub const SKY: Color32 = look::BLUE;
+pub const GRASS: Color32 = LEAF;
+pub const SUN: Color32 = Color32::from_rgb(0xF0, 0x9A, 0x24);
+pub const GRAPE: Color32 = Color32::from_rgb(0x8B, 0x7B, 0xFF);
+pub const ROSE: Color32 = Color32::from_rgb(0xE8, 0x57, 0x8E);
+pub const SLATE: Color32 = Color32::from_rgb(0x6B, 0x72, 0x80);
 
 pub fn tone(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -563,8 +575,8 @@ pub fn pushed(ui: &egui::Ui, answer: &egui::Response) -> f32 {
 /// A small picture on a coloured square, as in the sidebar.
 pub fn badge(painter: &egui::Painter, centre: egui::Pos2, size: f32, picture: Glyph, colour: Color32) {
     let spot = Rect::from_center_size(centre, Vec2::splat(size));
-    painter.rect_filled(spot, CornerRadius::same(6), colour);
-    glyph(painter, picture, spot.shrink(4.0), Color32::WHITE);
+    painter.rect_filled(spot, CornerRadius::same(if size > 24.0 { 7 } else { 6 }), colour);
+    glyph(painter, picture, spot.shrink(size * 0.19), Color32::WHITE);
 }
 
 pub fn pane_title(ui: &mut egui::Ui, text: &str, sub: &str) {
@@ -629,7 +641,7 @@ pub fn remark(ui: &mut egui::Ui, text: &str) {
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(CARD)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -669,7 +681,7 @@ pub fn toggle(ui: &egui::Ui, id: egui::Id, end: egui::Pos2, tall: f32, on: bool)
     let held = ui.ctx().read_response(id).is_some_and(|answer| answer.is_pointer_button_down_on());
     let held = motion::turn(ui.ctx(), id.with("held"), held, motion::QUICK);
     let track = Rect::from_min_size(pos2(end.x - tall / 0.6, end.y - tall / 2.0), vec2(tall / 0.6, tall));
-    ui.painter().rect_filled(track, track.height() / 2.0, Color32::from_rgb(0x46, 0x4B, 0x4F).lerp_to_gamma(GREEN, slide));
+    ui.painter().rect_filled(track, track.height() / 2.0, Color32::from_rgb(0x46, 0x4B, 0x4F).lerp_to_gamma(look::BLUE, slide));
     let round = tall * 0.8;
     let wide = round + tall * (0.22 * (slide * (1.0 - slide) * 4.0)).max(0.16 * held);
     let room = track.width() - tall * 0.2 - wide;
@@ -736,16 +748,22 @@ fn arrows(ui: &egui::Ui, spot: Rect, near: f32) {
 
 /// One setting: what it is, perhaps a few words about it, and its control.
 pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
+    lined(ui, None, text, sub, end)
+}
+
+/// The same with a drawing of what it's about.
+pub fn setting(ui: &mut egui::Ui, picture: Glyph, colour: Color32, text: &str, end: End<'_>) -> Hit {
+    lined(ui, Some((picture, colour)), text, "", end)
+}
+
+pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, sub: &str, end: End<'_>) -> Hit {
     let look = look();
-    let height = if sub.is_empty() { 43.0 } else { 56.0 };
+    let height = if !sub.is_empty() { 56.0 } else if picture.is_some() { LINE } else { 43.0 };
     let whole = matches!(end, End::Switch(_) | End::Into(_));
     let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), height), if whole { Sense::click() } else { Sense::hover() });
     let mut hit = Hit { clicked: whole && answer.clicked(), chosen: None };
     if whole {
-        // A switch says enough by itself, so its line only lights up for the Tab key.
-        if !matches!(end, End::Switch(_)) || answer.has_focus() {
-            hover(ui, rect, &answer);
-        }
+        hover(ui, rect, &answer);
         let on = if let End::Switch(on) = end { Some(on) } else { None };
         answer.widget_info(|| match on {
             Some(on) => egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, text),
@@ -779,10 +797,11 @@ pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
             let track = Rect::from_min_max(pos2(right - each * options.len() as f32 - 6.0, mid - 14.5), pos2(right, mid + 14.5));
             ui.painter().rect_filled(track, CornerRadius::same(9), Color32::from_black_alpha(90));
             let place = |i: f32| Rect::from_min_size(pos2(track.min.x + 3.0 + each * i, track.min.y + 3.0), vec2(each, 23.0));
-            // One highlight that goes to whatever is chosen.
-            ui.painter().rect_filled(place(motion::follow(ui.ctx(), answer.id.with("chosen"), at as f32, motion::SMOOTH)), CornerRadius::same(7), Color32::from_rgb(0x4A, 0x50, 0x54));
             for (i, option) in options.iter().enumerate() {
                 let spot = place(i as f32);
+                // It grows from the middle of whatever is chosen.
+                let on = motion::turn(ui.ctx(), answer.id.with(("chosen", i)), i == at, motion::QUICK);
+                ui.painter().rect_filled(spot.shrink2(vec2(9.0, 5.0) * (1.0 - on)), CornerRadius::same(7), Color32::from_rgb(0x4A, 0x50, 0x54).gamma_multiply(on));
                 let choice = ui.interact(spot, answer.id.with(i), Sense::click());
                 choice.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == at, format!("{text}: {option}")));
                 if choice.has_focus() {
@@ -816,7 +835,9 @@ pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
         }
         End::KeyMenu(options, at) => {
             let name = |i: usize| if options[i].is_empty() { "Off".to_owned() } else { options[i].join(" ") };
-            let wide = |i: usize| if options[i].is_empty() { ui.painter().layout_no_wrap("Off".into(), medium(13.5), look.text).size().x } else { caps_width(ui.painter(), options[i]) };
+            // Off, and the way to keys that aren't in the list, are only words.
+            let words = |i: usize| options[i].is_empty() || options[i].len() == 1;
+            let wide = |i: usize| if words(i) { ui.painter().layout_no_wrap(name(i), medium(13.5), look.text).size().x } else { caps_width(ui.painter(), &options[i]) };
             let spot = Rect::from_min_max(pos2(right - wide(at) - 32.0, mid - 15.0), pos2(right + 4.0, mid + 15.0));
             let press = ui.interact(spot, answer.id.with("menu"), Sense::click());
             press.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{text}: {}", name(at))));
@@ -824,10 +845,10 @@ pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
             ui.painter().rect_filled(spot, CornerRadius::same(8), white(16.0 * near));
             ring(ui, spot, 8, &press, look.text);
             let draw = |painter: &egui::Painter, end: egui::Pos2, i: usize| {
-                if options[i].is_empty() {
-                    painter.text(end, Align2::RIGHT_CENTER, "Off", medium(13.5), look.text);
+                if words(i) {
+                    painter.text(end, Align2::RIGHT_CENTER, name(i), medium(13.5), look.text);
                 } else {
-                    caps(painter, end, options[i]);
+                    caps(painter, end, &options[i]);
                 }
             };
             draw(ui.painter(), pos2(spot.max.x - 28.0, mid), at);
@@ -841,12 +862,19 @@ pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
             (hit.clicked, edge) = small_button(ui, answer.id.with("button"), pos2(right, mid), label, &format!("{label}: {text}"));
         }
     }
-    let room = edge - rect.min.x - 28.0;
+    if hit.chosen.is_some() {
+        sound::play(Sound::Switch);
+    }
+    let start = if picture.is_some() { 50.0 } else { 14.0 };
+    if let Some((picture, colour)) = picture {
+        badge(ui.painter(), pos2(rect.min.x + 25.0, mid), 26.0, picture, colour);
+    }
+    let room = edge - rect.min.x - start - 14.0;
     if sub.is_empty() {
-        line(ui.painter(), pos2(rect.min.x + 14.0, mid - 9.0), room, text, medium(14.0), look.text);
+        line(ui.painter(), pos2(rect.min.x + start, mid - 9.0), room, text, medium(14.0), look.text);
     } else {
-        line(ui.painter(), pos2(rect.min.x + 14.0, rect.min.y + 9.0), room, text, medium(14.0), look.text);
-        line(ui.painter(), pos2(rect.min.x + 14.0, rect.min.y + 30.0), room, sub, medium(12.0), look.quiet);
+        line(ui.painter(), pos2(rect.min.x + start, rect.min.y + 9.0), room, text, medium(14.0), look.text);
+        line(ui.painter(), pos2(rect.min.x + start, rect.min.y + 30.0), room, sub, medium(12.0), look.quiet);
     }
     hit
 }
@@ -897,6 +925,49 @@ fn pill_in(ui: &mut egui::Ui, text: &str, ink: Color32, fill: impl Fn(f32, f32) 
     answer
 }
 
+/// One of a few big choices, `rect` large, with room for a drawing above its name. Whether it was pressed, and how far it's
+/// the one that counts.
+pub fn pick_tile(ui: &egui::Ui, rect: Rect, about: &str, words: &str, on: bool) -> (bool, f32) {
+    let answer = ui.interact(rect, egui::Id::unique(("choice", about, words)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    answer.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, format!("{about}: {words}")));
+    let on = motion::turn(ui.ctx(), answer.id.with("on"), on, motion::QUICK);
+    let painter = ui.painter();
+    let spot = rect.shrink(1.5 * pushed(ui, &answer));
+    let ground = CARD.lerp_to_gamma(Color32::WHITE, 0.045 * lit(ui, &answer) * (1.0 - on)).lerp_to_gamma(CARD.lerp_to_gamma(look::BLUE, 0.17), on);
+    painter.rect(spot, CornerRadius::same(14), ground, Stroke::new(1.5, look::BLUE.gamma_multiply(on)), egui::StrokeKind::Inside);
+    ring(ui, spot, 14, &answer, look().text);
+    painter.text(pos2(rect.center().x, rect.max.y - 21.0), Align2::CENTER_CENTER, words, bold(13.0), look().text);
+    if answer.clicked() {
+        sound::play(Sound::Switch);
+    }
+    (answer.clicked(), on)
+}
+
+/// A few tiles beside each other, `tall` high. Gives where they go.
+pub fn beside<const N: usize>(ui: &mut egui::Ui, tall: f32) -> [Rect; N] {
+    const BETWEEN: f32 = 10.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
+    let wide = (rect.width() - BETWEEN * (N - 1) as f32) / N as f32;
+    std::array::from_fn(|at| Rect::from_min_size(pos2(rect.min.x + (wide + BETWEEN) * at as f32, rect.min.y), vec2(wide, tall)))
+}
+
+/// A number that counts up to what it is, each time its page is opened anew: `visit` says which time this is.
+pub fn counted(ui: &egui::Ui, about: &str, visit: u32, many: usize) -> usize {
+    let id = egui::Id::unique(("counted", about));
+    if ui.data(|d| d.get_temp::<u32>(id)) != Some(visit) {
+        ui.data_mut(|d| d.insert_temp(id, visit));
+        motion::put(ui.ctx(), id.with("so far"), 0.0);
+    }
+    motion::follow(ui.ctx(), id.with("so far"), many as f32, 0.4).round() as usize
+}
+
+/// A tile with a number on it, and what there are that many of.
+pub fn number_tile(painter: &egui::Painter, rect: Rect, picture: Glyph, colour: Color32, number: &str, words: &str) {
+    badge(painter, rect.min + vec2(27.0, 27.0), 26.0, picture, colour);
+    line(painter, rect.min + vec2(14.0, 51.0), rect.width() - 28.0, number, bold(17.0), look().text);
+    line(painter, rect.min + vec2(14.0, 74.0), rect.width() - 28.0, words, medium(12.5), look().quiet);
+}
+
 pub fn logo(painter: &egui::Painter, spot: Rect, picture: Option<&egui::TextureHandle>, name: &str) {
     if let Some(texture) = picture {
         painter.image(texture.id(), spot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -931,6 +1002,25 @@ pub enum Glyph {
     UpDown,
     Cross,
     Tick,
+    Windows,
+    Keyboard,
+    Spark,
+    Speaker,
+    Mouse,
+    Rows,
+    Letters,
+    Mail,
+    Covered,
+    Timer,
+    Screen,
+    Sheets,
+    Person,
+    Shield,
+    Door,
+    Larger,
+    Again,
+    Signs,
+    Copies,
 }
 
 /// The cog, any part of a turn round.
@@ -1028,5 +1118,108 @@ pub fn glyph(painter: &egui::Painter, which: Glyph, spot: Rect, ink: Color32) {
             path(&[(19.0, 5.0), (5.0, 19.0)]);
         }
         Glyph::Tick => path(&[(3.6, 12.6), (9.4, 18.4), (20.4, 6.2)]),
+        Glyph::Windows => {
+            for (x, y) in [(3.4, 3.4), (12.8, 3.4), (3.4, 12.8), (12.8, 12.8)] {
+                painter.rect_filled(Rect::from_min_size(at(x, y), Vec2::splat(7.8 * k)), 1.4 * k, ink);
+            }
+        }
+        Glyph::Keyboard => {
+            square(2.4, 5.6, 19.2, 12.8, 3.2);
+            for x in [7.0, 12.0, 17.0] {
+                blob(x, 10.0, 1.25);
+            }
+            path(&[(8.2, 14.4), (15.8, 14.4)]);
+        }
+        // Something on its way, with where it was behind it.
+        Glyph::Spark => {
+            painter.circle_filled(at(16.0, 12.0), 4.6 * k, ink);
+            for (y, x) in [(7.0, 5.4), (12.0, 2.8), (17.0, 5.4)] {
+                path(&[(x, y), (9.0, y)]);
+            }
+        }
+        Glyph::Speaker => {
+            painter.add(egui::Shape::closed_line(vec![at(3.2, 9.4), at(6.8, 9.4), at(11.6, 5.0), at(11.6, 19.0), at(6.8, 14.6), at(3.2, 14.6)], pen));
+            path(&arc(11.6, 12.0, 4.6, 48.0, 132.0));
+            path(&arc(11.6, 12.0, 8.8, 48.0, 132.0));
+        }
+        Glyph::Mouse => {
+            square(6.0, 2.8, 12.0, 18.4, 6.0);
+            path(&[(12.0, 7.0), (12.0, 10.6)]);
+        }
+        Glyph::Rows => {
+            for y in [5.6, 12.0, 18.4] {
+                blob(4.6, y, 1.6);
+                path(&[(9.4, y), (20.6, y)]);
+            }
+        }
+        // First to last, from the top down.
+        Glyph::Letters => {
+            path(&[(3.4, 6.0), (13.6, 6.0)]);
+            path(&[(3.4, 12.0), (10.6, 12.0)]);
+            path(&[(3.4, 18.0), (7.6, 18.0)]);
+            path(&[(17.4, 5.0), (17.4, 19.0)]);
+            path(&[(13.8, 15.4), (17.4, 19.2), (21.0, 15.4)]);
+        }
+        Glyph::Mail => {
+            square(2.8, 5.0, 18.4, 14.0, 3.0);
+            path(&[(4.6, 7.8), (12.0, 13.4), (19.4, 7.8)]);
+        }
+        Glyph::Covered => {
+            let lid = |up: f32| (0..=20).map(|i| i as f32 / 10.0 - 1.0).map(|u| (12.0 + 9.4 * u, 12.0 - up * (1.0 - u * u))).collect::<Vec<_>>();
+            path(&lid(6.6));
+            path(&lid(-6.6));
+            blob(12.0, 12.0, 2.9);
+            path(&[(4.6, 20.0), (19.4, 4.0)]);
+        }
+        Glyph::Timer => {
+            ring(12.0, 13.4, 7.8);
+            path(&[(12.0, 9.4), (12.0, 13.6)]);
+            path(&[(9.2, 2.6), (14.8, 2.6)]);
+        }
+        Glyph::Screen => {
+            square(2.8, 4.0, 18.4, 12.6, 2.6);
+            path(&[(8.0, 20.4), (16.0, 20.4)]);
+        }
+        Glyph::Sheets => {
+            square(8.6, 8.6, 12.0, 12.0, 3.0);
+            path(&[(5.6, 15.2), (4.4, 14.8), (3.4, 13.6), (3.4, 6.2), (4.0, 4.4), (5.4, 3.5), (12.6, 3.4), (14.2, 4.0), (15.0, 5.4)]);
+        }
+        Glyph::Person => {
+            ring(12.0, 7.8, 4.1);
+            path(&(0..=20).map(|i| (i as f32 * 9.0 - 90.0).to_radians()).map(|turn| (12.0 + 7.8 * turn.sin(), 20.6 - 6.6 * turn.cos())).collect::<Vec<_>>());
+        }
+        Glyph::Shield => {
+            let side = [(12.0, 2.8), (19.6, 5.8), (19.6, 11.4), (18.4, 15.4), (15.8, 18.8), (12.0, 21.2)];
+            let other = side.iter().rev().skip(1).take(4).map(|(x, y)| (24.0 - x, *y));
+            painter.add(egui::Shape::closed_line(side.iter().copied().chain(other).map(|(x, y)| at(x, y)).collect(), pen));
+            path(&[(8.4, 11.8), (11.2, 14.6), (15.8, 9.4)]);
+        }
+        Glyph::Door => {
+            path(&[(10.0, 3.6), (5.4, 3.6), (4.2, 4.8), (4.2, 19.2), (5.4, 20.4), (10.0, 20.4)]);
+            path(&[(9.6, 12.0), (20.4, 12.0)]);
+            path(&[(16.0, 7.4), (20.6, 12.0), (16.0, 16.6)]);
+        }
+        // A small letter and a large one.
+        Glyph::Larger => {
+            path(&[(2.6, 18.6), (6.0, 10.4), (9.4, 18.6)]);
+            path(&[(3.9, 15.8), (8.1, 15.8)]);
+            path(&[(10.6, 18.6), (16.0, 4.6), (21.4, 18.6)]);
+            path(&[(12.6, 13.8), (19.4, 13.8)]);
+        }
+        Glyph::Again => {
+            path(&arc(12.0, 12.0, 8.2, -30.0, 248.0));
+            path(&[(4.4, 3.8), (7.6, 5.0), (6.6, 8.6)]);
+        }
+        Glyph::Signs => {
+            path(&[(9.6, 3.6), (7.4, 20.4)]);
+            path(&[(16.6, 3.6), (14.4, 20.4)]);
+            path(&[(4.2, 8.8), (20.4, 8.8)]);
+            path(&[(3.6, 15.2), (19.8, 15.2)]);
+        }
+        Glyph::Copies => {
+            square(3.6, 9.4, 16.8, 11.0, 3.0);
+            path(&[(6.0, 6.0), (18.0, 6.0)]);
+            path(&[(8.4, 2.8), (15.6, 2.8)]);
+        }
     }
 }

@@ -14,7 +14,17 @@ pub enum Shortcut {
     CtrlShiftSpace,
     AltBacktick,
     Off,
+    /// Any others: what's held down, as one of the three below or more, and the key, by its number in Windows.
+    Own(u8, u8),
 }
+
+pub const ALT: u8 = 1;
+pub const CTRL: u8 = 2;
+pub const SHIFT: u8 = 4;
+const FUNCTION: [&str; 12] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+const PLAIN: [&str; 36] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+];
 
 impl Shortcut {
     pub const ALL: [Self; 6] = [Self::CtrlAlt2, Self::CtrlAltS, Self::CtrlAltSpace, Self::CtrlShiftSpace, Self::AltBacktick, Self::Off];
@@ -24,14 +34,62 @@ impl Shortcut {
         !matches!(self, Self::CtrlAltSpace | Self::AltBacktick)
     }
 
-    pub fn keys(self) -> &'static [&'static str] {
+    pub fn keys(self) -> Vec<&'static str> {
         match self {
-            Self::CtrlAlt2 => &["Ctrl", "Alt", "2"],
-            Self::CtrlAltS => &["Ctrl", "Alt", "S"],
-            Self::CtrlAltSpace => &["Ctrl", "Alt", "Space"],
-            Self::CtrlShiftSpace => &["Ctrl", "Shift", "Space"],
-            Self::AltBacktick => &["Alt", "`"],
-            Self::Off => &[],
+            Self::CtrlAlt2 => vec!["Ctrl", "Alt", "2"],
+            Self::CtrlAltS => vec!["Ctrl", "Alt", "S"],
+            Self::CtrlAltSpace => vec!["Ctrl", "Alt", "Space"],
+            Self::CtrlShiftSpace => vec!["Ctrl", "Shift", "Space"],
+            Self::AltBacktick => vec!["Alt", "`"],
+            Self::Off => Vec::new(),
+            Self::Own(held, key) => {
+                let held = [(CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, "Shift")].into_iter().filter(|(one, _)| held & one != 0).map(|(_, name)| name);
+                held.chain(Self::name(key)).collect()
+            }
+        }
+    }
+
+    /// What a key is called, if it's a letter, a number or one of F1 to F12.
+    fn name(key: u8) -> Option<&'static str> {
+        match key {
+            b'0'..=b'9' => Some(PLAIN[usize::from(key - b'0')]),
+            b'A'..=b'Z' => Some(PLAIN[usize::from(key - b'A') + 10]),
+            0x70..=0x7B => Some(FUNCTION[usize::from(key - 0x70)]),
+            _ => None,
+        }
+    }
+
+    /// The shortcut for these keys, going by the key's name. Every other program loses them, so not for keys that something
+    /// else is likely to want, such as Ctrl and C, or Alt and F4.
+    pub fn of(held: u8, name: &str) -> Option<Self> {
+        let key = (0x30..=0x7B).find(|key| Self::name(*key) == Some(name))?;
+        let own = Self::Own(held, key).allowed()?;
+        // It may be one of the usual ones.
+        Some(Self::ALL.into_iter().find(|usual| usual.keys() == own.keys()).unwrap_or(own))
+    }
+
+    /// Itself, unless the file it's from says something that can't be.
+    pub fn allowed(self) -> Option<Self> {
+        match self {
+            Self::Own(held, key) => (held <= ALT | CTRL | SHIFT && held & (ALT | CTRL) != 0 && held.count_ones() >= 2 && Self::name(key).is_some()).then_some(self),
+            _ => Some(self),
+        }
+    }
+
+    /// As a number of its own, to be told apart by.
+    #[cfg_attr(any(not(windows), test), allow(dead_code))]
+    fn number(self) -> usize {
+        match self {
+            Self::Own(held, key) => 0x100 + (usize::from(held) << 8) + usize::from(key),
+            _ => Self::ALL.iter().position(|s| *s == self).unwrap_or(0),
+        }
+    }
+
+    #[cfg_attr(any(not(windows), test), allow(dead_code))]
+    fn numbered(number: usize) -> Option<Self> {
+        match number.checked_sub(0x100) {
+            None => Self::ALL.get(number).copied(),
+            Some(own) => Self::Own(u8::try_from(own >> 8).ok()?, own as u8).allowed(),
         }
     }
 }
@@ -52,13 +110,16 @@ pub fn data_folder() -> PathBuf {
 
 /// Copies something that isn't secret, such as a username.
 pub fn copy_text(text: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
     arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub use windows::*;
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 mod windows {
     use image::GrayImage;
     use std::{
@@ -70,7 +131,11 @@ mod windows {
         },
         time::Duration,
     };
-    use super::Shortcut;
+    use super::{Shortcut, data_folder};
+    use crate::{
+        taskbar::{self, Screen},
+        watch::{Sight, Verdict, Watch},
+    };
     use stash::NAME;
     use windows_sys::Win32::{
         Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, WPARAM},
@@ -80,7 +145,7 @@ mod windows {
             DataExchange::*, Diagnostics::Debug::*, ErrorReporting::*, LibraryLoader::*, Memory::*, Ole::CF_UNICODETEXT, Registry::*, RemoteDesktop::*,
             SystemInformation::GetTickCount64, Threading::*, Time::*,
         },
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     };
     use zeroize::Zeroizing;
 
@@ -95,6 +160,14 @@ mod windows {
     #[derive(Clone, Copy, PartialEq)]
     pub enum Event {
         Opened,
+        /// Right after that, if it's the settings that are wanted.
+        Settings,
+        /// The popup was put away with the icon or the shortcut.
+        Closed,
+        /// It never had the focus, and someone clicked beside it or another program came to the front.
+        Beside,
+        /// Another start of the program asked it to stop, to be replaced for example.
+        Quit,
         /// Windows was locked, went to sleep, or was handed to someone else.
         Locked,
         /// Now and then, also while the popup is hidden: see `rest`.
@@ -107,12 +180,22 @@ mod windows {
     const LATER: u32 = WM_APP + 3;
     const GONE: u32 = WM_APP + 4;
     const SHORTCUT: u32 = WM_APP + 5;
+    const QUIT: u32 = WM_APP + 6;
     // Its timers.
     const TICK: usize = 1;
     const UNCLOAK: usize = 2;
     const WIPE: usize = 3;
-    /// Space between the popup and the bar, before scaling.
-    const GAP: f32 = 8.0;
+    /// The first of a few, one for each of `CHECKS`.
+    const EARLY: usize = 10;
+    /// How long after starting, or after a new bar says it's there, the icon is put there again.
+    const CHECKS: [u32; 4] = [5_000, 15_000, 45_000, 120_000];
+    const WATCH: usize = 4;
+    /// How often it's looked at whether the popup should go, in milliseconds, while it's open and doesn't have the focus.
+    const LOOK: isize = 30;
+    /// How long clicks beside it don't count, in milliseconds.
+    const PATIENCE: u64 = 0;
+    /// Windows draws the popup's shadow, outside of it.
+    const ROOM: f32 = 0.0;
 
     /// Where the popup belongs: x of its icon, and the y its nearest edge keeps.
     static ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
@@ -121,9 +204,14 @@ mod windows {
     static SPREAD: AtomicBool = AtomicBool::new(false);
     /// The settings have been put in the middle, and may be dragged from there.
     static CENTRED: AtomicBool = AtomicBool::new(false);
+    /// Open, and not known to have had the focus yet.
+    static WATCHED: Mutex<Option<Watch>> = Mutex::new(None);
+    /// Started along with Windows.
+    static QUIET: AtomicBool = AtomicBool::new(false);
     static TRAY_WINDOW: AtomicIsize = AtomicIsize::new(0);
     // What the icon's window has managed to get from Windows so far.
     static HAS_ICON: AtomicBool = AtomicBool::new(false);
+    static RIGHT_SETTINGS: AtomicBool = AtomicBool::new(false);
     static HAS_SHORTCUT: AtomicBool = AtomicBool::new(false);
     /// Which shortcut it should have, by its place among `Shortcut::ALL`.
     static SHORTCUT_WANTED: AtomicUsize = AtomicUsize::new(0);
@@ -298,28 +386,10 @@ mod windows {
 
     // ------------------------------------------------------------ the window
 
-    /// A monitor: the part that the bar leaves free, all of it, and the gap to keep in its own pixels.
-    struct Screen {
-        work: RECT,
-        whole: RECT,
-        gap: i32,
-    }
-
-    impl Screen {
-        fn at(x: i32, y: i32) -> Self {
-            Self::of(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
-        }
-
-        fn of(monitor: HMONITOR) -> Self {
-            unsafe {
-                let mut info: MONITORINFO = std::mem::zeroed();
-                info.cbSize = size_of::<MONITORINFO>() as u32;
-                GetMonitorInfoW(monitor, &mut info);
-                let (mut dpi, mut same) = (96, 96);
-                GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
-                Self { work: info.rcWork, whole: info.rcMonitor, gap: (GAP * dpi as f32 / 96.0) as i32 }
-            }
-        }
+    /// The monitor the popup is on, or goes to. If nothing is known, the main one: that's where the bar is.
+    fn here() -> Screen {
+        let (x, y) = anchor().unwrap_or((0, 0));
+        Screen::at(x, y, ROOM)
     }
 
     /// The popup. The handle may cross threads.
@@ -466,7 +536,7 @@ mod windows {
         pub fn centre(self, size: (i32, i32)) {
             unsafe {
                 let moved = CENTRED.swap(true, Relaxed);
-                let work = Screen::of(MonitorFromWindow(self.hwnd(), MONITOR_DEFAULTTONEAREST)).work;
+                let work = Screen::of(MonitorFromWindow(self.hwnd(), MONITOR_DEFAULTTONEAREST), ROOM).work;
                 let (w, h) = (size.0.min(work.right - work.left), size.1.min(work.bottom - work.top));
                 let (x, y) = ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2);
                 SetWindowPos(self.hwnd(), ptr::null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | if moved { SWP_NOMOVE } else { 0 });
@@ -499,16 +569,8 @@ mod windows {
                 let mut now: RECT = std::mem::zeroed();
                 GetWindowRect(self.hwnd(), &mut now);
                 let (w, h) = size.unwrap_or((now.right - now.left, now.bottom - now.top));
-                let (x, edge) = anchor().unwrap_or_else(|| {
-                    let Screen { work, gap, .. } = Screen::at(0, 0);
-                    ((work.left + work.right - w) / 2, work.bottom - gap)
-                });
-                let Screen { work, whole, gap } = Screen::at(x, edge);
-                let x = x.min(work.right - w - gap).max(work.left + gap);
-                // In the top half it hangs down from a bar along the top, otherwise it stands on the bar.
-                let y = if edge < (whole.top + whole.bottom) / 2 { edge } else { edge - h };
-                // The screen may have changed since: whatever happens, all of it has to be in view.
-                let y = y.min(work.bottom - h).max(work.top);
+                let screen = here();
+                let (x, y) = screen.put(&screen.aim(None, anchor()), (w, h));
                 if size.is_none() || (now.left, now.top, now.right - now.left, now.bottom - now.top) != (x, y, w, h) {
                     SetWindowPos(self.hwnd(), HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
                 }
@@ -534,18 +596,27 @@ mod windows {
             let just_closed = GetTickCount64().saturating_sub(HIDDEN_AT.load(Relaxed)) < 300;
             if window.dialog().is_none() && ((window.visible() && !SPREAD.load(Relaxed)) || just_closed) {
                 window.hide();
+                (shell.tell)(Event::Closed);
                 return;
             }
-            let mut at = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut at);
-            let Screen { work, whole, gap } = Screen::at(at.x, at.y);
-            let half_bar = gap * 3;
-            let down = at.y < (whole.top + whole.bottom) / 2;
-            let edge = if down { work.top.max(at.y + half_bar) } else { work.bottom.min(at.y - half_bar) };
-            // Not past the side: that would be the next screen.
-            set_anchor(Some(((at.x - half_bar).max(whole.left), edge)));
         }
+        beside_pointer();
         open(shell);
+    }
+
+    /// The popup goes above the pointer, or below it for a bar along the top.
+    fn beside_pointer() {
+        unsafe {
+            let mut at = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut at) != 0 {
+                set_anchor(Some(Screen::at(at.x, at.y, ROOM).icon_at(at.x, at.y)));
+            }
+        }
+    }
+
+    /// Whether a right click on the icon goes straight to the settings.
+    pub fn right_click_settings(on: bool) {
+        RIGHT_SETTINGS.store(on, Relaxed);
     }
 
     fn open(shell: &Shell) {
@@ -559,6 +630,7 @@ mod windows {
             window.unminimise();
             unsafe { ShowWindow(window.hwnd(), SW_HIDE) };
         }
+        watch();
         (shell.tell)(Event::Opened);
         window.show();
         (shell.tell)(Event::Tick);
@@ -576,6 +648,7 @@ mod windows {
 
     /// False if the app is already running, in which case its popup has been opened, unless this was a quiet start.
     pub fn first_instance(quietly: bool) -> bool {
+        QUIET.store(quietly, Relaxed);
         unsafe {
             // Held for the life of the process on purpose.
             let ours = CreateMutexW(ptr::null(), 0, wide(&format!("Local\\{NAME}.single-instance")).as_ptr());
@@ -600,6 +673,22 @@ mod windows {
         }
     }
 
+    /// Asks the copy that's running to stop, and waits a moment for that. False if it's still there, with something unsaved
+    /// for example.
+    pub fn quit_running() -> bool {
+        for turn in 0..50 {
+            let other = unsafe { FindWindowW(tray_class().as_ptr(), ptr::null()) };
+            if other.is_null() {
+                return true;
+            }
+            if turn == 0 {
+                unsafe { PostMessageW(other, QUIT, 0, 0) };
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
     fn tray_icon(hwnd: HWND, message: NOTIFY_ICON_MESSAGE) -> bool {
         unsafe {
             let mut icon: NOTIFYICONDATAW = std::mem::zeroed();
@@ -609,7 +698,9 @@ mod windows {
             icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             icon.uCallbackMessage = TRAY;
             let size = GetSystemMetrics(SM_CXSMICON) * 2;
-            icon.hIcon = LoadImageW(GetModuleHandleW(ptr::null()), 2 as *const u16, IMAGE_ICON, size, size, LR_SHARED);
+            // The second is white, for a dark bar, and the third is dark.
+            let picture = if taskbar::draw_light() { 3usize } else { 2 };
+            icon.hIcon = LoadImageW(GetModuleHandleW(ptr::null()), picture as *const u16, IMAGE_ICON, size, size, LR_SHARED);
             for (to, from) in icon.szTip.iter_mut().zip(wide(NAME)) {
                 *to = from;
             }
@@ -631,9 +722,97 @@ mod windows {
         ask(&HAS_SHORTCUT, &|| claim(hwnd, SHORTCUT_WANTED.load(Relaxed)));
     }
 
+    /// Puts the icon there again, even if it was there already. A bar that replaces Windows' own may start later than this
+    /// does, or say it's new before it listens. The icon then went to the other bar, which said yes, and nobody sees it.
+    fn check(hwnd: HWND) {
+        HAS_ICON.store(false, Relaxed);
+        settle(hwnd);
+    }
+
+    /// A few checks while everything is still starting, then none.
+    fn check_early(hwnd: HWND) {
+        for (at, after) in CHECKS.into_iter().enumerate() {
+            unsafe { SetTimer(hwnd, EARLY + at, after, None) };
+        }
+    }
+
+    fn sight(window: Window) -> Sight {
+        unsafe {
+            let keys = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].map(|key| GetAsyncKeyState(i32::from(key)));
+            let (mut at, mut rect) = (POINT { x: 0, y: 0 }, std::mem::zeroed::<RECT>());
+            let known = GetCursorPos(&mut at) != 0 && GetWindowRect(window.hwnd(), &mut rect) != 0;
+            let front = GetForegroundWindow();
+            Sight {
+                now: GetTickCount64(),
+                open: window.visible() && !SPREAD.load(Relaxed),
+                front: front as isize,
+                ours: front == window.hwnd(),
+                down: keys.iter().any(|key| *key < 0),
+                tapped: keys.iter().any(|key| key & 1 != 0),
+                beside: known && PtInRect(&rect, at) == 0,
+            }
+        }
+    }
+
+    /// The popup is about to open. `Event::Beside` comes if it should go before it has had the focus.
+    pub fn watch() {
+        *WATCHED.lock().unwrap() = Some(Watch::new(unsafe { GetTickCount64() }, PATIENCE));
+        later(WATCH, LOOK);
+    }
+
+    /// The popup has the focus, so from now on it knows by itself when to go.
+    pub fn has_focus() {
+        *WATCHED.lock().unwrap() = None;
+    }
+
+    fn look(hwnd: HWND, shell: &Shell) {
+        let sight = sight(shell.window);
+        let verdict = WATCHED.lock().unwrap().as_mut().map_or(Verdict::Over, |watch| watch.look(sight));
+        if verdict == Verdict::Stay {
+            return;
+        }
+        unsafe { KillTimer(hwnd, WATCH) };
+        *WATCHED.lock().unwrap() = None;
+        if verdict == Verdict::Go {
+            (shell.tell)(Event::Beside);
+        }
+    }
+
+    /// Says once where Windows has put the icon, and how to get it out from there. After a quiet start only at the last check: a bar
+    /// that replaces Windows' own may take that long to come.
+    fn tip(hwnd: HWND, check: usize) {
+        if !HAS_ICON.load(Relaxed) || QUIET.load(Relaxed) && check + 1 < CHECKS.len() {
+            return;
+        }
+        let Some((title, text)) = taskbar::tip(NAME, &data_folder()) else { return };
+        let mut entry: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        entry.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        entry.hWnd = hwnd;
+        entry.uID = 1;
+        entry.uFlags = NIF_INFO;
+        entry.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        unsafe {
+            // The app's own icon, which can be seen on any colour.
+            let size = GetSystemMetrics(SM_CXICON);
+            entry.hBalloonIcon = LoadImageW(GetModuleHandleW(ptr::null()), 1 as *const u16, IMAGE_ICON, size, size, LR_SHARED);
+            // Both are short, so there's always a nought left at the end.
+            entry.szInfoTitle.iter_mut().zip(wide(&title)).for_each(|(to, from)| *to = from);
+            entry.szInfo.iter_mut().zip(wide(&text)).for_each(|(to, from)| *to = from);
+            Shell_NotifyIconW(NIM_MODIFY, &entry);
+        }
+    }
+
+    /// The bar has gone from dark to light or back, so the icon is drawn again.
+    fn turn(hwnd: HWND) {
+        if HAS_ICON.load(Relaxed) && taskbar::has_turned() {
+            check(hwnd);
+        }
+    }
+
     /// Asks Windows for one of the shortcuts. Each has a number of its own, so a new one can be had before the old one goes.
     fn claim(hwnd: HWND, at: usize) -> bool {
-        let (with, key) = match Shortcut::ALL[at] {
+        let Some(shortcut) = Shortcut::numbered(at) else { return false };
+        let (with, key) = match shortcut {
             Shortcut::CtrlAlt2 => (MOD_CONTROL | MOD_ALT, u32::from(b'2')),
             Shortcut::CtrlAltS => (MOD_CONTROL | MOD_ALT, u32::from(b'S')),
             Shortcut::CtrlAltSpace => (MOD_CONTROL | MOD_ALT, u32::from(VK_SPACE)),
@@ -643,6 +822,7 @@ mod windows {
                 0 => (MOD_ALT, u32::from(VK_OEM_3)),
                 key => (MOD_ALT, key),
             },
+            Shortcut::Own(held, key) => ([(super::ALT, MOD_ALT), (super::CTRL, MOD_CONTROL), (super::SHIFT, MOD_SHIFT)].into_iter().filter(|(one, _)| held & one != 0).fold(0, |all, (_, with)| all | with), u32::from(key)),
             Shortcut::Off => return true,
         };
         unsafe { RegisterHotKey(hwnd, at as i32 + 1, with | MOD_NOREPEAT, key) != 0 }
@@ -657,7 +837,7 @@ mod windows {
         if !claim(hwnd, to) {
             return false;
         }
-        if to != now && HAS_SHORTCUT.load(Relaxed) && Shortcut::ALL[now] != Shortcut::Off {
+        if to != now && HAS_SHORTCUT.load(Relaxed) && Shortcut::numbered(now) != Some(Shortcut::Off) {
             unsafe { UnregisterHotKey(hwnd, now as i32 + 1) };
         }
         SHORTCUT_WANTED.store(to, Relaxed);
@@ -668,7 +848,7 @@ mod windows {
     /// False if another program has it, in which case the one from before still works. Before the icon is there it's only
     /// remembered, to be asked for along with it.
     pub fn set_shortcut(to: Shortcut) -> bool {
-        let at = Shortcut::ALL.iter().position(|s| *s == to).unwrap_or(0);
+        let at = to.number();
         if tray_window().is_null() {
             SHORTCUT_WANTED.store(at, Relaxed);
             return true;
@@ -704,26 +884,40 @@ mod windows {
         let Some(shell) = SHELL.get() else { return unsafe { DefWindowProcW(hwnd, message, w, l) } };
         match message {
             TRAY => {
-                if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
-                    clicked(shell);
+                match l as u32 {
+                    WM_RBUTTONUP if RIGHT_SETTINGS.load(Relaxed) => {
+                        beside_pointer();
+                        open(shell);
+                        (shell.tell)(Event::Settings);
+                    }
+                    WM_LBUTTONUP | WM_RBUTTONUP => clicked(shell),
+                    _ => {}
                 }
             }
-            OPEN => open(shell),
+            QUIT => (shell.tell)(Event::Quit),
+            OPEN => {
+                open(shell);
+                check(hwnd);
+            }
             WM_HOTKEY => {
                 // Something else may have the focus while it waits, for a picture to be dropped on it for example.
                 let in_use = shell.window.visible() && unsafe { GetForegroundWindow() } == shell.window.hwnd();
                 if in_use && !SPREAD.load(Relaxed) {
                     shell.window.hide();
+                    (shell.tell)(Event::Closed);
                 } else if shell.window.visible() && !SPREAD.load(Relaxed) && shell.window.dialog().is_none() {
                     // It's there already, waiting with a code for example.
                     shell.window.front();
                 } else {
                     open(shell);
+                    // Someone who opens it with the keys may be doing that because the icon is gone.
+                    check(hwnd);
                 }
             }
             LATER => unsafe {
                 SetTimer(hwnd, w, l as u32, None);
             },
+            WM_TIMER if w == WATCH => look(hwnd, shell),
             WM_TIMER if w == UNCLOAK => {
                 unsafe { KillTimer(hwnd, UNCLOAK) };
                 shell.window.cloak(false);
@@ -739,6 +933,11 @@ mod windows {
                     unsafe { KillTimer(hwnd, WIPE) };
                 }
             }
+            WM_TIMER if (EARLY..EARLY + CHECKS.len()).contains(&w) => {
+                unsafe { KillTimer(hwnd, w) };
+                check(hwnd);
+                tip(hwnd, w - EARLY);
+            }
             WM_TIMER => {
                 settle(hwnd);
                 if unsafe { GetTickCount64() } >= NEXT_TICK.load(Relaxed) {
@@ -752,16 +951,21 @@ mod windows {
                 }
                 return 1;
             }
-            SHORTCUT => return LRESULT::from(w < Shortcut::ALL.len() && change_shortcut(hwnd, w)),
+            SHORTCUT => return LRESULT::from(change_shortcut(hwnd, w)),
             GONE => {
+                for at in 0..CHECKS.len() {
+                    unsafe { KillTimer(hwnd, EARLY + at) };
+                }
                 HAS_ICON.store(tray_icon(hwnd, NIM_DELETE), Relaxed);
             }
+            // Colours may have changed, and those of the bar with them.
+            WM_SETTINGCHANGE => turn(hwnd),
             // Only the app itself decides when the icon goes.
             WM_CLOSE => {}
             // The bar was restarted or replaced, and has forgotten every icon.
             _ if message == shell.taskbar_created => {
-                HAS_ICON.store(false, Relaxed);
-                settle(hwnd);
+                check(hwnd);
+                check_early(hwnd);
             }
             _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
         }
@@ -790,6 +994,7 @@ mod windows {
             }
             TRAY_WINDOW.store(hwnd as isize, Relaxed);
             settle(hwnd);
+            check_early(hwnd);
             // Not to the millisecond, so Windows can let it go along with something else that wakes the PC up.
             SetCoalescableTimer(hwnd, TICK, 5000, None, 1000);
             let _ = send.send(());
@@ -994,11 +1199,12 @@ mod windows {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub use elsewhere::*;
 
-/// Enough to work on the app and to test it.
-#[cfg(not(windows))]
+/// Enough to work on the app and to test it. The tests use it on Windows too, so they never touch the clipboard, the registry or the
+/// icon of the copy that is in use.
+#[cfg(any(not(windows), test))]
 mod elsewhere {
     use super::Shortcut;
     use std::{
@@ -1016,6 +1222,10 @@ mod elsewhere {
     #[allow(dead_code)]
     pub enum Event {
         Opened,
+        Settings,
+        Closed,
+        Beside,
+        Quit,
         Locked,
         Tick,
     }
@@ -1048,7 +1258,13 @@ mod elsewhere {
     pub fn anchor() -> Option<(i32, i32)> {
         None
     }
+    pub fn watch() {}
+    pub fn has_focus() {}
     pub fn set_anchor(_: Option<(i32, i32)>) {}
+    pub fn right_click_settings(_: bool) {}
+    pub fn quit_running() -> bool {
+        false
+    }
     pub fn first_instance(_: bool) -> bool {
         true
     }
@@ -1072,6 +1288,9 @@ mod elsewhere {
     }
     pub fn remove_icon() {}
     pub fn show_folder(folder: &Path) {
+        if cfg!(test) {
+            return;
+        }
         let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
     }
 
@@ -1108,6 +1327,9 @@ mod elsewhere {
         Ok(())
     }
     pub fn forget_copied() -> bool {
+        if cfg!(test) {
+            return true;
+        }
         let copied = COPIED.lock().unwrap().take();
         if let Some((secret, _)) = copied
             && let Ok(mut clipboard) = arboard::Clipboard::new()

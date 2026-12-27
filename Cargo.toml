@@ -1,11 +1,11 @@
 [package]
 name = "stash"
-version = "1.0.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.95"
+description = "A small popup for your passwords and two-factor codes"
 license = "MIT"
 repository = "https://github.com/matisseduffield/stash"
-description = "A small popup for your passwords and two-factor codes"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "x11"] }
@@ -54,3 +54,7 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# The tests encrypt a lot, which takes minutes unless what does that is made for speed.
+[profile.dev.package."*"]
+opt-level = 2

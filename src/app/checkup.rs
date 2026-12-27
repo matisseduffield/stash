@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub enum Kind {
     Reused,
     Short,
+    /// Long enough, but made of words, names or runs of keys.
+    Easy,
 }
 
 /// Fewer letters than this can be guessed by trying.
@@ -28,41 +30,58 @@ fn short(logins: &[Login]) -> Vec<usize> {
     (0..logins.len()).filter(|at| few(&logins[*at])).collect()
 }
 
+fn easy(logins: &[Login]) -> Vec<usize> {
+    let weak = |login: &Login| login.password.chars().count() >= SHORT && stash::strength::of(&login.password, &[&login.title, &login.username]) == stash::strength::Strength::Weak;
+    (0..logins.len()).filter(|at| weak(&logins[*at])).collect()
+}
+
 impl App {
-    /// The last card of the security section.
+    /// How many could be better, a tile for each reason.
     pub fn checkup(&mut self, ui: &mut egui::Ui) {
         if !self.has_passwords() {
             return;
         }
-        gap(ui);
-        caption(ui, "Your passwords");
-        let mut open = None;
-        card(ui, |ui| {
-            if self.passwords.is_none() {
-                if entry(ui, "Unlock them to see which to change", "", End::Button("Unlock")).clicked {
+        if self.passwords.is_none() {
+            card(ui, |ui| {
+                if setting(ui, Glyph::Shield, GRASS, "Check your passwords", End::Button("Unlock")).clicked {
                     self.go(Page::Unlock);
                 }
-                return;
-            }
-            let many: usize = reused(self.logins()).iter().map(Vec::len).sum();
-            if line_for(ui, "Used more than once", many) {
-                open = Some(Kind::Reused);
-            }
-            rule(ui);
-            if line_for(ui, &format!("Shorter than {SHORT} characters"), short(self.logins()).len()) {
-                open = Some(Kind::Short);
-            }
-        });
-        remark(ui, "Checked on this PC. Nothing is sent anywhere.");
-        if let Some(kind) = open {
-            self.go(Page::Checkup(kind));
+            });
+            return;
         }
+        let all = [
+            (Kind::Reused, Glyph::Sheets, "Used more than once", reused(self.logins()).iter().map(Vec::len).sum()),
+            (Kind::Short, Glyph::Key, "Short", short(self.logins()).len()),
+            (Kind::Easy, Glyph::Find, "Easy to guess", self.easy().len()),
+        ];
+        for ((kind, picture, words, many), rect) in all.into_iter().zip(beside::<3>(ui, 104.0)) {
+            let answer = tiles::pressable(ui, ui.painter(), rect, words, &format!("{words}: {many}"), many > 0);
+            let colour = if many == 0 { GRASS } else { SUN };
+            number_tile(ui.painter(), rect, if many == 0 { Glyph::Tick } else { picture }, colour, &if many == 0 { "None".to_owned() } else { counted(ui, words, self.stage.visit, many).to_string() }, words);
+            if many > 0 {
+                let ink = look().quiet.lerp_to_gamma(look().text, tiles::over(ui, &answer));
+                glyph(ui.painter(), Glyph::Right, Rect::from_center_size(pos2(rect.max.x - 19.0, rect.min.y + 27.0), Vec2::splat(13.0)), ink);
+            }
+            if answer.clicked() && many > 0 {
+                self.go(Page::Checkup(kind));
+            }
+        }
+    }
+
+    /// The ones that are easy to guess though they aren't short. Finding them takes a moment, so that's only done when
+    /// something has changed.
+    fn easy(&mut self) -> &[usize] {
+        if self.easy.is_none() {
+            self.easy = Some(easy(self.logins()));
+        }
+        self.easy.as_deref().unwrap_or_default()
     }
 
     pub fn checkup_page(&mut self, ui: &mut egui::Ui, kind: Kind) {
         let title = match kind {
             Kind::Reused => "Used more than once",
             Kind::Short => "Short passwords",
+            Kind::Easy => "Easy to guess",
         };
         if sub_title(ui, title) || self.passwords.is_none() {
             self.back();
@@ -71,6 +90,7 @@ impl App {
         let sets = match kind {
             Kind::Reused => reused(self.logins()),
             Kind::Short => vec![short(self.logins())],
+            Kind::Easy => vec![self.easy().to_vec()],
         };
         ui.spacing_mut().item_spacing.y = 0.0;
         if sets.iter().all(Vec::is_empty) {
@@ -80,6 +100,7 @@ impl App {
         let why = match kind {
             Kind::Reused => "If one of these sites leaks it, the others are open too.",
             Kind::Short => "Quick to guess. The round arrow makes a long one.",
+            Kind::Easy => "Made of words, names or keys in a row. The round arrow makes a better one.",
         };
         settings::about(ui, why);
         // Where each login is in the list, which knows its logo and the rest of it.
@@ -138,10 +159,6 @@ impl App {
     }
 }
 
-fn line_for(ui: &mut egui::Ui, text: &str, many: usize) -> bool {
-    if many == 0 { entry(ui, text, "", End::Text("None")).clicked } else { entry(ui, text, "", End::Into(&many.to_string())).clicked }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +167,9 @@ mod tests {
     fn finds_what_to_change() {
         let logins: Vec<Login> = ["same password", "", "short", "same password", "", "nine char", "ten chars!", "short"].iter().map(|p| Login { password: Zeroizing::new((*p).into()), ..Default::default() }).collect();
         assert_eq!(reused(&logins), [vec![0, 3], vec![2, 7]]);
+        assert!(easy(&logins).is_empty() || easy(&logins).iter().all(|at| !short(&logins).contains(at)));
+        let words = ["password123456", "qwertyuiop12", "k7#Vm!qz2@Lw9x"].map(|p| Login { password: Zeroizing::new(p.into()), ..Default::default() });
+        assert_eq!(easy(&words), [0, 1]);
         // Counted in letters, not bytes.
         assert_eq!(short(&logins), [2, 5, 7]);
         assert_eq!(short(&[Login { password: Zeroizing::new("ééééééééé".into()), ..Default::default() }]), [0]);

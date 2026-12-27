@@ -272,6 +272,22 @@ pub fn typed(password: &str) -> LayoutJob {
     job
 }
 
+/// One to look at, large and around `middle`, on as many lines as it takes.
+/// A new one is written out from left to right: `come` is how many seconds ago that began, while it lasts.
+pub fn sample(painter: &Painter, middle: Pos2, width: f32, password: &str, come: Option<f32>) {
+    let size = if password.chars().count() > 32 { 17.0 } else { 21.0 };
+    let mut job = LayoutJob { halign: egui::Align::Center, ..Default::default() };
+    (job.wrap.max_width, job.wrap.break_anywhere) = (width, true);
+    let each = 0.38 / password.chars().count().max(1) as f32;
+    for (at, letter) in password.chars().enumerate() {
+        let here = come.map_or(1.0, |gone| motion::ease((gone - each * at as f32) / 0.2));
+        let format = egui::TextFormat { font_id: bold(size), color: letter_ink(letter).gamma_multiply(here), extra_letter_spacing: 1.2, ..Default::default() };
+        job.append(letter.encode_utf8(&mut [0; 4]), 0.0, format);
+    }
+    let text = painter.layout_job(job);
+    painter.galley(middle - vec2(0.0, text.size().y / 2.0), text, look().text);
+}
+
 fn typed_format(colour: Color32) -> egui::TextFormat {
     egui::TextFormat { font_id: bold(14.0), color: colour, extra_letter_spacing: 0.5, valign: egui::Align::Center, ..Default::default() }
 }
