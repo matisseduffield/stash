@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/banner.webp" alt="Stash: passwords and two-factor codes, one click away"></p>
 
-<p align="center"><b><a href="https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe">Download for Windows</a></b><br>
+<p align="center"><a href="https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe"><img src="docs/download.webp" width="260" alt="Download for Windows"></a><br>
 <sub>One small program. No installer, no account, nothing online.</sub></p>
 
 - **Fast.** Press Ctrl+Alt+2, type a few letters, press Enter: the password is copied. Enter again copies the code.
@@ -8,7 +8,7 @@
 - **Easy to move to.** Brings in logins from Chrome, Bitwarden, 1Password, KeePass and many others.
 - **Backed up.** Keeps daily copies, and can put one on a USB stick or in a synced folder.
 
-<p align="center"><img src="docs/settings.png" width="760" alt="Stash's settings"></p>
+<p align="center"><img src="docs/encrypted.webp" width="100%" align="top" alt="Encrypted: Only your master password opens it"><img src="docs/backup.webp" width="100%" align="top" alt="Backed up: Copies every day, and imports from the app you use now"></p>
 
 > [!IMPORTANT]
 > Nobody can reset your master password, and the encryption hasn't been checked by an outside expert yet. [How it works](docs/notes.md#where-things-are-kept)
@@ -22,3 +22,14 @@ With Rust 1.95 or newer: `cargo build --release`. More in the [notes](docs/notes
 ## Licence
 
 [MIT](LICENSE). Company logos belong to their owners ([credits](assets/LOGO-CREDITS.txt)). Other people's code is listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+
+<br>
+
+<p align="center"><sub>More small apps for the taskbar</sub><br>
+<a href="https://github.com/matisseduffield/charge"><img src="https://raw.githubusercontent.com/matisseduffield/charge/main/assets/icon.png" width="48" title="Charge" alt="Charge: battery levels"></a>
+<a href="https://github.com/matisseduffield/mixer"><img src="https://raw.githubusercontent.com/matisseduffield/mixer/main/assets/icon.png" width="48" title="Mixer" alt="Mixer: volume for each app"></a>
+<a href="https://github.com/matisseduffield/swap"><img src="https://raw.githubusercontent.com/matisseduffield/swap/main/assets/icon.png" width="48" title="Swap" alt="Swap: Steam accounts"></a>
+<a href="https://github.com/matisseduffield/clips"><img src="https://raw.githubusercontent.com/matisseduffield/clips/main/assets/icon.png" width="48" title="Clips" alt="Clips: clipboard history"></a>
+<a href="https://github.com/matisseduffield/scenes"><img src="https://raw.githubusercontent.com/matisseduffield/scenes/main/assets/icon.png" width="48" title="Scenes" alt="Scenes: sound, screens and apps"></a>
+<a href="https://github.com/matisseduffield/tidy"><img src="https://raw.githubusercontent.com/matisseduffield/tidy/main/assets/icon.png" width="48" title="Tidy" alt="Tidy: drives and startup"></a>
+<a href="https://github.com/matisseduffield/snap"><img src="https://raw.githubusercontent.com/matisseduffield/snap/main/assets/icon.png" width="48" title="Snap" alt="Snap: screenshots"></a></p>
