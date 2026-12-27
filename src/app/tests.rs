@@ -1,0 +1,1595 @@
+//! The whole app without a window: frames are run by hand, and what's drawn is read back.
+//! Two widgets with the same id fail any of these.
+
+use super::*;
+use super::pictures::Paper;
+use eframe::egui::{Event as E, PointerButton, RawInput};
+use std::sync::{Mutex, OnceLock};
+
+pub struct Screen {
+    pub ctx: egui::Context,
+    pub app: App,
+    tell: mpsc::Sender<Event>,
+    time: f64,
+    /// Everything written in the last frame, and everything that can be pressed.
+    texts: Vec<(String, Rect)>,
+    parts: Vec<(String, Rect)>,
+    focused: bool,
+    /// How long it could be left alone for.
+    delay: Duration,
+    /// What the last frame looks like. Only kept when pictures are wanted.
+    pub paper: Paper,
+    draws: bool,
+}
+
+pub fn login(title: &str, user: &str, password: &str) -> Login {
+    Login { id: format!("id {title} {user}"), title: title.into(), username: user.into(), password: Zeroizing::new(password.into()), ..Default::default() }
+}
+
+pub fn code(issuer: &str, name: &str, key: &str) -> Account {
+    Account::from_key(issuer, name, key).unwrap()
+}
+
+pub fn group(name: &str, members: &[&str]) -> Group {
+    Group { name: name.into(), colour: 0, members: members.iter().map(|m| (*m).to_owned()).collect() }
+}
+
+impl Screen {
+    /// Unlocked, with these in it.
+    fn with(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>) -> Self {
+        Self::made(logins, accounts, groups, None)
+    }
+
+    /// The same, ready to be drawn with this many dots to a point.
+    pub fn scaled(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>, scale: f32) -> Self {
+        Self::made(logins, accounts, groups, Some(scale))
+    }
+
+    fn made(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>, scale: Option<f32>) -> Self {
+        static LOCK: OnceLock<Lock> = OnceLock::new();
+        static ALONE: Mutex<u32> = Mutex::new(0);
+        let lock = LOCK.get_or_init(|| Lock::new("correct horse").unwrap()).clone();
+        let ctx = egui::Context::default();
+        if let Some(scale) = scale {
+            ctx.set_pixels_per_point(scale);
+        }
+        ctx.enable_accesskit();
+        ctx.options_mut(|o| o.warn_on_id_clash = true);
+        let mut count = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        *count += 1;
+        let folder = std::env::temp_dir().join(format!("stash-app-{}-{count}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        // One at a time, and nothing outside Rust's own library reads it here.
+        unsafe { std::env::set_var("STORE_DIR", &folder) };
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), false);
+        drop(count);
+        let (tell, events) = mpsc::channel();
+        app.events = events;
+        // So that every frame shows how things end up. `moving` is for the rest.
+        app.settings.still = true;
+        motion::settle(true);
+        app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, removed: Vec::new() }), lock);
+        app.go(Page::List);
+        app.save().unwrap();
+        let mut screen = Self { ctx, app, tell, time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, delay: Duration::MAX, paper: Paper::default(), draws: scale.is_some() };
+        screen.wait(2);
+        screen
+    }
+
+    /// Frames in which nothing happens.
+    pub fn wait(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.frame(Vec::new());
+        }
+    }
+
+    pub fn frame(&mut self, events: Vec<E>) {
+        self.time += 1.0 / 60.0;
+        let size = if self.app.in_settings { settings::SIZE } else { vec2(WIDTH, 620.0) };
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)), time: Some(self.time), events, focused: self.focused, ..Default::default() };
+        input.viewports.entry(input.viewport_id).or_default().focused = Some(self.focused);
+        self.app.take_events();
+        let mut out = self.ctx.clone().run_ui(input, |ui| self.app.draw(ui));
+        self.delay = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
+        self.texts.clear();
+        for shape in &out.shapes {
+            written(&shape.shape, &mut self.texts);
+        }
+        self.parts.clear();
+        for (_, node) in out.platform_output.accesskit_update.take().into_iter().flat_map(|all| all.nodes) {
+            if let (Some(name), Some(b)) = (node.label(), node.bounds()) {
+                self.parts.push((name.to_owned(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))));
+            }
+        }
+        if self.draws {
+            self.paper.take(std::mem::take(&mut out.textures_delta), std::mem::take(&mut out.shapes));
+        }
+        out.drop_without_applying_deltas();
+        if let Some((clash, _)) = self.texts.iter().find(|(t, _)| t.contains('🔥')) {
+            panic!("{clash}");
+        }
+    }
+
+    /// A frame after something else was clicked.
+    fn unfocused(&mut self) {
+        self.focused = false;
+        self.wait(1);
+        self.focused = true;
+    }
+
+    fn sees(&self, text: &str) -> bool {
+        self.texts.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click_at(&mut self, at: egui::Pos2) {
+        let button = |pressed| E::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        self.frame(vec![E::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.wait(1);
+    }
+
+    /// Presses the first thing whose name starts like this.
+    fn click(&mut self, name: &str) {
+        let Some((_, spot)) = self.parts.iter().find(|(n, _)| n.starts_with(name)) else {
+            panic!("no {name} in {:?}", self.parts.iter().map(|(n, _)| n).collect::<Vec<_>>());
+        };
+        self.click_at(spot.center());
+    }
+
+    /// Types into the box beside a label, after what's there.
+    fn fill(&mut self, label: &str, text: &str) {
+        if let Some(there) = self.ctx.read_response(egui::Id::unique(("box", label))) {
+            self.click_at(there.rect.right_center() - vec2(4.0, 0.0));
+            self.write(text);
+            return;
+        }
+        let spot = self.texts.iter().filter(|(t, _)| t == label).last().unwrap().1;
+        self.click_at(pos2(spot.min.x + 380.0, spot.center().y));
+        self.write(text);
+    }
+
+    fn note(&self) -> &str {
+        self.app.note.as_ref().map_or("", |n| &n.text)
+    }
+
+    /// Every group, and how many are in it.
+    fn groups(&self) -> Vec<(&str, usize)> {
+        self.app.contents.groups.iter().map(|g| (g.name.as_str(), g.members.len())).collect()
+    }
+
+    fn keys(&mut self, keys: &[Key]) {
+        for key in keys {
+            self.frame(vec![pressed(*key, true)]);
+            self.frame(vec![pressed(*key, false)]);
+        }
+        self.wait(1);
+    }
+
+    pub fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            self.frame(vec![E::Text(c.into())]);
+        }
+        self.wait(1);
+    }
+
+    fn event(&mut self, event: Event) {
+        self.tell.send(event).unwrap();
+        self.wait(2);
+    }
+
+    pub fn settings(&mut self, section: Section) {
+        self.app.open_settings(section);
+        self.wait(2);
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.app.folder);
+    }
+}
+
+fn pressed(key: Key, pressed: bool) -> E {
+    E::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }
+}
+
+fn written(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+    match shape {
+        egui::Shape::Text(text) => out.push((text.galley.job.text.to_string(), text.visual_bounding_rect())),
+        egui::Shape::Vec(all) => all.iter().for_each(|s| written(s, out)),
+        _ => {}
+    }
+}
+
+
+pub const KEYS: [&str; 2] = ["GEZDGNBVGY3TQOJQ", "MFRGGZDFMZTWQ2LK"];
+
+fn counter(next: u64) -> Account {
+    let mut code = code("Bank", "sam", KEYS[1]);
+    code.kind = Kind::Counter { next };
+    code
+}
+
+fn many(count: usize) -> Vec<Login> {
+    (0..count).map(|i| login(&format!("Site {i:02}"), "sam", "pw")).collect()
+}
+
+fn github() -> Vec<Login> {
+    vec![login("GitHub", "sam", "x")]
+}
+
+// ------------------------------------------------------------ the list
+
+#[test]
+fn opens_at_the_top() {
+    let mut s = Screen::with(many(10), Vec::new(), Vec::new());
+    s.frame(vec![E::PointerMoved(pos2(100.0, 100.0))]);
+    s.frame(vec![E::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -100.0), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }]);
+    s.wait(40);
+    assert!(s.app.scrolled > 0);
+    s.app.leave();
+    s.event(Event::Opened);
+    assert_eq!((s.app.scrolled, s.app.selected), (0, 0));
+}
+
+#[test]
+fn enter_takes_what_was_typed_just_before_it() {
+    // When the PC is busy, letters and Enter come in one go. The first login's password mustn't be what's copied.
+    let mut s = Screen::with(vec![login("Aaa", "", "pw"), login("Zed", "", "")], Vec::new(), Vec::new());
+    s.frame(vec![E::Text("zed".into()), pressed(Key::Enter, true)]);
+    assert!(s.note().contains("no password saved"), "{}", s.note());
+}
+
+#[test]
+fn letters_typed_while_it_opens_count() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::About);
+    s.tell.send(Event::Opened).unwrap();
+    s.frame(vec![E::Text("g".into())]);
+    assert_eq!(s.app.query, "g");
+}
+
+#[test]
+fn a_login_removed_after_copying() {
+    let mut s = Screen::with([github(), many(1)].concat(), vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    s.app.code_next = Some((s.app.rows[0].key(), Instant::now()));
+    s.settings(Section::Passwords);
+    s.click("Edit");
+    s.click("Remove");
+    s.event(Event::Opened);
+    assert!(s.sees("Site 00"), "{:?}", s.texts);
+}
+
+#[test]
+fn copied_shows_on_the_code_that_was() {
+    let mut s = Screen::with([github(), many(8)].concat(), vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    s.app.contents.uses = (0..8).map(|i| (format!("id Site {i:02} sam"), 5)).collect();
+    s.app.rebuild();
+    let key = s.app.rows.iter().find(|r| r.name == "GitHub").unwrap().key();
+    s.app.code_next = Some((key, Instant::now()));
+    s.wait(1);
+    s.keys(&[Key::Enter]);
+    // Without a clipboard there's nothing to see.
+    if s.app.copied.is_some() {
+        assert!(s.sees("Copied") && !s.sees("Site 00"), "{:?}", s.texts);
+        s.app.leave();
+        assert!(s.app.code_next.is_none());
+    }
+}
+
+#[test]
+fn counters_move_once() {
+    let mut s = Screen::with(Vec::new(), vec![counter(7)], Vec::new());
+    s.keys(&[Key::Enter, Key::Enter]);
+    if s.app.copied.is_some() {
+        assert_eq!(s.app.contents.accounts[0].kind, Kind::Counter { next: 8 });
+    }
+}
+
+#[test]
+fn never_shrinks_for_a_moment() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[])]);
+    s.app.group = Some(0);
+    s.wait(1);
+    for key in [Key::Backspace, Key::Tab] {
+        s.frame(vec![pressed(key, true)]);
+        assert!(s.app.size.y > 60.0 && s.sees("Search"), "{key:?}: {}", s.app.size.y);
+    }
+}
+
+#[test]
+fn long_and_many_groups_fit() {
+    let mut groups = vec![group("Family and friends shared", &["id GitHub sam"])];
+    groups.extend((0..40).map(|i| group(&format!("Folder {i}"), &[])));
+    let mut s = Screen::with(github(), Vec::new(), groups);
+    s.app.group = Some(0);
+    s.wait(2);
+    let spot = s.parts.iter().find(|(n, _)| n == "Settings").unwrap().1;
+    assert!(spot.max.x <= WIDTH, "{spot:?}");
+    s.app.go(Page::Groups(Box::new(s.app.rows[0].clone())));
+    s.wait(2);
+    assert!(s.app.size.y < 500.0, "{}", s.app.size.y);
+}
+
+#[test]
+fn backspace_is_for_the_password() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[])]);
+    s.app.lock_up(false);
+    s.wait(1);
+    s.app.group = Some(0);
+    s.keys(&[Key::Tab, Key::Tab]);
+    assert!(s.app.unlocking());
+    s.write("abc");
+    s.keys(&[Key::Backspace]);
+    assert_eq!((&**s.app.first, s.app.group), ("ab", Some(0)));
+}
+
+// ------------------------------------------------------------ leaving a page
+
+#[test]
+fn a_renamed_code_isnt_dropped() {
+    let mut s = Screen::with(Vec::new(), vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    s.settings(Section::Codes);
+    s.click("Edit");
+    s.fill("Name", " two");
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Code { .. }) && s.sees("Not saved yet"));
+    // Typing on starts that over.
+    s.fill("Name", "!");
+    s.click("Cancel");
+    assert!(matches!(s.app.page, Page::Code { .. }) && s.sees("Not saved yet"));
+    s.click("Cancel");
+    assert!(matches!(s.app.page, Page::Settings));
+}
+
+#[test]
+fn ticks_in_a_group_arent_dropped() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("GitHub sam");
+    // Going to another part keeps it.
+    s.click("General");
+    assert!(matches!(s.app.page, Page::Settings) && !s.sees("Not saved yet"));
+    assert_eq!(s.groups(), [("A", 1)]);
+    // So does opening the popup over it.
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("GitHub sam");
+    s.event(Event::Opened);
+    assert_eq!(s.groups(), [("A", 0)]);
+    // And locking.
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("GitHub sam");
+    s.app.remember = true;
+    s.app.lock_and_say(String::new());
+    assert_eq!(s.groups(), [("A", 1)]);
+    // One without a name can't be kept, and that's said before it's lost.
+    s.app.go(Page::Group { at: Some(0), group: Group { name: " ".into(), ..s.app.contents.groups[0].clone() } });
+    s.app.in_settings = true;
+    assert!(s.app.unsaved() && s.groups() == [("A", 1)]);
+}
+
+#[test]
+fn an_unfinished_login_isnt_dropped() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.fill("Name", "Half");
+    s.event(Event::Opened);
+    s.click("Add codes");
+    assert!(matches!(s.app.page, Page::Entry(_)) && s.sees("Half"));
+}
+
+#[test]
+fn escape_goes_back_to_the_guesses() {
+    let mut s = Screen::with(vec![login("Zebra", "sam", "x")], vec![code("GitHub", "sam", KEYS[0]), code("Zebra", "kim", KEYS[1])], Vec::new());
+    s.settings(Section::Codes);
+    s.click("Match codes");
+    s.click("Choose: ");
+    s.write("zeb");
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Merge { .. }) && s.app.query.is_empty());
+}
+
+#[test]
+fn a_new_master_password_that_isnt_right_yet() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Security);
+    s.click("Change: Master");
+    s.write("correct horse");
+    s.keys(&[Key::Tab]);
+    s.write("short");
+    s.keys(&[Key::Enter]);
+    s.write("er one");
+    assert_eq!((&**s.app.first, &**s.app.third), ("shorter one", "correct horse"));
+}
+
+// ------------------------------------------------------------ putting things back
+
+#[test]
+fn a_group_put_back_over_another() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[]), group("B", &[])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("Delete group");
+    s.click("B,");
+    s.click("Undo");
+    s.click("GitHub sam");
+    s.keys(&[Key::Escape]);
+    assert_eq!(s.groups()[0], ("A", 0));
+    assert_eq!(s.groups()[1].1, 1);
+}
+
+#[test]
+fn a_group_put_back_over_a_login() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[]), group("B", &["id GitHub sam"])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("Delete group");
+    s.click("Passwords");
+    s.click("Edit");
+    s.click("Undo");
+    s.fill("Name", " two");
+    s.click("Save");
+    assert_eq!(s.groups(), [("A", 0), ("B", 1)]);
+}
+
+#[test]
+fn a_group_put_back_beside_its_namesake() {
+    let mut s = Screen::with(Vec::new(), Vec::new(), vec![group("A", &["one"])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("Delete group");
+    s.click("New group");
+    s.write("A");
+    s.click("Done");
+    s.click("Undo");
+    // What was in it goes in with the new one.
+    assert_eq!(s.groups(), [("A", 1)]);
+}
+
+#[test]
+fn a_code_is_never_here_twice() {
+    let mut s = Screen::with(Vec::new(), vec![counter(7)], Vec::new());
+    s.app.add(vec![counter(0)], None, Vec::new());
+    assert_eq!(s.app.contents.accounts, [counter(7)]);
+    s.app.add(vec![counter(9)], None, Vec::new());
+    assert_eq!(s.app.contents.accounts, [counter(9)]);
+    s.app.remove_code(0);
+    s.app.add(vec![counter(0)], None, Vec::new());
+    s.app.bring_back(Gone::Code(0));
+    assert_eq!(s.app.contents.accounts, [counter(9)]);
+}
+
+#[test]
+fn undo_with_the_bin_open() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.click("Edit");
+    s.click("Remove");
+    s.click("Recently removed");
+    s.click("Undo");
+    s.wait(1);
+    assert!(matches!(s.app.page, Page::Settings) && s.app.rows.len() == 1);
+}
+
+// ------------------------------------------------------------ logins with their codes
+
+#[test]
+fn renaming_keeps_them_together() {
+    let start = || Screen::with(vec![login("GitHub", "", "x")], vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    for section in [Section::Passwords, Section::Codes] {
+        let mut s = start();
+        s.settings(section);
+        s.click("Edit");
+        s.fill("Name", "Work ");
+        s.keys(&[Key::Home]);
+        s.write("My ");
+        s.click("Save");
+        assert_eq!((s.app.rows.len(), s.note().contains("aved")), (1, true));
+    }
+}
+
+#[test]
+fn another_for_the_same_site_doesnt_part_them() {
+    let together = |s: &Screen| s.app.rows.iter().any(|r| r.user == "sam" && r.login.is_some() && r.code.is_some());
+    let start = || Screen::with(github(), vec![code("GitHub", "", KEYS[0])], Vec::new());
+    let mut s = start();
+    s.app.edit(|_, open| open.unwrap().logins.push(login("GitHub", "kim", "y")));
+    assert!(together(&s) && s.app.rows.len() == 2);
+    let mut s = start();
+    s.app.add(vec![code("GitHub", "", KEYS[1])], None, Vec::new());
+    assert!(together(&s) && s.app.rows.len() == 2);
+    // Unless that's what was asked for.
+    let mut s = start();
+    s.app.link(s.app.contents.accounts[0].id(), None);
+    assert!(!together(&s));
+}
+
+#[test]
+fn a_link_pasted_for_a_login() {
+    let mut s = Screen::with(vec![login("Work mail", "sam", "x")], Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    // There's no other code here to choose from, so it goes straight to a new one.
+    s.click("Add a code");
+    assert!(matches!(s.app.page, Page::TypeKey { login: Some(_), .. }) && s.sees("New code"));
+    s.frame(vec![E::Paste(format!("otpauth://totp/Google:sam@gmail.com?secret={}", KEYS[0]))]);
+    assert!(s.app.rows.len() == 1 && s.app.rows[0].code.is_some());
+}
+
+#[test]
+fn apart_and_back_together() {
+    let mut s = Screen::with(vec![login("Mine", "sam", "x")], vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    s.app.link(s.app.contents.accounts[0].id(), Some("id Mine sam".into()));
+    let together = |s: &Screen| s.app.rows.len() == 1 && s.app.rows[0].login.is_some() && s.app.rows[0].code.is_some();
+    assert!(together(&s));
+    for (section, press) in [(Section::Passwords, ["Remove", "Undo"].as_slice()), (Section::Codes, &["Remove this", "Remove the code", "Undo"])] {
+        s.settings(section);
+        s.click("Edit");
+        press.iter().for_each(|name| s.click(name));
+        assert!(together(&s));
+    }
+}
+
+/// GitHub with a code and a password, one with only a password and one with only a code.
+fn mixed() -> Screen {
+    Screen::with(vec![login("GitHub", "sam", "x"), login("Netflix", "sam", "y")], vec![code("GitHub", "sam", KEYS[0]), code("Zebra", "kim", KEYS[1])], Vec::new())
+}
+
+#[test]
+fn a_filter_goes_on_and_off_with_the_same_button() {
+    let mut s = mixed();
+    let shown = |s: &Screen| ["GitHub", "Netflix", "Zebra"].map(|name| s.app.shown().iter().any(|r| r.name == name));
+    assert_eq!(shown(&s), [true; 3]);
+    let tall = s.app.size.y;
+    s.click("Only codes");
+    assert_eq!(shown(&s), [true, false, true]);
+    // The button is still under the mouse, so a second click is all it takes.
+    assert_eq!(s.app.size.y, tall);
+    s.click("Only codes");
+    assert_eq!(shown(&s), [true; 3]);
+    s.click("Only codes");
+    s.click("Only passwords");
+    assert_eq!(shown(&s), [true, true, false]);
+    assert_eq!(s.app.size.y, tall);
+    s.event(Event::Opened);
+    assert_eq!(shown(&s), [true; 3]);
+    s.keys(&[Key::Tab]);
+    assert_eq!(shown(&s), [true, false, true]);
+    s.keys(&[Key::Tab, Key::Tab]);
+    assert_eq!(shown(&s), [true; 3]);
+}
+
+#[test]
+fn a_filter_decides_what_a_click_copies() {
+    for (filter, code_next) in [("Only codes", false), ("Only passwords", true)] {
+        let mut s = mixed();
+        s.click(filter);
+        s.click("GitHub sam");
+        // Without a clipboard to copy to there's nothing to see.
+        if s.app.copied.is_none() {
+            return;
+        }
+        // After a password its code is what's wanted next, and not the other way round.
+        assert_eq!(s.app.code_next.is_some(), code_next, "{filter}");
+    }
+}
+
+#[test]
+fn it_moves_and_then_rests() {
+    let mut s = mixed();
+    s.app.settings.still = false;
+    s.event(Event::Opened);
+    // A press counts at once, however far along things are.
+    s.click("Only codes");
+    s.click("Only codes");
+    s.click("Only passwords");
+    assert!(s.app.tab() == Tab::Passwords && s.app.shown().len() == 2);
+    std::thread::sleep(Duration::from_millis(400));
+    s.time += 1.0;
+    s.wait(3);
+    s.time += 1.0;
+    s.wait(2);
+    assert!(s.app.glide.is_none());
+    // Only the cursor in the search box still blinks.
+    let why = s.ctx.repaint_causes();
+    assert!(why.iter().all(|cause| cause.file.contains("text_selection")), "{why:?}");
+}
+
+// ------------------------------------------------------------ the settings
+
+#[test]
+fn settings_from_an_earlier_version() {
+    let old = r#"{"anchor": [12, 34], "shared": true, "tab": "Passwords", "lock_after": 30, "clear_after": 10, "first_look": 3, "hide_codes": true}"#;
+    let old: Settings = serde_json::from_str(old).unwrap();
+    assert_eq!((old.anchor, old.shared, old.lock_after, old.clear_after, old.hide_codes), (Some((12, 34)), true, 30, 10, true));
+    assert_eq!((old.first_look, old.shortcut, old.order, old.after, old.count_down, old.with_windows), (5, Shortcut::CtrlAlt2, Order::Used, After::Close, true, true));
+    // From a later one, with choices that aren't here. The rest still counts.
+    let new: Settings = serde_json::from_str(r#"{"lock_after": 5, "shortcut": "CtrlF13", "order": 7, "after": {"Wait": 3}, "sounds": true}"#).unwrap();
+    assert_eq!((new.lock_after, new.shortcut, new.order, new.after), (5, Shortcut::CtrlAlt2, Order::Used, After::Close));
+}
+
+/// What the file says now.
+fn saved(s: &Screen) -> Settings {
+    serde_json::from_slice(&std::fs::read(s.app.folder.join("settings.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn every_option_is_kept() {
+    let mut s = mixed();
+    s.settings(Section::General);
+    s.click("After copying: Stay");
+    s.click("Animations");
+    assert!(!s.sees("Where everything is kept"));
+    s.click("Advanced options");
+    assert!(s.sees("Where everything is kept"));
+    s.click("Popup");
+    s.click("Rows: 8");
+    s.click("First in the list: A to Z");
+    s.click("Shorten Gmail");
+    s.click("Hide codes");
+    s.click("Show how long");
+    s.click("Security");
+    s.click("Lock when Windows");
+    s.click("Lock when unused");
+    s.click("45 minutes");
+    s.click("Clear what was copied");
+    s.click("5 seconds");
+    let now = saved(&s);
+    assert_eq!((now.after, now.still, now.first_look, now.order), (After::Stay, false, 8, Order::Name));
+    assert_eq!((now.whole_addresses, now.hide_codes, now.count_down, now.with_windows), (true, true, false, false));
+    assert_eq!((now.lock_after, now.clear_after), (45, 5));
+    assert!(now.advanced);
+    // What was chosen there stays, and can be seen, once those are out of sight again.
+    s.click("General");
+    s.click("Advanced options");
+    s.click("Security");
+    assert!(s.sees("45 minutes") && s.sees("Lock when Windows"));
+    s.click("Lock when Windows");
+    // The animations are on by now.
+    s.time += 1.0;
+    s.wait(2);
+    assert!(!s.sees("Lock when Windows"));
+}
+
+#[test]
+fn a_shortcut_someone_else_has() {
+    let mut s = mixed();
+    s.app.settings.advanced = true;
+    s.settings(Section::General);
+    s.click("Open from anywhere: Ctrl Alt 2");
+    s.click("Alt `");
+    assert_eq!(saved(&s).shortcut, Shortcut::AltBacktick);
+    platform::TAKEN.set(Some(Shortcut::CtrlAltS));
+    s.click("Open from anywhere: Alt `");
+    s.click("Ctrl Alt S");
+    platform::TAKEN.set(None);
+    assert_eq!(saved(&s).shortcut, Shortcut::AltBacktick);
+    assert_eq!(s.note(), "Another program already uses Ctrl + Alt + S. It's still Alt + `.");
+}
+
+#[test]
+fn escape_closes_a_menu_before_the_settings() {
+    let mut s = mixed();
+    s.settings(Section::Security);
+    s.click("Lock when unused");
+    assert!(s.sees("30 minutes"));
+    s.keys(&[Key::Escape]);
+    assert!(s.app.in_settings && !s.sees("30 minutes"));
+    s.keys(&[Key::Escape]);
+    assert!(!s.app.in_settings);
+}
+
+#[test]
+fn the_list_by_name() {
+    let mut s = Screen::with(many(4), Vec::new(), Vec::new());
+    s.app.contents.uses = [("id Site 03 sam".to_owned(), 9)].into();
+    s.app.rebuild();
+    assert_eq!(s.app.shown()[0].name, "Site 03");
+    s.app.settings.order = Order::Name;
+    s.app.rebuild();
+    assert_eq!(s.app.shown()[0].name, "Site 00");
+}
+
+/// As if a password was copied a while ago.
+fn copied_password(s: &mut Screen, after: After) {
+    s.app.settings.after = after;
+    s.app.query = "git".into();
+    let (key, then) = (s.app.rows.iter().find(|r| r.name == "GitHub").unwrap().key(), Instant::now() - Duration::from_secs(1));
+    s.app.copied = Some((key.clone(), then));
+    s.app.code_next = (after != After::Stay).then_some((key, then));
+}
+
+#[test]
+fn after_copying() {
+    let mut s = mixed();
+    copied_password(&mut s, After::Close);
+    s.wait(1);
+    // It left, and the next time the code is what's first.
+    assert!(s.app.copied.is_none() && s.app.query.is_empty() && s.app.wants_code().is_some());
+
+    let mut s = mixed();
+    copied_password(&mut s, After::Code);
+    s.wait(2);
+    assert!(s.app.waits_for_code() && s.sees("Enter copies its code") && s.app.shown().len() == 1);
+    // Pasting the password somewhere else doesn't send it away.
+    (s.app.had_focus, s.app.opened) = (true, Instant::now() - Duration::from_secs(1));
+    s.app.query = "x".into();
+    s.unfocused();
+    assert_eq!(s.app.query, "x");
+    // Once the code was copied too, there's nothing left to wait for.
+    let key = s.app.code_next.clone().unwrap().0;
+    s.app.copied = Some((key, Instant::now() - Duration::from_millis(500)));
+    assert!(!s.app.waits_for_code());
+    s.wait(1);
+    assert!(s.app.query.is_empty() && s.app.code_next.is_none());
+
+    let mut s = mixed();
+    copied_password(&mut s, After::Stay);
+    s.wait(2);
+    assert!(s.app.copied.is_none() && s.app.query == "git");
+    (s.app.had_focus, s.app.opened) = (true, Instant::now() - Duration::from_secs(1));
+    s.unfocused();
+    assert!(s.app.query.is_empty());
+}
+
+#[test]
+fn windows_locking_only_counts_if_it_should() {
+    let mut s = mixed();
+    s.app.settings.with_windows = false;
+    s.event(Event::Locked);
+    assert!(s.app.passwords.is_some());
+    s.app.settings.with_windows = true;
+    s.event(Event::Locked);
+    assert!(s.app.passwords.is_none());
+}
+
+#[test]
+fn from_the_check_to_a_password_and_back() {
+    let mut s = Screen::with([many(3), vec![login("Alone", "kim", "a long one of its own")]].concat(), Vec::new(), Vec::new());
+    s.settings(Section::Security);
+    s.click("Used more than once");
+    assert!(s.sees("3 with the same password") && s.sees("Site 01") && !s.sees("Alone"));
+    s.click("Site 01 sam");
+    assert!(matches!(s.app.page, Page::Entry(_)));
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Checkup(checkup::Kind::Reused)));
+    s.app.edit(|_, open| open.unwrap().logins.iter_mut().enumerate().for_each(|(i, l)| l.password = Zeroizing::new(format!("quite long {i}"))));
+    s.wait(1);
+    assert!(s.sees("All sorted"));
+    s.keys(&[Key::Escape]);
+    s.wait(1);
+    assert!(s.sees("None") && matches!(s.app.page, Page::Settings));
+    // Nothing about them can be seen while they're locked.
+    s.app.go(Page::Checkup(checkup::Kind::Short));
+    s.app.forget_passwords();
+    s.wait(1);
+    assert!(matches!(s.app.page, Page::Settings) && s.sees("Unlock them"));
+}
+
+/// Sections, pages further in, switches, choices, menus and notes: all of it moves, a press counts right away, and then
+/// nothing is drawn any more.
+#[test]
+fn the_settings_move_and_then_rest() {
+    let mut s = mixed();
+    s.app.contents.groups = vec![group("A", &[])];
+    (s.app.settings.still, s.app.settings.advanced) = (false, true);
+    s.app.settle();
+    s.settings(Section::General);
+    let rests = |s: &mut Screen, what: &str| {
+        s.time += 1.0;
+        s.wait(3);
+        s.time += 1.0;
+        s.wait(3);
+        if s.delay.is_zero() {
+            // A code may just be rolling over to the next one, which goes by the clock.
+            std::thread::sleep(Duration::from_millis(400));
+            s.wait(2);
+        }
+        assert!(!s.delay.is_zero(), "{what}: {:?}, {:?}", s.delay, s.ctx.repaint_causes());
+    };
+    let titles = |s: &Screen, title: &str| s.texts.iter().filter(|(t, _)| t == title).map(|(_, r)| r.min).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    s.click("Security");
+    let on_its_way = titles(&s, "Security");
+    // While that is still coming in.
+    s.click("Lock when Windows");
+    assert!(!s.app.settings.with_windows);
+    s.app.settings.advanced = false;
+    s.click("Lock when Windows");
+    rests(&mut s, "a line that leaves");
+    assert!(!s.sees("Lock when Windows"));
+    s.app.say("Something happened.");
+    s.wait(1);
+    rests(&mut s, "a section");
+    assert!(on_its_way.y > titles(&s, "Security").y, "it comes up from below");
+    assert!(s.sees("Something happened."));
+    s.app.note = None;
+    s.wait(1);
+    assert!(s.sees("Something happened."), "it's still leaving");
+    rests(&mut s, "a note");
+    assert!(!s.sees("Something happened."));
+    s.click("General");
+    s.click("After copying: Stay");
+    rests(&mut s, "a choice");
+    s.click("Popup");
+    s.click("First in the list: A to Z");
+    // The preview only draws again for its code.
+    rests(&mut s, "the preview");
+    s.click("Groups");
+    s.click("A,");
+    s.click("Colour 4");
+    s.app.ctx.memory_mut(|m| m.stop_text_input());
+    rests(&mut s, "a group");
+    s.click("About");
+
+    // Everything is where it belongs at once for those who want that.
+    motion::settle(true);
+    s.click("Security");
+    let there = titles(&s, "Security");
+    s.wait(1);
+    assert_eq!(titles(&s, "Security"), there);
+    motion::settle(false);
+}
+
+// ------------------------------------------------------------ looking at one and changing it
+
+fn viewing(logins: Vec<Login>, accounts: Vec<Account>, groups: Vec<Group>) -> Screen {
+    let mut s = Screen::with(logins, accounts, groups);
+    s.settings(Section::Passwords);
+    s
+}
+
+/// Is this password written out anywhere? It's drawn a letter at a time.
+fn written_out(s: &Screen, password: &str) -> bool {
+    let letters: String = s.texts.iter().filter(|(t, _)| t.chars().count() == 1).map(|(t, _)| t.as_str()).collect();
+    letters.contains(password) || s.sees(password)
+}
+
+#[test]
+fn a_shown_password_goes_away() {
+    let start = || {
+        let mut s = viewing(vec![login("Aaa", "sam", "first-secret"), login("Bbb", "kim", "second-secret")], Vec::new(), Vec::new());
+        assert!(!written_out(&s, "first-secret"));
+        s.click("Show password");
+        assert!(written_out(&s, "first-secret"));
+        s
+    };
+    let mut s = start();
+    s.keys(&[Key::ArrowDown]);
+    assert!(s.sees("kim") && !written_out(&s, "secret"));
+    s.keys(&[Key::ArrowUp]);
+    assert!(!written_out(&s, "secret"));
+    let mut s = start();
+    s.click("Bbb kim");
+    assert!(!s.app.peek && !written_out(&s, "secret"));
+    let mut s = start();
+    s.click("Codes");
+    s.click("Passwords");
+    assert!(!written_out(&s, "secret"));
+    let mut s = start();
+    s.click("Close settings");
+    assert!(!s.app.peek);
+    let mut s = start();
+    s.event(Event::Locked);
+    assert!(!s.app.peek && !written_out(&s, "secret"));
+    let mut s = start();
+    s.app.leave();
+    assert!(!s.app.peek);
+}
+
+#[test]
+fn a_new_one_starts_with_a_strong_password() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("New password");
+    let Page::Entry(draft) = &s.app.page else { panic!() };
+    // Nothing's been done yet, so there's nothing to hold on to.
+    assert!(!draft.changed());
+    assert!(s.sees("Strong"));
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Settings));
+    s.click("New password");
+    s.write("Netflix");
+    // Its site goes with the name.
+    assert!(s.sees("netflix.com"));
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.note(), "Netflix added.");
+    let new = s.app.logins().last().unwrap().clone();
+    assert_eq!((new.title.as_str(), new.url.as_str(), new.password.chars().count()), ("Netflix", "netflix.com", 20));
+    // And it's the one that's picked.
+    assert!(matches!(s.app.page, Page::Settings) && s.sees("Changed"));
+    assert_eq!(s.texts.iter().filter(|(t, _)| t == "Netflix").count(), 2);
+}
+
+#[test]
+fn a_website_someone_typed_stays() {
+    let mut s = viewing(Vec::new(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.fill("Website", "tv.example.com");
+    s.fill("Name", "Netflix");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.app.logins()[0].url, "tv.example.com");
+}
+
+#[test]
+fn usernames_are_picked_from_a_menu() {
+    let mut s = viewing(vec![login("A", "kim", "x"), login("B", "sam", "x"), login("C", "sam", "x"), login("D", "sue", "x")], Vec::new(), Vec::new());
+    s.click("New password");
+    s.write("Zed");
+    s.keys(&[Key::Tab, Key::Tab]);
+    assert!(s.parts.iter().any(|(n, _)| n == "Use sam"), "{:?}", s.parts);
+    s.write("s");
+    s.keys(&[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
+    assert!(matches!(s.app.page, Page::Entry(_)) && !s.parts.iter().any(|(n, _)| n.starts_with("Use ")));
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.app.logins().last().unwrap().username, "sue");
+    // With the mouse, from everything there is.
+    s.click("New password");
+    s.write("Zee");
+    s.click("Usernames you use");
+    s.click("Use kim");
+    s.click("Save");
+    assert_eq!(s.app.logins().last().unwrap().username, "kim");
+}
+
+#[test]
+fn groups_are_tapped_typed_or_made() {
+    let mut s = viewing(github(), Vec::new(), vec![group("Gaming", &[]), group("Home", &[]), group("Work", &[])]);
+    s.click("Edit");
+    s.click("Work");
+    s.click("Another group");
+    s.write("ho");
+    assert!(s.sees("Make “ho” a new group"));
+    s.keys(&[Key::Enter]);
+    s.write("Trips");
+    s.keys(&[Key::Enter]);
+    // The first Escape only puts the box away.
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Entry(_)) && !s.sees("Not saved yet"));
+    assert_eq!(s.groups().len(), 3);
+    s.click("Save");
+    assert_eq!(s.groups(), [("Gaming", 0), ("Home", 1), ("Work", 1), ("Trips", 1)]);
+    assert!(s.sees("Trips"));
+    // One that's made and then not wanted isn't kept, nor is one from a page that's left.
+    s.click("Edit");
+    s.click("Another group");
+    s.write("Nope");
+    s.keys(&[Key::Enter]);
+    s.click("Nope");
+    s.fill("Notes", "n");
+    s.click("Save");
+    assert_eq!(s.groups().len(), 4);
+}
+
+#[test]
+fn many_groups_stay_neat() {
+    let groups: Vec<Group> = (0..24).map(|i| group(&format!("Folder {i:02}"), if i == 20 { &["id GitHub sam"] } else { &[] })).collect();
+    let mut s = viewing(github(), Vec::new(), groups);
+    s.click("Edit");
+    let count = |s: &Screen| s.parts.iter().filter(|(n, _)| n.starts_with("Folder")).count();
+    assert_eq!(count(&s), 7);
+    assert!(s.parts.iter().any(|(n, _)| n == "Folder 20"));
+    s.click("More groups");
+    assert_eq!(count(&s), 24);
+}
+
+#[test]
+fn a_code_comes_along_with_a_new_password() {
+    let mut s = viewing(Vec::new(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.write("GitHub");
+    s.fill("Username", "sam");
+    s.fill("Code", "");
+    s.frame(vec![E::Paste(KEYS[0].into())]);
+    s.wait(2);
+    assert!(matches!(&s.app.page, Page::Entry(_)) && s.parts.iter().any(|(n, _)| n == "Leave the code out"));
+    s.click("Save");
+    let row = &s.app.rows[0];
+    assert!(s.app.rows.len() == 1 && row.login.is_some() && row.code.is_some());
+    assert_eq!((s.app.contents.accounts[0].issuer.as_str(), s.app.contents.accounts[0].name.as_str()), ("GitHub", "sam"));
+    // A setup link pasted while one's being filled in is for that one, and fills in what it knows.
+    s.click("New password");
+    s.frame(vec![E::Paste(format!("otpauth://totp/Netflix:kim?secret={}&issuer=Netflix", KEYS[1]))]);
+    s.wait(1);
+    s.click("Save");
+    let row = s.app.rows.iter().find(|r| r.name == "Netflix").unwrap();
+    assert!(row.user == "kim" && row.code.is_some() && row.login.is_some());
+    // A key that isn't one is said, not dropped.
+    s.click("New password");
+    s.write("Zed");
+    s.fill("Code", "1");
+    s.click("Save");
+    assert!(matches!(s.app.page, Page::Entry(_)) && !s.app.problem.is_empty());
+}
+
+#[test]
+fn locking_keeps_a_new_password_that_was_named() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.app.lock_up(false);
+    assert_eq!(s.app.contents.logins, 1);
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.write("Zed");
+    s.app.lock_up(false);
+    assert_eq!(s.app.contents.logins, 2);
+}
+
+#[test]
+fn the_popup_leads_to_the_form() {
+    let mut s = mixed();
+    let row = s.app.rows.iter().find(|r| r.name == "Netflix").unwrap().clone();
+    s.app.go(Page::Login(Box::new(row)));
+    s.wait(1);
+    s.click("Edit");
+    assert!(matches!(s.app.page, Page::Entry(_)) && s.sees("Edit password"));
+    s.click("Cancel");
+    assert!(matches!(s.app.page, Page::Settings) && s.sees("Netflix"));
+    s.click("GitHub sam");
+    s.click("Edit");
+    s.click("Open");
+    assert!(s.app.section == Section::Codes && s.sees("Goes with"));
+    s.click("Show the QR code");
+    assert!(matches!(s.app.page, Page::ShowQr { .. }));
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Settings) && s.sees("Goes with"));
+}
+
+#[test]
+fn looking_something_up() {
+    let mut s = viewing(vec![login("Aaa", "sam", "x"), login("Bbb", "kim", "x")], Vec::new(), Vec::new());
+    s.write("bb");
+    assert!(s.sees("kim") && !s.sees("Aaa"));
+    s.keys(&[Key::Escape]);
+    assert!(s.app.in_settings && s.app.query.is_empty() && s.sees("Aaa"), "{} {:?} {:?}", s.app.in_settings, s.app.query, s.texts);
+    s.keys(&[Key::Escape]);
+    assert!(!s.app.in_settings);
+}
+
+#[test]
+fn the_settings_rest_too() {
+    let mut s = mixed();
+    s.app.settings.still = false;
+    motion::settle(false);
+    for section in [Section::Passwords, Section::Codes] {
+        s.settings(section);
+        s.keys(&[Key::ArrowDown]);
+        s.click("Edit");
+        s.click("Cancel");
+        s.time += 3.0;
+        s.wait(3);
+        s.time += 1.0;
+        s.wait(2);
+        // Besides the cursor only a code still moves, a few times a second.
+        let why = s.ctx.repaint_causes();
+        assert!(why.iter().all(|cause| cause.file.contains("text_selection") || cause.file.ends_with("browse.rs")), "{why:?}");
+    }
+    motion::settle(true);
+}
+
+// ------------------------------------------------------------ what a second look found
+
+#[test]
+fn a_new_code_isnt_lost_when_it_locks() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.app.open_settings(Section::Passwords);
+    let row = s.app.rows[0].clone();
+    s.app.edit_row(&row);
+    s.frame(vec![E::Paste(format!("otpauth://totp/GitHub:sam?secret={}", KEYS[0]))]);
+    s.wait(1);
+    let kept = s.app.keep_drafts();
+    assert_eq!(kept.as_deref(), Some("GitHub"));
+    assert!(s.app.rows[0].code.is_some());
+}
+
+#[test]
+fn the_same_key_again_puts_it_right() {
+    let mut s = Screen::with(Vec::new(), vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    let mut other = code("GitHub", "sam", KEYS[0]);
+    (other.digits, other.kind) = (8, Kind::Time { period: 60 });
+    s.app.add(vec![other.clone()], None, Vec::new());
+    assert_eq!(s.note(), "GitHub updated.");
+    assert_eq!((s.app.contents.accounts.len(), s.app.contents.accounts[0].digits, s.app.contents.accounts[0].kind), (1, 8, other.kind));
+    s.app.add(vec![other], None, Vec::new());
+    assert_eq!(s.note(), "GitHub is already here.");
+}
+
+#[test]
+fn saved_under_another_name_it_still_shows() {
+    let mut s = Screen::with(vec![login("GitHub", "sam", "x"), login("GitLab", "kim", "y")], Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.write("git");
+    let row = s.app.rows.iter().find(|r| r.name == "GitHub").unwrap().clone();
+    s.app.edit_row(&row);
+    let Page::Entry(mut draft) = std::mem::replace(&mut s.app.page, Page::List) else { panic!() };
+    draft.fill("Work", "sam", "x", &[]);
+    s.app.save_entry(&mut draft);
+    s.wait(2);
+    assert!(s.app.query.is_empty() && s.sees("Work") && s.note() == "Work saved.");
+    // The large one beside the list, and not only its line in there.
+    assert!(s.texts.iter().any(|(text, spot)| text == "Work" && spot.min.x > 440.0));
+}
+
+#[test]
+fn shift_enter_never_copies_a_password() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.app.take_row(&s.app.shown(), true);
+    assert_eq!((s.note(), s.app.copied.is_none()), ("There's no code with this one.", true));
+}
+
+#[test]
+fn a_group_put_back_keeps_its_login() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &["id GitHub sam"]), group("B", &[])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    s.click("Delete group");
+    let row = s.app.rows[0].clone();
+    s.app.edit_row(&row);
+    s.wait(1);
+    s.click("Undo");
+    let Page::Entry(mut draft) = std::mem::replace(&mut s.app.page, Page::List) else { panic!() };
+    s.app.save_entry(&mut draft);
+    assert_eq!(s.groups(), [("A", 1), ("B", 0)]);
+}
+
+/// The page for a new code, with these typed in.
+fn typing(logins: Vec<Login>, site: &str, key: &str) -> Screen {
+    let mut s = Screen::with(logins, Vec::new(), Vec::new());
+    s.settings(Section::Codes);
+    s.click("Add codes");
+    s.fill("Name", site);
+    s.fill("Key", key);
+    s.wait(1);
+    s
+}
+
+const TRY: &str = "Try it on the site";
+
+#[test]
+fn a_new_code_runs_before_its_saved() {
+    let mut s = typing(github(), "Zebra", "JBSW Y3DP");
+    // Even that much makes a code, but it isn't likely to be all of it.
+    assert!(!s.sees(TRY));
+    s.write(" EHPK 3PXP");
+    s.wait(1);
+    assert!(s.sees(TRY) && s.app.contents.accounts.is_empty());
+    s.click("Copy the code");
+    assert!(s.sees("Copied"));
+    s.click("Save");
+    assert!(matches!(s.app.page, Page::Settings) && s.app.contents.accounts.len() == 1);
+    // And there it is, picked in the list.
+    assert!(s.sees("Goes with") && s.app.browse.picked() == s.app.rows.iter().find(|r| r.name == "Zebra").map(Row::key).as_deref());
+}
+
+#[test]
+fn a_key_that_isnt_saved_is_held_on_to() {
+    let mut s = typing(github(), "Zebra", "");
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Settings));
+    let mut s = typing(github(), "Zebra", KEYS[0]);
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::TypeKey { .. }) && s.sees("Not saved yet"));
+    // The popup over it changes nothing about that.
+    s.event(Event::Opened);
+    s.click("Settings");
+    assert!(matches!(s.app.page, Page::TypeKey { .. }) && s.sees(TRY) && s.app.section == Section::Codes);
+    s.keys(&[Key::Escape]);
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Settings) && s.app.contents.accounts.is_empty());
+}
+
+#[test]
+fn a_code_the_site_may_ask_for_survives_locking() {
+    let mut s = typing(github(), "Zebra", KEYS[0]);
+    s.app.lock_up(false);
+    s.wait(1);
+    assert!(s.app.passwords.is_none() && s.app.contents.accounts.len() == 1 && s.note().contains("Zebra"));
+    // Not what's clearly only half of one.
+    let mut s = typing(github(), "Zebra", "JBSWY3DP");
+    s.app.lock_up(false);
+    assert!(s.app.contents.accounts.is_empty());
+}
+
+#[test]
+fn googles_codes_come_in_parts() {
+    let mut s = typing(github(), "", "");
+    s.app.add(vec![code("Zebra", "kim", KEYS[0])], Some((1, 3)), Vec::new());
+    s.wait(2);
+    assert!(matches!(s.app.page, Page::TypeKey { .. }) && s.sees("2 more Google codes to scan."));
+    s.app.add(vec![code("Netflix", "kim", KEYS[1])], Some((2, 3)), Vec::new());
+    s.wait(2);
+    assert!(s.sees("1 more Google code to scan."));
+    s.app.add(vec![code("Netflix", "kim", KEYS[1])], Some((3, 3)), Vec::new());
+    s.wait(2);
+    assert!(matches!(s.app.page, Page::Settings) && s.app.contents.accounts.len() == 2);
+    // In the popup there's only the message to say so.
+    s.app.close_settings();
+    s.app.add(vec![code("Uber", "kim", "KRSXG5CTMVRXEZLU")], Some((1, 2)), Vec::new());
+    assert!(s.note().contains("1 more Google code to scan."));
+}
+
+#[test]
+fn unusual_codes_are_under_more() {
+    let mut s = typing(github(), "Zebra", KEYS[0]);
+    assert!(!s.sees("More"));
+    s.app.settings.advanced = true;
+    s.wait(1);
+    s.click("More");
+    s.click("Kind: Counter");
+    s.click("Length: 8");
+    s.wait(1);
+    // Each one works once, so what was tried on the site isn't handed out again.
+    s.click("Copy the code");
+    s.click("Save");
+    let account = &s.app.contents.accounts[0];
+    assert!(account.kind == Kind::Counter { next: 1 } && account.digits == 8 && account.issuer == "Zebra");
+}
+
+#[test]
+fn steam_has_a_key_of_its_own() {
+    let mut s = typing(github(), "", "");
+    s.app.settings.advanced = true;
+    s.wait(1);
+    s.click("More");
+    s.click("Kind: Steam");
+    s.wait(1);
+    assert!(s.sees("Choose a maFile"));
+    s.click("Kind: Usual");
+    s.wait(1);
+    assert!(s.sees("Choose a file"));
+    s.click("Kind: Steam");
+    s.fill("Key", "MDEyMzQ1Njc4OWFiY2RlZmdoaWo=");
+    s.click("Save");
+    let account = &s.app.contents.accounts[0];
+    assert!(account.kind == Kind::Steam && account.issuer == "Steam" && account.digits == 5);
+}
+
+#[test]
+fn a_link_without_names_takes_the_ones_typed() {
+    let mut s = typing(github(), "Zebra", "");
+    s.frame(vec![E::Paste(format!("otpauth://totp/kim?secret={}", KEYS[0]))]);
+    let account = &s.app.contents.accounts[0];
+    assert!(account.issuer == "Zebra" && account.name == "kim");
+}
+
+#[test]
+fn a_login_gets_a_code_thats_here() {
+    let mut s = Screen::with(vec![login("Netflix", "sam", "x")], vec![code("Zebra", "kim", KEYS[0])], Vec::new());
+    s.settings(Section::Passwords);
+    s.click("Add a code");
+    assert!(matches!(s.app.page, Page::Pick { .. }) && s.sees("Or one you have"));
+    s.click("New code");
+    assert!(matches!(s.app.page, Page::TypeKey { login: Some(_), .. }) && s.sees("New code"));
+    s.keys(&[Key::Escape]);
+    // The same spot twice in a row is a double click, which isn't meant for whatever has come there.
+    s.time += 1.0;
+    s.click("Zebra kim");
+    assert!(s.app.rows.len() == 1 && matches!(s.app.page, Page::Settings));
+}
+
+#[test]
+fn looking_for_a_match_doesnt_lose_the_code() {
+    let mut s = Screen::with(vec![login("Netflix", "sam@gmail.com", "x"), login("Uber", "", "y")], vec![code("Netflix", "kim@home.example", KEYS[0]), code("Zebra", "kim", KEYS[1])], Vec::new());
+    s.settings(Section::Codes);
+    s.click("Match codes");
+    s.click("Choose: Zebra");
+    s.keys(&[Key::Escape]);
+    s.time += 1.0;
+    s.click("Choose: Zebra");
+    s.time += 1.0;
+    s.click("Uber");
+    let Page::Merge { found } = &s.app.page else { panic!() };
+    assert_eq!(found.len(), 1);
+    s.click("Netflix with");
+    s.click("Join 1");
+    assert!(s.app.rows.len() == 2 && s.app.rows.iter().all(|r| r.login.is_some() && r.code.is_some()));
+}
+
+// ------------------------------------------------------------ with as many as people really have
+
+#[test]
+fn typing_in_the_list_starts_at_the_best() {
+    let mut logins = many(60);
+    logins.push(login("Epic", "sam", "pw"));
+    logins.push(login("Epic", "pip", "pw"));
+    let mut s = Screen::with(logins, Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.keys(&[Key::ArrowDown; 40]);
+    s.wait(3);
+    assert!(s.sees("Site 38") && !s.sees("Site 00"));
+    // The one that was open fits too, but it isn't what was asked for.
+    s.write("site");
+    assert!(s.sees("Site 00"));
+    s.keys(&[Key::Backspace; 4]);
+    s.write("epic");
+    // Once that's cleared, what it found is still the one that's open, and in view.
+    s.keys(&[Key::Backspace; 4]);
+    s.wait(3);
+    assert_eq!(s.app.query, "");
+    assert_eq!(s.texts.iter().filter(|(t, _)| t == "Epic").count(), 3, "two in the list, and the one beside it");
+}
+
+#[test]
+fn removing_what_was_looked_up_clears_the_search() {
+    let mut s = Screen::with(vec![login("GitHub", "sam", "x"), login("Zebra", "sam", "y")], Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.write("zebra");
+    s.click("Edit");
+    s.click("Remove this password");
+    assert_eq!(s.app.query, "");
+    assert!(s.sees("Zebra removed.") && s.sees("GitHub") && !s.sees("Nothing matches"));
+}
+
+#[test]
+fn a_group_opens_at_its_first_login() {
+    let mut s = Screen::with(many(60), Vec::new(), vec![group("Work", &["id Site 05 sam"])]);
+    s.settings(Section::Groups);
+    s.click("New group");
+    s.frame(vec![E::PointerMoved(pos2(500.0, 350.0))]);
+    s.frame(vec![E::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }]);
+    s.wait(40);
+    assert!(!s.sees("Site 00"));
+    s.keys(&[Key::Escape]);
+    s.click("Work,");
+    assert!(s.sees("Site 05"));
+}
+
+#[test]
+fn gmail_goes_without_saying_everywhere() {
+    let mut s = Screen::with(vec![login("GitHub", "sam@gmail.com", "same one"), login("Reddit", "pip@gmail.com", "same one")], Vec::new(), vec![group("Work", &["id GitHub sam@gmail.com"])]);
+    let row = s.app.rows[0].clone();
+    s.app.go(Page::Login(Box::new(row)));
+    s.wait(2);
+    assert!(s.sees("Copy username") && s.sees("sam") && !s.sees("@gmail.com"));
+    s.settings(Section::Groups);
+    s.click("Work,");
+    assert!(s.sees("sam") && !s.sees("@gmail.com"));
+    s.keys(&[Key::Escape]);
+    s.app.go(Page::Checkup(checkup::Kind::Reused));
+    s.wait(2);
+    assert!(s.sees("pip") && !s.sees("@gmail.com"));
+    s.app.settings.whole_addresses = true;
+    s.wait(1);
+    assert!(s.sees("pip@gmail.com"));
+}
+
+#[test]
+fn a_click_beside_the_box_keeps_the_typing() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.app.lock_up(true);
+    s.wait(2);
+    s.click_at(pos2(2.0, 300.0));
+    s.write("abc");
+    assert_eq!(s.app.first.as_str(), "abc");
+}
+
+#[test]
+fn a_long_group_name_isnt_cut_below_the_list() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("Streaming and television", &["id GitHub sam"]), group("Work", &["id GitHub sam"])]);
+    s.write("work");
+    assert!(s.sees("1 login in Work"));
+    s.keys(&[Key::Backspace]);
+    s.write("streaming and television");
+    assert!(s.texts.iter().any(|(t, _)| t == "1 login"));
+}
+
+#[test]
+fn undo_goes_back_to_where_it_was() {
+    let mut s = Screen::with(many(60), Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.write("site 40");
+    s.click("Edit");
+    s.click("Remove this password");
+    s.click("Undo");
+    s.wait(3);
+    assert_eq!(s.texts.iter().filter(|(t, _)| t == "Site 40").count(), 2, "in the list, and beside it");
+}
+
+#[test]
+fn a_damaged_file_leads_to_an_earlier_copy() {
+    for gone in [false, true] {
+        let mut s = Screen::with(github(), Vec::new(), Vec::new());
+        // Changed once more, so that there's a copy.
+        s.app.edit(|_, open| open.unwrap().logins.push(login("Zebra", "kim", "y")));
+        s.app.lock_up(true);
+        let path = s.app.vault_path();
+        if gone {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            std::fs::write(&path, b"no longer a vault").unwrap();
+        }
+        s.wait(2);
+        s.write("correct horse");
+        s.keys(&[Key::Enter]);
+        s.wait(2);
+        s.click("Use an earlier copy");
+        s.wait(2);
+        assert!(matches!(s.app.page, Page::Recover(_)) && s.sees("Last save"), "{:?}", s.texts);
+        s.click("Last save");
+        s.wait(2);
+        s.write("correct horse");
+        s.keys(&[Key::Enter]);
+        s.wait(2);
+        s.click("Use this copy");
+        s.wait(2);
+        assert!(matches!(s.app.page, Page::List) && s.sees("GitHub") && s.sees("Zebra"), "{:?}", s.texts);
+    }
+}
+
+#[test]
+fn what_tells_them_apart_stays_in_sight() {
+    let mut s = Screen::with(vec![login("Epic Games (main)", "sam@gmail.com", "x"), login("Epic Games (old)", "", "y")], Vec::new(), Vec::new());
+    s.wait(1);
+    assert!(s.sees("main · sam") && s.texts.iter().any(|(t, _)| t == "old"), "{:?}", s.texts);
+    s.settings(Section::Passwords);
+    assert!(s.sees("Epic Games (main)") && !s.sees("@gmail.com"));
+}
+
+/// The icon at the top of a form: a place for one, then the logo of what's typed, then whatever is picked.
+#[test]
+fn an_icon_can_be_picked_and_stays() {
+    let mut s = mixed();
+    s.app.open_settings(Section::Passwords);
+    s.wait(1);
+    s.click("New password");
+    s.wait(1);
+    s.write("google");
+    s.wait(1);
+    s.click("Change the icon");
+    s.wait(1);
+    assert!(s.app.picker.is_some() && s.sees("Simple") && s.sees("Logos"));
+    // Escape only closes the menu.
+    s.keys(&[Key::Escape]);
+    s.wait(1);
+    assert!(s.app.picker.is_none() && matches!(s.app.page, Page::Entry(_)));
+    s.click("Change the icon");
+    s.wait(1);
+    s.click("Colour 3");
+    s.click("Colour 3");
+    s.write("controller");
+    s.wait(2);
+    s.click("game");
+    s.wait(1);
+    assert!(s.app.picker.is_none());
+    s.click("Save");
+    s.wait(1);
+    let made = s.app.logins().iter().find(|l| l.title == "google").expect("it was saved").clone();
+    assert_eq!(made.icon.as_deref(), Some("plain:game:1"));
+    let icon = |app: &App| app.rows.iter().find(|r| r.name == "google").unwrap().icon;
+    assert_eq!(icon(&s.app), icons::chosen("plain:game:1"));
+    // It's in the file, and what goes by itself is only a click away.
+    let bytes = vault::read(&s.app.vault_path()).unwrap();
+    let (_, open, _) = vault::open(&bytes, "correct horse").unwrap();
+    assert!(open.logins.contains(&made));
+    let row = s.app.rows.iter().find(|r| r.name == "google").unwrap().clone();
+    s.app.edit_row(&row);
+    s.wait(1);
+    s.click("Change the icon");
+    s.wait(1);
+    s.click("Automatic");
+    s.wait(1);
+    s.click("Save");
+    s.wait(1);
+    assert_eq!(icon(&s.app), icons::find("Google", ""));
+}
+
+#[test]
+fn a_code_keeps_its_own_icon() {
+    let mut s = Screen::with(Vec::new(), vec![code("My router", "me", "JBSWY3DPEHPK3PXP")], Vec::new());
+    s.app.open_settings(Section::Codes);
+    s.app.edit_code(0);
+    s.wait(1);
+    s.click("Change the icon");
+    s.wait(1);
+    s.write("wifi");
+    s.wait(2);
+    s.click("wifi");
+    s.wait(1);
+    s.click("Save");
+    s.wait(1);
+    assert_eq!(s.app.contents.accounts[0].icon.as_deref(), Some("plain:wifi:6"));
+    assert_eq!(s.app.rows[0].icon, icons::chosen("plain:wifi:6"));
+}
+
+#[test]
+fn ready_made_groups_take_one_click() {
+    let mut s = Screen::with(vec![login("Steam", "sam", "a b c d e"), login("PayPal", "sam", "f g h i j"), login("Epic Games", "sam", "k l m n o")], Vec::new(), Vec::new());
+    s.app.open_settings(Section::Groups);
+    s.wait(1);
+    s.click("Add Games, 2 logins");
+    s.wait(1);
+    let games = &s.app.contents.groups[0];
+    assert_eq!((games.name.as_str(), games.members.len()), ("Games", 2));
+    s.click("Add Money, 1 logins");
+    s.wait(1);
+    assert_eq!(s.app.contents.groups.len(), 2);
+    assert!(!s.sees("Ready made"));
+    s.click("Games, 2 logins");
+    s.wait(1);
+    assert!(matches!(s.app.page, Page::Group { at: Some(0), .. }));
+}
+
+/// The chest: a wrong password is shaken off, the right one opens it, and neither makes a sound unless they're on.
+#[test]
+fn the_door_answers() {
+    let mut s = mixed();
+    sound::HEARD.set(None);
+    s.app.open_settings(Section::Passwords);
+    s.app.forget_passwords();
+    s.wait(2);
+    s.write("not this");
+    s.keys(&[Key::Enter]);
+    s.wait(1);
+    assert!(s.sees("isn't right") && s.app.passwords.is_none() && s.app.first.is_empty());
+    assert_eq!(sound::HEARD.get(), None);
+    s.app.settings.sounds = true;
+    s.app.settle();
+    s.write("nor this");
+    s.keys(&[Key::Enter]);
+    s.wait(1);
+    assert_eq!(sound::HEARD.get(), Some(Sound::Wrong));
+    s.write("correct horse");
+    s.click("Unlock");
+    s.wait(2);
+    assert!(s.app.passwords.is_some() && matches!(s.app.page, Page::Settings));
+    assert_eq!(sound::HEARD.get(), Some(Sound::Open));
+}
+
+#[test]
+fn a_rows_page_by_keys() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[]), group("B", &[])]);
+    s.write("git");
+    s.keys(&[Key::ArrowRight]);
+    // At the end of what's typed there's nowhere else for it to go.
+    assert!(matches!(s.app.page, Page::Login(_)) && s.sees("Copy username") && s.sees("Copy password"));
+    s.click("Groups");
+    s.click("B");
+    assert_eq!(s.groups(), [("A", 0), ("B", 1)]);
+    s.click("B");
+    assert_eq!(s.groups(), [("A", 0), ("B", 0)]);
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Login(_)));
+    s.keys(&[Key::ArrowLeft]);
+    assert!(matches!(s.app.page, Page::List));
+}
+
+#[test]
+fn a_copy_in_another_folder_once_a_day() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    let folder = std::env::temp_dir().join(format!("stash-second-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let copied = |s: &mut Screen| {
+        s.app.copy_aside();
+        for _ in 0..200 {
+            s.app.copied_aside();
+            if s.app.aside.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // Not there, as when it's on something that isn't plugged in. It's tried again later.
+    s.app.settings.second = Some(folder.clone());
+    copied(&mut s);
+    assert!(s.app.second_problem && s.app.settings.second_done == 0);
+    std::fs::create_dir_all(&folder).unwrap();
+    for day in 10..17 {
+        std::fs::write(folder.join(format!("Stash copy 2020-01-{day}.vault")), "old").unwrap();
+    }
+    std::fs::write(folder.join("Stash copy of mine.vault"), "mine").unwrap();
+    copied(&mut s);
+    assert!(!s.app.second_problem && s.app.settings.second_done > 0);
+    let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    // The newest five of its own, and nothing else is touched.
+    assert_eq!(names.len(), 6);
+    assert!(names[0] == "Stash copy 2020-01-13.vault" && names[5] == "Stash copy of mine.vault");
+    // It opens with the master password, and once is enough for a day.
+    let newest = std::fs::read(folder.join(&names[4])).unwrap();
+    assert!(!newest.windows(6).any(|w| w == b"GitHub") && vault::open(&newest, "correct horse").is_ok());
+    std::fs::remove_dir_all(&folder).unwrap();
+    copied(&mut s);
+    assert!(!s.app.second_problem);
+}
