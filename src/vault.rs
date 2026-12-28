@@ -409,14 +409,15 @@ pub fn read(path: &Path) -> Result<Vec<u8>, OpenError> {
 pub const SECOND_KEPT: usize = 5;
 
 /// Writes a copy named after its day to a folder of someone's own, and leaves only the newest of those there. Nothing else in
-/// it is touched.
+/// it is touched, nor are copies from days still to come: the clock was wrong then, and they'd push out today's.
 pub fn keep_in(folder: &Path, day: &str, bytes: &[u8], kept: usize) -> Result<(), String> {
     if !folder.is_dir() {
         return Err("The folder isn't there.".into());
     }
-    write(&folder.join(format!("Stash copy {day}.vault")), bytes)?;
+    let name = format!("Stash copy {day}.vault");
+    write(&folder.join(&name), bytes)?;
     let ours = |name: &str| name.strip_prefix("Stash copy ").and_then(|rest| rest.strip_suffix(".vault")).is_some_and(|day| day.len() == 10 && day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
-    let mut all: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(file_name(p))).collect();
+    let mut all: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(file_name(p)) && file_name(p) <= name.as_str()).collect();
     all.sort();
     for old in all.iter().rev().skip(kept.max(SECOND_KEPT)) {
         let _ = fs::remove_file(old);
@@ -556,8 +557,9 @@ fn thin_out(folder: &Path, today: &str) {
     }
     let mut salts = BTreeSet::new();
     for spare in &all {
-        // One that can't be read now may well be fine, so it stays.
-        let new = fs::read(&spare.path).map_or(true, |bytes| salt(&bytes).is_some_and(|salt| salts.insert(salt.to_vec())));
+        // One that can't be read now may well be fine, so it stays. What was set aside may be damaged beyond its salt, so
+        // that doesn't count for a daily one, which was good when it was made.
+        let new = fs::read(&spare.path).map_or(true, |bytes| salt(&bytes).is_some_and(|salt| salts.insert((spare.kind == Which::Daily, salt.to_vec()))));
         if new {
             keep.insert(&spare.path);
         }
@@ -594,10 +596,9 @@ pub fn save(folder: &Path, contents: &mut Contents, passwords: Option<&Passwords
     next.saved = now.max(next.saved + 1);
     let sealed = seal(&next, passwords, lock)?;
     let (path, today) = (file(folder), date(now));
-    // If it can't be read there's nothing to copy, and a good one in its place is only better.
     let there = read(&path).ok();
     let known = |bytes: &[u8]| lock.seen == Some(digest(bytes));
-    let mut saved = Saved::Fine;
+    let (mut saved, mut unread) = (Saved::Fine, None);
     match &there {
         Some(bytes) if known(bytes) => {
             let daily = backups(folder).join(format!("vault {today}.dat"));
@@ -607,16 +608,32 @@ pub fn save(folder: &Path, contents: &mut Contents, passwords: Option<&Passwords
             }
         }
         Some(bytes) => {
-            let aside = write(&free_name(folder, now), bytes);
+            // Unless that was done already and only the saving failed: one for every try would push out the others.
+            let newest = spares(folder).into_iter().find(|s| s.kind == Which::Aside);
+            let aside = if newest.is_some_and(|s| fs::read(s.path).is_ok_and(|kept| kept == *bytes)) { Ok(()) } else { write(&free_name(folder, now), bytes) };
             if is_vault(bytes) {
                 aside.map_err(|_| "Something else changed the file, and that version couldn't be put aside, so nothing was saved.")?;
             }
             thin_out(folder, &today);
             saved = Saved::Replaced;
         }
-        None => {}
+        // There may be one that can't be read just now, and that nobody has a copy of. It can still be moved.
+        None => {
+            let aside = free_name(folder, now);
+            let _ = fs::create_dir_all(backups(folder));
+            match patiently(|| fs::rename(&path, &aside)) {
+                Ok(()) => unread = Some(aside),
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !path.try_exists().unwrap_or(true) => {}
+                Err(e) => return Err(format!("The file that's there now can't be read or put aside, so nothing was saved: {e}")),
+            }
+        }
     }
-    write(&path, &sealed.bytes)?;
+    if let Err(why) = write(&path, &sealed.bytes) {
+        if let Some(aside) = unread {
+            let _ = patiently(|| fs::rename(&aside, &path));
+        }
+        return Err(why);
+    }
     // The copy of the last save makes way for this one, unless it isn't what this was made from or has another password.
     let latest = latest(folder);
     let spent = match fs::read(&latest) {

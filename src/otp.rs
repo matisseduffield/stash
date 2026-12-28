@@ -193,8 +193,8 @@ fn truncated(key: &[u8], counter: u64, algorithm: Algorithm) -> u32 {
 #[derive(Debug, Default)]
 pub struct Import {
     pub accounts: Vec<Account>,
-    /// Google Authenticator splits big exports: (this one, how many), counted from 1.
-    pub part: Option<(u32, u32)>,
+    /// Google Authenticator splits big exports: which ones these are, as (this one, how many), counted from 1.
+    pub parts: Vec<(u32, u32)>,
     /// Entries that were recognised but can't be used, with the reason.
     pub skipped: Vec<String>,
 }
@@ -209,7 +209,7 @@ pub fn import_text(text: &str) -> Result<Import, String> {
             let mut one = import_google(line)?;
             all.accounts.append(&mut one.accounts);
             all.skipped.append(&mut one.skipped);
-            all.part = one.part;
+            all.parts.append(&mut one.parts);
         } else if starts_with_ignore_case(line, "otpauth://") {
             found = true;
             if in_ente_bin(line) {
@@ -282,6 +282,8 @@ pub fn parse_uri(uri: &str) -> Result<Account, String> {
         "hotp" => Kind::Counter { next: counter.ok_or("That setup link has no counter in it.")? },
         other => return Err(format!("“{other}” codes aren't supported.")),
     };
+    // A site's name can have a colon of its own: "192.168.1.1:5001".
+    let name = label.strip_prefix(issuer.as_str()).and_then(|rest| rest.strip_prefix(':')).map_or(name, |rest| rest.trim().to_owned());
     let account = Account { issuer, name, secret, algorithm, digits: if kind == Kind::Steam { 5 } else { digits.unwrap_or(6) }, kind, pinned: false, icon: None };
     account.check()?;
     Ok(account)
@@ -311,7 +313,7 @@ fn import_google(uri: &str) -> Result<Import, String> {
         }
     }
     if size > 1 {
-        out.part = Some((index.saturating_add(1), size));
+        out.parts.push((index.saturating_add(1), size));
     }
     Ok(out)
 }
@@ -520,7 +522,6 @@ fn service_account(service: Service, title: &str) -> Result<Account, String> {
 
 // ---------------------------------------------------------------- encodings
 
-/// Sites print keys in groups, in lower case, with dashes. None of that matters.
 /// "Steam" and "Steam (main)", but not "SteamDB", which has ordinary codes.
 pub fn is_steam(site: &str) -> bool {
     let site = site.trim();
@@ -534,6 +535,7 @@ pub fn shared_secret(text: &str) -> Option<zeroize::Zeroizing<String>> {
     (bytes.len() == 20).then(|| base32_encode(&bytes).into())
 }
 
+/// Sites print keys in groups, in lower case, with dashes. None of that matters.
 pub fn tidy_key(key: &str) -> String {
     key.chars()
         .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '='))

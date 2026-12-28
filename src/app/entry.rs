@@ -80,6 +80,11 @@ impl Draft {
         self.groups = groups.iter().copied().collect();
     }
 
+    #[cfg(test)]
+    pub fn username(&self) -> &str {
+        &self.now.username
+    }
+
     /// Whether a site may already have what's here and nowhere else.
     fn precious(&self) -> bool {
         self.code.is_some() || !self.now.password.is_empty() && if self.id.is_none() { self.changed() } else { self.now.password != self.old.password }
@@ -135,9 +140,12 @@ impl Draft {
     fn offered(&self) -> Vec<(String, usize)> {
         let Some(menu) = &self.menu else { return Vec::new() };
         let typed = self.now.username.trim().to_lowercase();
-        self.people.iter().filter(|(name, _)| menu.all || (name.to_lowercase().starts_with(&typed) && name.to_lowercase() != typed)).cloned().collect()
+        self.people.iter().filter(|(name, _)| menu.all || (name.to_lowercase().starts_with(&typed) && name.to_lowercase() != typed)).take(OFFERED).cloned().collect()
     }
 }
+
+/// How many of them are offered at a time: no more than there's room for, or the arrow keys would go on out of sight.
+const OFFERED: usize = 5;
 
 /// The usernames used most.
 fn people(logins: &[Login], except: Option<&str>) -> Vec<(String, usize)> {
@@ -587,11 +595,8 @@ impl App {
                 self.pick(next);
             }
             self.back();
-            self.say(format!("{title} removed."));
+            self.say_gone(format!("{title} removed."), Gone::Login(0));
             sound::play(Sound::Gone);
-            if let Some(note) = &mut self.note {
-                (note.undo, note.until) = (Some(Gone::Login(0)), Instant::now() + Duration::from_secs(12));
-            }
         }
     }
 
@@ -766,8 +771,12 @@ impl App {
             ui.add_space(12.0);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
             if look::words(ui, pos2(rect.min.x + 14.0, rect.center().y), "Remove this code", ERROR.gamma_multiply(0.8), ERROR).clicked() {
-                let id = self.contents.accounts[at].id();
-                self.deeper(Stop::Code(id), Page::Remove { at });
+                if self.renamed(at, issuer, name, icon) && self.problem != UNSAVED {
+                    self.problem = UNSAVED.into();
+                } else {
+                    let id = self.contents.accounts[at].id();
+                    self.deeper(Stop::Code(id), Page::Remove { at });
+                }
             }
         });
         if self.moved {
@@ -862,8 +871,7 @@ pub fn boxed(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String, keep
 /// The usernames under their box. Says whether the mouse is over them, and which one was picked.
 fn drop_down(ui: &egui::Ui, spot: egui::Pos2, wide: f32, offered: &[(String, usize)], at: &mut Option<usize>, chosen: Option<usize>) -> (bool, Option<usize>) {
     const LINE: f32 = 32.0;
-    const MOST: usize = 5;
-    let tall = LINE * offered.len().min(MOST) as f32 + 10.0;
+    let tall = LINE * offered.len() as f32 + 10.0;
     let mut chosen = chosen;
     let shown = egui::Area::new(Id::unique("people menu")).order(egui::Order::Foreground).fixed_pos(spot).constrain(false).fade_in(false).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(wide, tall), Sense::click());
@@ -871,7 +879,7 @@ fn drop_down(ui: &egui::Ui, spot: egui::Pos2, wide: f32, offered: &[(String, usi
         let painter = ui.painter().clone();
         painter.add(egui::Shadow { offset: [0, 8], blur: 22, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(rect, CornerRadius::same(11)));
         painter.rect(rect, CornerRadius::same(11), Color32::from_rgb(0x2C, 0x30, 0x33), Stroke::new(1.0, Color32::from_white_alpha(26)), egui::StrokeKind::Inside);
-        for (i, (name, many)) in offered.iter().take(MOST).enumerate() {
+        for (i, (name, many)) in offered.iter().enumerate() {
             let line = Rect::from_min_size(rect.min + vec2(5.0, 5.0 + LINE * i as f32), vec2(wide - 10.0, LINE));
             let answer = ui.interact(line, Id::unique(("person", i)), Sense::click());
             answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Use {name}")));

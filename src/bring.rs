@@ -54,6 +54,8 @@ const BIGGEST_TEXT: usize = 64 << 20;
 
 /// Nobody has this many logins, and each takes a few hundred bytes however little is in it.
 const MOST_LOGINS: usize = 300_000;
+/// The end of the year 9999. Nothing real was changed after that, and working out the day would take for ever.
+const LAST_DAY: u64 = 253_402_300_799;
 /// Longer than any folder's whole path. Every login in it gets a copy.
 const LONGEST_PATH: usize = 1000;
 
@@ -297,6 +299,7 @@ impl Bag {
         if !alone {
             let Entry { password, notes, mut folder, changed, .. } = entry;
             folder.truncate(folder.floor_char_boundary(LONGEST_PATH));
+            let changed = if changed > LAST_DAY { 0 } else { changed };
             self.found.logins.push(Login { title: shown, username, password, url, notes, folder, changed });
         }
     }

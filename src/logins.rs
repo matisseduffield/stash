@@ -158,17 +158,58 @@ impl Place {
     }
 }
 
+/// Finds the logins like another by its person and its site or title. Many people use one address everywhere.
+struct Places<'a> {
+    all: &'a [Place],
+    sites: HashMap<(&'a str, &'a str), Vec<usize>>,
+    titles: HashMap<(&'a str, &'a str), Vec<usize>>,
+}
+
+impl<'a> Places<'a> {
+    fn of(all: &'a [Place]) -> Self {
+        let mut out = Self { all, sites: HashMap::new(), titles: HashMap::new() };
+        for (at, place) in all.iter().enumerate() {
+            out.sites.entry((&place.user, &place.site)).or_default().push(at);
+            out.titles.entry((&place.user, &place.title)).or_default().push(at);
+        }
+        out
+    }
+
+    /// Every one that matches, in the order they're in.
+    fn near(&self, place: &Place) -> Vec<usize> {
+        let by = |map: &HashMap<(&str, &str), Vec<usize>>, what: &str| map.get(&(place.user.as_str(), what)).cloned().unwrap_or_default();
+        let mut found = if place.site.is_empty() { Vec::new() } else { by(&self.sites, &place.site) };
+        found.extend(by(&self.titles, &place.title));
+        found.retain(|at| place.matches(&self.all[*at]));
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// Finds what the import has that was here already, or that it has twice: which of `all` each login without a place is.
+pub fn place_rest(found: &bring::Found, places: &mut [Option<String>], all: &[&Login]) {
+    let here: Vec<Place> = all.iter().map(|l| Place::of(&l.title, &l.username, &l.url, &l.notes)).collect();
+    let known = Places::of(&here);
+    for (place, login) in places.iter_mut().zip(&found.logins).filter(|(place, _)| place.is_none()) {
+        let coming = Place::of(&login.title, &login.username, &login.url, &login.notes);
+        let same = |at: &usize| all[*at].password == login.password || (login.password.is_empty() && !coming.nameless());
+        // Several can share a name or a password, and then it's the one that differs least.
+        let apart = |at: &usize| {
+            (all[*at].password != login.password, here[*at].site != coming.site, here[*at].title != coming.title, !holds(&here[*at].notes, &coming.notes))
+        };
+        *place = known.near(&coming).into_iter().filter(same).min_by_key(apart).map(|at| all[at].id.clone());
+    }
+}
+
 /// Sorts an import into what's new and what isn't. When in doubt a login counts as new: one too many can be removed
 /// again, one that quietly went missing can't be found.
 pub fn compare(have: &[Login], codes: &[Account], found: &bring::Found) -> Compared {
     let mut out = Compared::default();
     let here: Vec<Place> = have.iter().map(|l| Place::of(&l.title, &l.username, &l.url, &l.notes)).collect();
     let coming: Vec<Place> = found.logins.iter().map(|l| Place::of(&l.title, &l.username, &l.url, &l.notes)).collect();
-    let mut people: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (at, place) in here.iter().enumerate() {
-        people.entry(&place.user).or_default().push(at);
-    }
-    let near = |i: usize| people.get(coming[i].user.as_str()).into_iter().flatten().copied().filter(|&at| coming[i].matches(&here[at])).collect::<Vec<_>>();
+    let known = Places::of(&here);
+    let near = |i: usize| known.near(&coming[i]);
 
     let (mut seen, mut taken, mut left) = (HashSet::new(), HashSet::new(), Vec::new());
     for (i, login) in found.logins.iter().enumerate() {

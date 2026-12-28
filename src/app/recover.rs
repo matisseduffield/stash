@@ -4,6 +4,8 @@ use super::settings::{CARD, badge, card, glyph, hover, lit, pill, ring, rule, to
 use super::*;
 use stash::vault::{Saved, Spare, Which};
 
+pub const WRONG: &str = "That isn't the password it was saved with.";
+
 /// Where that has got to. A copy's contents are forgotten as soon as the page is left.
 pub enum Step {
     Choose(Vec<Spare>),
@@ -116,7 +118,7 @@ impl App {
                 if wanted {
                     match vault::read(&spare.path).and_then(|bytes| vault::open(&bytes, &self.first).map(|opened| (bytes, opened))) {
                         Ok((bytes, opened)) => next = Some(Step::Ready { what: name, bytes, opened: Box::new(opened) }),
-                        Err(vault::OpenError::WrongPassword) => self.reject("That isn't the password it was saved with.".into()),
+                        Err(vault::OpenError::WrongPassword) => self.reject(WRONG.into()),
                         Err(vault::OpenError::Unreadable) => self.reject("This copy is damaged too. Go back and try another.".into()),
                         Err(why) => self.reject(why.to_string()),
                     }
@@ -169,11 +171,13 @@ impl App {
         }
     }
 
-    pub fn go_back_to(&mut self, bytes: &[u8], contents: Contents, passwords: Passwords, lock: Lock) {
+    pub fn go_back_to(&mut self, bytes: &[u8], mut contents: Contents, passwords: Passwords, lock: Lock) {
         if let Err(why) = vault::put_back(&self.folder, bytes, clock()) {
             self.complain(why);
             return;
         }
+        // Counted on from what's here now, or a save from here on could pass for one from before: the clock may have been ahead.
+        contents.saved = contents.saved.max(self.contents.saved);
         self.unlocked(contents, Some(passwords), lock);
         (self.lost_group, self.unfinished, self.spares) = (None, None, false);
         self.back();

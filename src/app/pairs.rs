@@ -9,7 +9,8 @@ impl App {
     pub fn alone(&self) -> usize {
         if self.alone.get().is_none() {
             let free = self.free();
-            let count = self.lonely().filter(|at| rows::likely(self.logins(), &self.contents.accounts[*at]).iter().any(|i| free.contains(i))).count();
+            let known = rows::Known::of(self.logins(), &self.contents.accounts);
+            let count = self.lonely().filter(|at| known.likely(&self.contents.accounts[*at]).iter().any(|i| free.contains(i))).count();
             self.alone.set(Some(count));
         }
         self.alone.get().unwrap_or(0)
@@ -39,10 +40,10 @@ impl App {
         let mut free = self.free();
         let mut found: Vec<Guess> = Vec::new();
         // Ticked beforehand only if there's little doubt; the rest is for the owner to say. The sure ones choose first.
-        let sure = |at: usize, i: usize| rows::sure(self.logins(), &self.contents.accounts, at, i);
+        let known = rows::Known::of(self.logins(), &self.contents.accounts);
         let mut codes: Vec<(usize, Vec<usize>, Option<usize>)> = self.lonely().map(|at| {
-            let likely = rows::likely(self.logins(), &self.contents.accounts[at]);
-            let certain = likely.iter().copied().find(|&i| free.contains(&i) && sure(at, i));
+            let likely = known.likely(&self.contents.accounts[at]);
+            let certain = likely.iter().copied().find(|&i| free.contains(&i) && known.sure(at, i));
             (at, likely, certain)
         }).collect();
         codes.sort_by_key(|(.., certain)| certain.is_none());

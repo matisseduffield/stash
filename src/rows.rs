@@ -1,7 +1,7 @@
 //! Turns saved passwords and two-factor accounts into one list, joining the two halves of a login.
 
 use crate::{icons, logins::Login, otp::Account};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -47,13 +47,19 @@ pub type Links = BTreeMap<String, Option<String>>;
 
 pub fn build(logins: &[Login], accounts: &[Account], links: &Links, uses: &BTreeMap<String, u32>) -> Vec<Row> {
     let partner = pair(logins, accounts, links);
+    let mut codes = vec![None; logins.len()];
+    for (a, login) in partner.iter().enumerate() {
+        if let Some(i) = login {
+            codes[*i] = Some(a);
+        }
+    }
     let mut rows: Vec<Row> = logins
         .iter()
         .enumerate()
         .map(|(i, login)| {
             let host = host_name(&login.url);
             let name = [login.title.as_str(), host.as_str(), login.username.as_str()].into_iter().find(|n| !n.is_empty()).unwrap_or("Unnamed");
-            let own = partner.iter().position(|p| *p == Some(i));
+            let own = codes[i];
             Row {
                 name: name.to_owned(),
                 user: login.username.clone(),
@@ -145,11 +151,17 @@ pub fn pair(logins: &[Login], accounts: &[Account], links: &Links) -> Vec<Option
             partner[a] = Some(*i);
         }
     }
-    let taken = partner.clone();
+    let mut taken = vec![false; logins.len()];
+    partner.iter().flatten().for_each(|i| taken[*i] = true);
     let free = |a: usize| chosen[a].is_none();
     // First the ones where both the site and the person agree, and only one code and one login do. How well the names
     // fit settles it if there are more: "Google" goes with "Google" when there's a "Google Cloud" or a "Gmail" as well.
-    let (own, sites) = sites(logins, accounts);
+    let Known { own, sites, .. } = Known::of(logins, accounts);
+    let mut people: HashMap<String, Vec<usize>> = HashMap::new();
+    for i in (0..logins.len()).filter(|i| !taken[*i]) {
+        people.entry(logins[i].username.trim().to_ascii_lowercase()).or_default().push(i);
+    }
+    let same_name = |a: usize| people.get(&accounts[a].subtitle().trim().to_ascii_lowercase()).into_iter().flatten().copied();
     let fit = |a: usize, i: usize| {
         if !same_user(&logins[i].username, accounts[a].subtitle()) {
             0
@@ -168,10 +180,14 @@ pub fn pair(logins: &[Login], accounts: &[Account], links: &Links) -> Vec<Option
         all.next().filter(|_| all.next().is_none()).map(|(at, _)| at)
     };
     let exact: Vec<Option<usize>> = (0..accounts.len())
-        .map(|a| best((0..logins.len()).filter(|i| free(a) && !taken.contains(&Some(*i))).map(|i| (i, fit(a, i))).collect()))
+        .map(|a| best(same_name(a).filter(|_| free(a)).map(|i| (i, fit(a, i))).collect()))
         .collect();
-    for i in 0..logins.len() {
-        if let Some(a) = best((0..accounts.len()).filter(|&a| exact[a] == Some(i)).map(|a| (a, fit(a, i))).collect()) {
+    let mut wanted: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    for (a, i) in exact.iter().enumerate().filter_map(|(a, i)| Some((a, (*i)?))) {
+        wanted.entry(i).or_default().push((a, fit(a, i)));
+    }
+    for (i, codes) in wanted {
+        if let Some(a) = best(codes) {
             partner[a] = Some(i);
         }
     }
@@ -193,21 +209,63 @@ pub fn pair(logins: &[Login], accounts: &[Account], links: &Links) -> Vec<Option
 fn single(logins: &[Site], codes: &[Site], a: usize, same: impl Fn(&Site, &Site) -> bool) -> Option<usize> {
     let mut there = (0..logins.len()).filter(|&i| same(&logins[i], &codes[a]));
     let i = there.next().filter(|_| there.next().is_none())?;
+    // A code that only has someone's address doesn't say what it's for. "pat@gmail.com" may be anywhere.
+    if codes[a].title.contains('@') && !codes[a].title.contains(char::is_whitespace) && codes[a].name != logins[i].name {
+        return None;
+    }
     (codes.iter().filter(|other| same(&logins[i], other)).count() == 1).then_some(i)
 }
 
-/// Is there little enough doubt that a code goes with a login to say so beforehand? The site has to be the same and so
-/// does the person, with nothing else like either. If one of them names nobody, they have to be the only two there.
-pub fn sure(logins: &[Login], accounts: &[Account], a: usize, i: usize) -> bool {
-    let (login, account) = (&logins[i], &accounts[a]);
-    let (own, sites) = sites(logins, accounts);
-    let same = |login: &Site, code: &Site| login.same(code) || login.same_family(code);
-    let both = |i: usize, a: usize| same_person(&logins[i], &accounts[a]) && same(&own[i], &sites[a]);
-    if both(i, a) {
-        return (0..logins.len()).filter(|&i| both(i, a)).count() == 1 && (0..accounts.len()).filter(|&a| both(i, a)).count() == 1;
+/// Logins and codes with what their sites and people are called, worked out once however many get compared.
+pub struct Known<'a> {
+    logins: &'a [Login],
+    accounts: &'a [Account],
+    own: Vec<Site<'a>>,
+    sites: Vec<Site<'a>>,
+}
+
+impl<'a> Known<'a> {
+    pub fn of(logins: &'a [Login], accounts: &'a [Account]) -> Self {
+        let code = |account: &'a Account| Site::called(account.title(), known_name(account).1);
+        Self { logins, accounts, own: logins.iter().map(Site::of).collect(), sites: accounts.iter().map(code).collect() }
     }
-    let nobody = login.username.trim().is_empty() || known_name(account).1.trim().is_empty();
-    nobody && !is_key(login) && single(&own, &sites, a, same) == Some(i)
+
+    /// Is there little enough doubt that a code goes with a login to say so beforehand? The site has to be the same and so
+    /// does the person, with nothing else like either. If one of them names nobody, they have to be the only two there.
+    pub fn sure(&self, a: usize, i: usize) -> bool {
+        let (login, account) = (&self.logins[i], &self.accounts[a]);
+        let same = |login: &Site, code: &Site| login.same(code) || login.same_family(code);
+        let both = |i: usize, a: usize| !self.own[i].who.is_empty() && self.own[i].who == self.sites[a].who && same(&self.own[i], &self.sites[a]);
+        if both(i, a) {
+            return (0..self.logins.len()).filter(|&i| both(i, a)).count() == 1 && (0..self.accounts.len()).filter(|&a| both(i, a)).count() == 1;
+        }
+        let nobody = login.username.trim().is_empty() || known_name(account).1.trim().is_empty();
+        nobody && !is_key(login) && single(&self.own, &self.sites, a, same) == Some(i)
+    }
+
+    /// Logins a code could belong to, likeliest first. For someone to choose from, so it's freer than `pair`.
+    pub fn likely(&self, account: &Account) -> Vec<usize> {
+        let (site, user) = known_name(account);
+        let site = Site::called(site, user);
+        let score = |here: &Site| {
+            let near = |a: &str, b: &str| a.len() >= 3 && b.len() >= 3 && (a.contains(b) || b.contains(a));
+            let place = if here.same(&site) { 4 } else if here.same_family(&site) { 3 } else if near(&site.name, &here.name) || near(&site.name, &here.host) { 2 } else { return 0 };
+            place + if site.who.is_empty() || here.who.is_empty() { 1 } else if site.who == here.who { 3 } else if near(&site.who, &here.who) { 2 } else { 0 }
+        };
+        let mut found: Vec<(u32, usize)> = self.own.iter().enumerate().map(|(i, l)| (score(l), i)).filter(|(s, _)| *s > 0).collect();
+        found.sort_by_key(|(s, i)| (std::cmp::Reverse(*s), *i));
+        found.into_iter().map(|(_, i)| i).collect()
+    }
+}
+
+/// `Known::sure` for when there's only one to ask about.
+pub fn sure(logins: &[Login], accounts: &[Account], a: usize, i: usize) -> bool {
+    Known::of(logins, accounts).sure(a, i)
+}
+
+/// `Known::likely` for when there's only one to ask about.
+pub fn likely(logins: &[Login], account: &Account) -> Vec<usize> {
+    Known::of(logins, &[]).likely(account)
 }
 
 /// Far longer than a password and with no username: an API key someone keeps among the logins.
@@ -239,27 +297,25 @@ struct Site<'a> {
     name: String,
     /// Only for a login.
     host: String,
+    /// The person, without spaces, signs and a Gmail ending.
+    who: String,
     family: Option<usize>,
-}
-
-fn sites<'a>(logins: &'a [Login], accounts: &'a [Account]) -> (Vec<Site<'a>>, Vec<Site<'a>>) {
-    (logins.iter().map(Site::of).collect(), accounts.iter().map(|account| Site::called(account.title())).collect())
 }
 
 impl<'a> Site<'a> {
     fn of(login: &'a Login) -> Self {
-        let host = host_name(&login.url);
-        Self { title: &login.title, name: squash(&login.title), family: family(&login.title).or_else(|| family(&host)), host: squash(&host) }
+        let host = if on_loan(&login.url) { String::new() } else { host_name(&login.url) };
+        Self { title: &login.title, name: squash(&login.title), family: family(&login.title).or_else(|| family(&host)), host: squash(&host), who: squash(without_gmail(&login.username)) }
     }
 
-    fn called(title: &'a str) -> Self {
-        Self { title, name: squash(title), host: String::new(), family: family(title).or_else(|| family(&host_name(title))) }
+    fn called(title: &'a str, user: &str) -> Self {
+        Self { title, name: squash(title), host: String::new(), who: squash(without_gmail(user)), family: family(title).or_else(|| family(&host_name(title))) }
     }
 
     /// Whether a code is for this login's site.
     fn same(&self, code: &Site) -> bool {
         let name = &code.name;
-        !name.is_empty() && (*name == self.name || *name == self.host || begins(self.title, name) || begins(code.title, &self.host))
+        !name.is_empty() && (*name == self.name || *name == self.host || self.name.starts_with(name) && begins(self.title, name) || name.starts_with(&self.host) && begins(code.title, &self.host))
     }
 
     /// Two names for one company's account, like Gmail and Google.
@@ -290,7 +346,8 @@ fn family(name: &str) -> Option<usize> {
     FAMILIES.iter().position(|names| names.contains(&name.as_str()))
 }
 
-/// "steam (main)" and "GitHub.com" begin with a name that's a word of its own. "Metamask" doesn't begin with "meta".
+/// "steam (main)" and "GitHub.com" begin with a name that's a word of its own. "Metamask" doesn't begin with "meta",
+/// nor "Server 10" with "Server 1".
 fn begins(text: &str, name: &str) -> bool {
     if name.len() < 4 {
         return false;
@@ -304,7 +361,8 @@ fn begins(text: &str, name: &str) -> bool {
             left = rest;
         }
     }
-    !letters.next().is_some_and(char::is_alphabetic)
+    let number = name.ends_with(char::is_numeric);
+    !letters.next().is_some_and(|c| c.is_alphabetic() || number && c.is_numeric())
 }
 
 fn squash(text: &str) -> String {
@@ -319,35 +377,26 @@ fn host_name(url: &str) -> String {
         return host.to_owned();
     }
     let last = labels.len() - 1;
-    let two_part = labels[last].len() == 2 && ["com", "co", "net", "org", "gov", "edu", "ac", "id", "asn"].contains(&labels[last - 1]);
+    let two_part = labels[last].len() == 2 && ["com", "co", "net", "org", "gov", "govt", "gouv", "gob", "edu", "ac", "or", "asn"].contains(&labels[last - 1])
+        // "sam.id.au" is Sam's, but "api.id.me" belongs to ID.me.
+        || labels[last - 1..] == ["id", "au"];
     labels[last.saturating_sub(if two_part { 2 } else { 1 })].to_owned()
+}
+
+/// "sam.github.io" is Sam's own page on GitHub's servers. The account there isn't the one at GitHub.
+fn on_loan(url: &str) -> bool {
+    const LENDERS: [&str; 6] = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "replit.app", "notion.site"];
+    let host = whole_host(url);
+    LENDERS.iter().any(|end| host.strip_suffix(end).is_some_and(|rest| rest.ends_with('.')))
 }
 
 /// "https://www.Accounts.example.com:8080/in" is accounts.example.com.
 pub fn whole_host(url: &str) -> String {
     let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = host.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default().to_lowercase();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    // "[fd00::1]:8080" has colons of its own.
+    let end = if host.starts_with('[') { host.find(']').map(|at| at + 1) } else { host.find(':') };
+    let host = host[..end.unwrap_or(host.len())].to_lowercase();
     host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
-}
-
-/// The same name, give or take spaces, signs and a Gmail ending.
-pub fn same_person(login: &Login, account: &Account) -> bool {
-    let who = squash(without_gmail(&login.username));
-    !who.is_empty() && who == squash(without_gmail(known_name(account).1))
-}
-
-/// Logins a code could belong to, likeliest first. For someone to choose from, so it's freer than `pair`.
-pub fn likely(login: &[Login], account: &Account) -> Vec<usize> {
-    let (site, user) = known_name(account);
-    let (site, user_plain) = (Site::called(site), squash(without_gmail(user)));
-    let score = |l: &Login| {
-        let (here, who) = (Site::of(l), squash(without_gmail(&l.username)));
-        let near = |a: &str, b: &str| a.len() >= 3 && b.len() >= 3 && (a.contains(b) || b.contains(a));
-        let place = if here.same(&site) { 4 } else if here.same_family(&site) { 3 } else if near(&site.name, &here.name) || near(&site.name, &here.host) { 2 } else { return 0 };
-        place + if user_plain.is_empty() || who.is_empty() { 1 } else if user_plain == who { 3 } else if near(&user_plain, &who) { 2 } else { 0 }
-    };
-    let mut found: Vec<(u32, usize)> = login.iter().enumerate().map(|(i, l)| (score(l), i)).filter(|(s, _)| *s > 0).collect();
-    found.sort_by_key(|(s, i)| (std::cmp::Reverse(*s), *i));
-    found.into_iter().map(|(_, i)| i).collect()
 }

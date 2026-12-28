@@ -1,6 +1,7 @@
 //! The popup: one search box, and a short list of logins under it.
 
 mod adding;
+mod asking;
 mod checkup;
 mod door;
 mod browse;
@@ -42,6 +43,7 @@ use stash::{
     rows::{self, Row},
     vault::{self, Contents, Lock},
 };
+use asking::{Asking, For};
 use entry::Draft;
 use settings::{Glyph, Section};
 use std::{
@@ -59,7 +61,6 @@ const ROW: f32 = 52.0;
 /// How far the wheel has to turn to move the list by a row.
 const PER_ROW: f32 = 20.0;
 const ICON: f32 = 26.0;
-/// The most rows in view.
 /// How many logos stay loaded while the popup is away. They're drawn again in no time.
 const KEPT_LOGOS: usize = 32;
 const AMBER: Color32 = Color32::from_rgb(0xFF, 0xC7, 0x5C);
@@ -211,7 +212,26 @@ impl Default for Settings {
     }
 }
 
+const SETTINGS: &str = "settings.json";
+const DAMAGED: &str = "The file with your settings was damaged, so they're back to how they were at first.";
+
 impl Settings {
+    /// Nothing if the file is there but can't be read just now. One that can be and makes no sense is put aside, not written over, and
+    /// then this says so.
+    fn read(folder: &Path) -> Option<(Self, bool)> {
+        let path = folder.join(SETTINGS);
+        let bytes = match vault::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) if path.try_exists().is_ok_and(|there| !there) => return Some((Self::default(), false)),
+            Err(_) => return None,
+        };
+        if let Ok(settings) = serde_json::from_slice::<Self>(&bytes) {
+            return Some((settings.sensible(), false));
+        }
+        std::fs::rename(&path, folder.join("settings damaged.json")).ok()?;
+        Some((Self::default(), true))
+    }
+
     /// Nothing protects this file, so whatever it says, things still lock and copied secrets still get wiped.
     fn sensible(self) -> Self {
         Self {
@@ -286,14 +306,25 @@ enum Stop {
     Checkup(checkup::Kind),
 }
 
+/// What Enter asks for: by itself the password, or the code if that's what is next.
+#[derive(Clone, Copy, PartialEq)]
+enum Take {
+    Next,
+    Code,
+    User,
+}
+
 struct Note {
     text: String,
     bad: bool,
     /// Something was just removed and is first in the bin, so it can still be put back.
     undo: Option<Gone>,
     until: Instant,
+    /// What `warn` said before this came in front of it. It's there again after this.
+    warning: Option<String>,
 }
 
+const CLOSED: &str = "It locked, so the settings were closed.";
 const LASTING: Duration = Duration::from_secs(7 * 86_400);
 
 impl Note {
@@ -321,6 +352,8 @@ pub enum Gone {
 pub struct App {
     folder: PathBuf,
     settings: Settings,
+    /// Another program had the file with them when this started. Nothing is saved over it until it has been read.
+    unread: bool,
     window: Window,
     ctx: egui::Context,
     events: mpsc::Receiver<Event>,
@@ -405,6 +438,7 @@ pub struct App {
     /// Scrolling that hasn't added up to a whole row yet.
     wheel: f32,
     scan: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
+    asking: Option<Asking>,
     note: Option<Note>,
     pictures: HashMap<u16, egui::TextureHandle>,
 
@@ -427,8 +461,10 @@ impl App {
         // It was called Sixer once. What that saved is copied over, and its own files stay as they are.
         let earlier = folder.with_file_name("Sixer");
         let moved = vault::adopt(&earlier, &folder);
-        let settings = std::fs::read(folder.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let settings = Settings::sensible(settings);
+        let read = Settings::read(&folder);
+        let unread = read.is_none();
+        // Until it's known whether this stays out of screenshots, it does.
+        let (settings, damaged) = read.unwrap_or((Settings { unseen: true, ..Default::default() }, false));
         platform::set_anchor(settings.anchor);
         platform::set_shortcut(settings.shortcut);
         let (tell, events) = mpsc::channel();
@@ -441,6 +477,7 @@ impl App {
         let mut app = Self {
             folder,
             settings,
+            unread,
             window,
             ctx: ctx.clone(),
             events,
@@ -495,6 +532,7 @@ impl App {
             google_parts: BTreeSet::new(),
             wheel: 0.0,
             scan: None,
+            asking: None,
             note: None,
             pictures: HashMap::new(),
             opened: now,
@@ -507,6 +545,9 @@ impl App {
         app.settle();
         if app.settings.unseen {
             app.window.hide_from_capture(true);
+        }
+        if damaged {
+            app.warn(DAMAGED);
         }
         match moved {
             Ok(false) => {}
@@ -552,16 +593,38 @@ impl App {
         self.folder.join("this-pc.key")
     }
 
+    /// They couldn't be read when this started. By now they may.
+    fn read_settings(&mut self) {
+        let Some((settings, damaged)) = Settings::read(&self.folder) else { return };
+        (self.settings, self.unread) = (settings, false);
+        if platform::anchor().is_none() {
+            platform::set_anchor(self.settings.anchor);
+        }
+        platform::set_shortcut(self.settings.shortcut);
+        self.window.hide_from_capture(self.settings.unseen);
+        self.settle();
+        self.rebuild();
+        if damaged {
+            self.warn(DAMAGED);
+        }
+    }
+
     fn save_settings(&mut self) {
+        if self.unread {
+            if self.in_settings {
+                self.complain("The file with your settings can't be read just now, so that isn't saved.");
+            }
+            return;
+        }
         self.settings.anchor = platform::anchor();
         let saved = serde_json::to_vec_pretty(&self.settings).map_err(|e| e.to_string());
-        if let Err(why) = saved.and_then(|bytes| vault::write(&self.folder.join("settings.json"), &bytes)) {
+        if let Err(why) = saved.and_then(|bytes| vault::write(&self.folder.join(SETTINGS), &bytes)) {
             self.complain(why);
         }
     }
 
     fn unlock_remembered(&mut self) {
-        let Some(key) = std::fs::read(self.remembered_path())
+        let Some(key) = vault::read(&self.remembered_path())
             .ok()
             .and_then(|sealed| platform::unprotect(&sealed))
             .and_then(|key| <[u8; 32]>::try_from(key.as_slice()).ok())
@@ -633,7 +696,7 @@ impl App {
             Page::Entry(_) | Page::TypeKey { .. } | Page::Code { .. } | Page::Group { .. } if self.changed(&self.page) => Some("It locked before your changes were saved."),
             Page::Import(step) if step.unfinished() => Some("It locked before the import was finished. Nothing was added."),
             Page::Settings => None,
-            _ => Some("It locked, so the settings were closed."),
+            _ => Some(CLOSED),
         };
         self.cut_short = cut.or(self.cut_short);
         self.lock_up(!self.remember);
@@ -642,25 +705,29 @@ impl App {
 
     /// Forgets the passwords, and the codes too unless this PC may stay unlocked.
     fn lock_up(&mut self, everything: bool) {
+        self.stop_asking();
         let kept = self.keep_drafts();
         self.copied = None;
         self.forget_passwords();
         self.query.clear();
         self.group = None;
-        if self.in_settings {
-            self.in_settings = false;
-            self.window.hide();
-        }
+        let settings = std::mem::take(&mut self.in_settings);
         if everything {
             self.forget_codes();
         }
         self.rebuild();
         if self.lock.is_some() || !matches!(self.page, Page::Setup) {
             self.go(self.front());
+            // The file may be gone, but that's no reason not to say that there are copies.
+            self.spares = matches!(self.page, Page::Setup) && self.has_spares();
         }
         if let Some(title) = kept {
             self.cut_short = None;
             self.warn(format!("{title} wasn't saved yet when this locked, so that was done for you."));
+        }
+        // Last, as a file window that's slow to go holds this up.
+        if settings {
+            self.window.hide();
         }
     }
 
@@ -805,20 +872,42 @@ impl App {
         if self.note.as_ref().is_some_and(|note| note.lasting()) {
             return;
         }
-        self.note = Some(Note { text: text.into(), bad: false, undo: None, until: Instant::now() + Duration::from_secs(5) });
+        self.tell(text.into(), false, None, Duration::from_secs(5));
     }
 
     fn complain(&mut self, text: impl Into<String>) {
-        self.note = Some(Note { text: text.into(), bad: true, undo: None, until: Instant::now() + Duration::from_secs(9) });
+        self.tell(text.into(), true, None, Duration::from_secs(9));
+    }
+
+    /// Something is gone, and can be put back for as long as this is there.
+    fn say_gone(&mut self, text: String, gone: Gone) {
+        self.tell(text, false, Some(gone), Duration::from_secs(12));
+    }
+
+    fn tell(&mut self, text: String, bad: bool, undo: Option<Gone>, long: Duration) {
+        let warning = self.note.take().and_then(|note| if note.lasting() { Some(note.text) } else { note.warning });
+        self.note = Some(Note { text, bad, undo, until: Instant::now() + long, warning });
+    }
+
+    /// The note has been there for long enough.
+    fn end_note(&mut self) {
+        if let Some(warning) = self.note.take().and_then(|note| note.warning) {
+            self.warn(warning);
+        }
     }
 
     /// For what has to be seen, whenever that is: it stays until this is closed.
     fn warn(&mut self, text: impl Into<String>) {
-        self.note = Some(Note { text: text.into(), bad: true, undo: None, until: Instant::now() + LASTING });
+        self.note = Some(Note { text: text.into(), bad: true, undo: None, until: Instant::now() + LASTING, warning: None });
     }
 
     fn leave(&mut self) {
+        self.stop_asking();
         self.forget_typed();
+        // What was typed is gone, so nobody needs to hear about it next time.
+        if self.problem == recover::WRONG || self.problem == vault::OpenError::WrongPassword.to_string() {
+            self.problem.clear();
+        }
         self.peek = false;
         self.query.clear();
         self.group = None;
@@ -832,8 +921,10 @@ impl App {
         }
         self.window.hide();
         // The codes stay if they may on this PC, as they always do.
-        if self.settings.lock_closed && (self.passwords.is_some() || (!self.remember && self.lock.is_some())) {
+        if self.settings.lock_closed && (self.passwords.is_some() || matches!(self.page, Page::Recover(_)) || (!self.remember && self.lock.is_some())) {
             self.lock_and_say("Locked when it was closed.".into());
+            // Whoever closed the settings from the taskbar needn't be told that they were.
+            self.cut_short.take_if(|cut| *cut == CLOSED);
         }
     }
 
@@ -844,14 +935,6 @@ impl App {
         }
     }
 
-    /// Runs a file window in front of this one, then takes the focus back.
-    fn ask<T>(&mut self, choose: impl FnOnce(rfd::FileDialog) -> T) -> T {
-        let answer = choose(self.window.over(rfd::FileDialog::new()));
-        self.window.show();
-        (self.opened, self.had_focus) = (Instant::now(), false);
-        answer
-    }
-
     // ------------------------------------------------------------ bringing codes in
 
     fn import(&mut self, texts: &[String]) {
@@ -860,13 +943,13 @@ impl App {
             return;
         }
         let mut found = Vec::new();
-        let (mut part, mut skipped, mut problem) = (None, Vec::new(), None);
+        let (mut parts, mut skipped, mut problem) = (Vec::new(), Vec::new(), None);
         for text in texts {
             match otp::import_text(text) {
                 Ok(mut import) => {
                     found.append(&mut import.accounts);
                     skipped.append(&mut import.skipped);
-                    part = import.part.or(part);
+                    parts.append(&mut import.parts);
                 }
                 Err(why) => problem = Some(why),
             }
@@ -882,13 +965,13 @@ impl App {
         }
         let code = found[0].id();
         if found.len() > 1 || login.is_none() {
-            self.add(found, part, skipped);
-        } else if self.add(found, part, skipped) {
+            self.add(found, parts, skipped);
+        } else if self.add(found, parts, skipped) {
             self.link(code, login);
         }
     }
 
-    fn add(&mut self, found: Vec<Account>, part: Option<(u32, u32)>, skipped: Vec<String>) -> bool {
+    fn add(&mut self, found: Vec<Account>, parts: impl IntoIterator<Item = (u32, u32)>, skipped: Vec<String>) -> bool {
         let mut new: Vec<Account> = Vec::new();
         for account in &found {
             let same = |a: &Account| {
@@ -926,10 +1009,13 @@ impl App {
             (1, _) => format!("{title} added."),
             (n, _) => format!("{n} codes added."),
         };
-        let mut more = 0;
-        if let Some((this, total)) = part {
+        let (mut more, mut last) = (0, None::<u32>);
+        for (this, total) in parts {
             self.google_parts.insert(this);
-            let left = (1..=total).filter(|n| !self.google_parts.contains(n)).count();
+            last = Some(total);
+        }
+        if let Some(total) = last {
+            let left = total as usize - self.google_parts.range(1..=total).count();
             if left == 0 {
                 self.google_parts.clear();
             } else {
@@ -1014,7 +1100,8 @@ impl App {
         Some(&self.logins().get(row.login?)?.password).filter(|p| !p.is_empty())
     }
 
-    fn hand_over(&mut self, row: &Row, secret: Zeroizing<String>) -> bool {
+    /// Copies it. `spent` is the counter code this was, which is single use, so it moves on as soon as it's handed out.
+    fn hand_over(&mut self, row: &Row, secret: Zeroizing<String>, spent: Option<usize>) -> bool {
         if let Err(why) = platform::copy_secret(&secret, self.settings.clear_after) {
             self.complain(format!("Couldn't copy: {why}"));
             return false;
@@ -1024,14 +1111,23 @@ impl App {
         for id in &row.ids {
             *self.contents.uses.entry(id.clone()).or_default() += 1;
         }
-        // Only the order of the list depends on this, so a failure isn't worth a message.
-        let _ = self.save();
+        if let Some(at) = spent
+            && let Kind::Counter { next } = &mut self.contents.accounts[at].kind
+        {
+            *next += 1;
+        }
+        // Otherwise only the order of the list depends on this, and then a failure isn't worth a message.
+        if let Err(why) = self.save()
+            && spent.is_some()
+        {
+            self.complain(why);
+        }
         true
     }
 
     fn copy_password(&mut self, row: &Row) {
         if let Some(password) = self.password(row).cloned() {
-            let has_code = self.hand_over(row, password) && self.rows.iter().any(|r| r.key() == row.key() && r.code.is_some());
+            let has_code = self.hand_over(row, password, None) && self.rows.iter().any(|r| r.key() == row.key() && r.code.is_some());
             // If the popup stays, so does everything in it. Copied in the settings, no popup is waiting for anything.
             let next = match self.settings.after {
                 After::Close => true,
@@ -1047,18 +1143,10 @@ impl App {
     fn copy_code(&mut self, row: &Row) {
         let Some(code) = row.code else { return };
         let Some(account) = self.account(code) else { return };
-        let (secret, kind) = (Zeroizing::new(account.code_at(now().as_secs())), account.kind);
-        if !self.hand_over(row, secret) {
-            return;
-        }
-        // Until "Copied" has been seen the list stays as it is: see `forget_row`.
-        self.code_next.take_if(|(key, _)| *key != row.key());
-        // Counter codes are single use, so move on as soon as one is handed out.
-        if let Kind::Counter { next } = kind {
-            self.contents.accounts[code].kind = Kind::Counter { next: next + 1 };
-            if let Err(why) = self.save() {
-                self.complain(why);
-            }
+        let (secret, single) = (Zeroizing::new(account.code_at(now().as_secs())), matches!(account.kind, Kind::Counter { .. }));
+        if self.hand_over(row, secret, single.then_some(code)) {
+            // Until "Copied" has been seen the list stays as it is: see `forget_row`.
+            self.code_next.take_if(|(key, _)| *key != row.key());
         }
     }
 
@@ -1139,7 +1227,13 @@ impl App {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Opened => {
+                    self.stop_asking();
                     self.waiting = false;
+                    if matches!(self.page, Page::Setup) && self.lock.is_none() && self.vault_path().exists() {
+                        // It was only gone for a while.
+                        (self.backup, self.spares) = (None, false);
+                        self.go(Page::Locked);
+                    }
                     if !matches!(self.page, Page::Setup) {
                         self.forget_typed();
                     }
@@ -1171,10 +1265,7 @@ impl App {
                     }
                     self.fresh = true;
                     if let Some(cut) = self.cut_short.take() {
-                        self.say(cut);
-                        if let Some(note) = &mut self.note {
-                            note.until = Instant::now() + Duration::from_secs(12);
-                        }
+                        self.tell(cut.into(), false, None, Duration::from_secs(12));
                     }
                     if platform::anchor() != self.settings.anchor {
                         self.save_settings();
@@ -1215,10 +1306,14 @@ impl App {
                     }
                 }
                 Event::Tick => {
+                    if self.unread {
+                        self.read_settings();
+                    }
                     self.idle_check();
                 }
             }
         }
+        self.hear_answer();
     }
 
     fn idle_check(&mut self) -> Instant {
@@ -1329,6 +1424,10 @@ impl eframe::App for App {
     /// Also runs while the popup is hidden, so locking doesn't wait for it to be opened.
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
         self.take_events();
+    }
+
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        self.hold_still(input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
@@ -1643,12 +1742,14 @@ impl App {
 
     /// Moving to a new PC: a backup is opened as it is, with the password it already has.
     fn choose_backup(&mut self) {
-        let filter = format!("{NAME} backup");
-        let Some(path) = self.ask(|dialog| dialog.set_title("Choose your backup").add_filter(filter, &["vault", "dat"]).pick_file()) else { return };
+        self.ask(For::Start, |dialog| dialog.set_title("Choose your backup").add_filter(format!("{NAME} backup"), &["vault", "dat"]).pick_file());
+    }
+
+    fn start_from(&mut self, path: &Path) {
         self.forget_typed();
         self.problem.clear();
         self.fresh = true;
-        match vault::read(&path) {
+        match vault::read(path) {
             Ok(bytes) if vault::is_vault(&bytes) => self.backup = Some(bytes),
             Ok(_) => self.problem = format!("That isn't a {NAME} backup. To bring in other files, start first and then import them."),
             Err(why) => self.problem = why.to_string(),
@@ -1714,7 +1815,7 @@ impl App {
     fn copy_aside(&mut self) {
         let Some(folder) = self.settings.second.clone() else { return };
         let now = now().as_secs();
-        if self.aside.is_some() || now.saturating_sub(self.settings.second_done) < 20 * 3600 {
+        if self.aside.is_some() || now.abs_diff(self.settings.second_done) < 20 * 3600 {
             return;
         }
         let Some(sealed) = self.lock.as_ref().and_then(|lock| vault::seal(&self.contents, self.passwords.as_ref(), lock).ok()) else { return };
@@ -1893,8 +1994,8 @@ impl App {
             shown = self.shown();
         }
         // Only now, as what was typed may have come together with the Enter after it.
-        if let Some(code_only) = enter {
-            self.take_row(&shown, code_only);
+        if let Some(take) = enter {
+            self.take_row(&shown, take);
             if self.moved {
                 return;
             }
@@ -2021,8 +2122,8 @@ impl App {
         (self.selected, self.scrolled, self.fresh) = (0, 0, true);
     }
 
-    /// Something if Enter was pressed: true with Shift, for only the code.
-    fn keys(&mut self, ui: &egui::Ui, shown: &[Row]) -> Option<bool> {
+    /// Something if Enter was pressed.
+    fn keys(&mut self, ui: &egui::Ui, shown: &[Row]) -> Option<Take> {
         let pressed = |modifiers, key| ui.input_mut(|i| i.consume_key(modifiers, key));
         let last = shown.len().saturating_sub(1);
         self.selected = self.selected.min(last);
@@ -2058,10 +2159,6 @@ impl App {
             return None;
         }
         if let Some(row) = shown.get(self.selected).filter(|_| self.copied.is_none()).cloned() {
-            if pressed(Modifiers::CTRL, Key::Enter) {
-                if row.user.is_empty() { self.complain("There's no username with this one.") } else { self.copy_user(&row) }
-                return None;
-            }
             // In the middle of what's typed, it still moves the cursor.
             let id = egui::Id::unique("search");
             let last = self.query.is_empty() || egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range()).is_some_and(|range| range.primary == range.secondary && range.primary.index.0 >= self.query.chars().count());
@@ -2072,13 +2169,16 @@ impl App {
                 return None;
             }
         }
-        let code_only = pressed(Modifiers::SHIFT, Key::Enter);
-        ((code_only || pressed(Modifiers::NONE, Key::Enter)) && self.copied.is_none()).then_some(code_only)
+        let take = [(Modifiers::CTRL, Take::User), (Modifiers::SHIFT, Take::Code), (Modifiers::NONE, Take::Next)].into_iter().find(|(held, _)| pressed(*held, Key::Enter));
+        take.filter(|_| self.copied.is_none()).map(|(_, take)| take)
     }
 
-    fn take_row(&mut self, shown: &[Row], code_only: bool) {
+    fn take_row(&mut self, shown: &[Row], take: Take) {
         match shown.get(self.selected) {
-            Some(row) if code_only => {
+            Some(row) if take == Take::User => {
+                if row.user.is_empty() { self.complain("There's no username with this one.") } else { self.copy_user(row) }
+            }
+            Some(row) if take == Take::Code => {
                 // The list may only be showing its other half.
                 let whole = self.rows.iter().find(|r| r.key() == row.key() && r.code.is_some()).cloned();
                 match whole {
@@ -2263,7 +2363,7 @@ impl App {
     fn draw_note(&mut self, ui: &mut egui::Ui) {
         let Some(note) = &self.note else { return };
         let Some(left) = note.until.checked_duration_since(Instant::now()) else {
-            self.note = None;
+            self.end_note();
             ui.ctx().request_repaint();
             return;
         };

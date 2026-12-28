@@ -296,7 +296,12 @@ impl Run {
                 let at = self.random(self.paper.gone_codes.len());
                 self.app.bring_back(Gone::Code(at));
                 let back = self.paper.gone_codes.remove(at);
-                self.paper.codes.push(back);
+                // An import may have brought the same key in since, and one key is only ever here once.
+                let key = |uri: &str| uri.split(['?', '&']).find(|part| part.starts_with("secret=")).map(str::to_owned);
+                match self.paper.codes.iter().position(|code| key(&code.1) == key(&back.1)) {
+                    Some(at) => self.paper.codes[at].1 = self.app.contents.accounts[at].to_uri().to_string(),
+                    None => self.paper.codes.push(back),
+                }
                 "bring a code back".into()
             }
             41..=43 if unlocked => {
@@ -522,6 +527,85 @@ impl Run {
     }
 }
 
+/// The last copy was made while the clock was years ahead.
+#[test]
+fn a_wrong_clock_doesnt_stop_the_copies_elsewhere() {
+    let folder = folder("ahead");
+    let mut app = set_up(&folder, "a password");
+    let other = folder.join("other");
+    fs::create_dir_all(&other).unwrap();
+    (app.settings.second, app.settings.second_done) = (Some(other.clone()), now().as_secs() + 3000 * DAY);
+    app.copy_aside();
+    assert!(app.aside.is_some());
+    app.aside.as_ref().unwrap().recv().unwrap().unwrap();
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
+    // One from a moment ago still counts.
+    (app.aside, app.settings.second_done) = (None, now().as_secs() - 60);
+    app.copy_aside();
+    assert!(app.aside.is_none());
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The file is gone at the moment this locks, as with a stick that's pulled out or a program that swaps it.
+#[test]
+fn locking_without_the_file() {
+    let folder = folder("pulled-out");
+    let mut app = set_up(&folder, "a password");
+    app.set_remembered(false).unwrap();
+    app.remember = false;
+    let away = folder.join("away");
+    fs::rename(app.vault_path(), &away).unwrap();
+    app.lock_up(true);
+    assert!(matches!(app.page, Page::Setup) && app.spares, "it doesn't say that there are copies");
+    // It's back, so it's the password that's asked for and not a new one.
+    fs::rename(&away, app.vault_path()).unwrap();
+    let (tell, events) = mpsc::channel();
+    app.events = events;
+    tell.send(Event::Opened).unwrap();
+    app.take_events();
+    assert!(matches!(app.page, Page::Locked));
+    assert!(unlock(&mut app, "a password"));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A copy that was only looked at is open too.
+#[test]
+fn closing_locks_a_copy_as_well() {
+    let folder = folder("looked-at");
+    let mut app = set_up(&folder, "a password");
+    app.settings.lock_closed = true;
+    app.lock_up(true);
+    let spare = vault::spares(&folder.join("Stash")).remove(0);
+    let bytes = fs::read(&spare.path).unwrap();
+    let opened = Box::new(vault::open(&bytes, "a password").ok().unwrap());
+    app.go(Page::Recover(Box::new(recover::Step::Ready { what: "a copy".into(), bytes, opened })));
+    app.leave();
+    assert!(matches!(app.page, Page::Locked));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The clock was years ahead for a while, and what was saved then is let go of for a copy from before.
+#[test]
+fn an_older_file_is_noticed_after_going_back() {
+    let folder = folder("counted");
+    let mut app = set_up(&folder, "a password");
+    app.set_remembered(false).unwrap();
+    assert!(app.touch("before"));
+    let before = vault::spares(&app.folder).remove(0);
+    let copy = folder.join("before.dat");
+    fs::copy(&before.path, &copy).unwrap();
+    CLOCK.set(CLOCK.get() + 3000 * DAY);
+    assert!(app.touch("ahead"));
+    let ahead = fs::read(app.vault_path()).unwrap();
+    CLOCK.set(CLOCK.get() - 2999 * DAY);
+    app.use_copy(&Spare { path: copy, ..before }, "a password");
+    assert!(app.touch("after"));
+    fs::write(app.vault_path(), ahead).unwrap();
+    app = start(&folder);
+    assert!(unlock(&mut app, "a password") && app.warned());
+    fs::remove_dir_all(&folder).unwrap();
+}
+
 #[test]
 fn random_use() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
@@ -560,5 +644,42 @@ fn random_use() {
     assert!(unlock(&mut run.app, &password));
     run.check();
     assert!(run.spares().len() < 80, "{} copies", run.spares().len());
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Another program has the settings open while this starts: they aren't taken for none, and nothing is saved over them.
+#[cfg(windows)]
+#[test]
+fn settings_that_cant_be_read_for_now() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = folder("settings-held");
+    let mut app = set_up(&folder, "a password");
+    (app.settings.lock_after, app.settings.unseen) = (3, false);
+    app.save_settings();
+    let path = app.folder.join(SETTINGS);
+    let before = fs::read(&path).unwrap();
+    // Nobody else can read it, but it can be replaced.
+    let held = fs::OpenOptions::new().read(true).share_mode(4).open(&path).unwrap();
+    let mut app = start(&folder);
+    assert!(app.unread && app.settings.unseen);
+    app.settings.lock_after = 30;
+    app.save_settings();
+    drop(held);
+    app.save_settings();
+    assert!(fs::read(&path).unwrap() == before);
+    let (tell, events) = mpsc::channel();
+    app.events = events;
+    tell.send(Event::Tick).unwrap();
+    app.take_events();
+    assert_eq!((app.unread, app.settings.lock_after, app.settings.unseen), (false, 3, false));
+    app.settings.lock_after = 4;
+    app.save_settings();
+    assert_eq!(start(&folder).settings.lock_after, 4);
+    // One that makes no sense is kept, and it's said.
+    fs::write(&path, b"{\"lock_after\": 5").unwrap();
+    let mut app = start(&folder);
+    assert!(app.settings.lock_after == 15 && app.warned());
+    app.save_settings();
+    assert_eq!(fs::read(app.folder.join("settings damaged.json")).unwrap(), b"{\"lock_after\": 5");
     fs::remove_dir_all(&folder).unwrap();
 }

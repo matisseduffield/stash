@@ -31,13 +31,22 @@ pub fn is_links(text: &str) -> bool {
 
 pub fn links(text: &str) -> Result<Found, Trouble> {
     let mut bag = Bag::new("a list of setup links");
+    let mut parts = Vec::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         match otp::import_text(line) {
-            Ok(mut import) => take(&mut bag, &mut import),
+            Ok(mut import) => {
+                take(&mut bag, &mut import);
+                parts.append(&mut import.parts);
+            }
             // One in Ente's bin says there was nothing there.
             Err(_) if line.contains("codeDisplay=") && line.contains("trashed") => bag.keep(BINNED, 1),
             Err(_) => bag.keep(CODE, 1),
         }
+    }
+    // Nothing is missing if the others are in the same file.
+    let whole = |of: u32| (1..=of).take(parts.len() + 1).all(|part| parts.contains(&(part, of)));
+    if let Some((part, of)) = parts.iter().find(|(_, of)| !whole(*of)) {
+        bag.found.left.push(format!("This is part {part} of {of} from Google Authenticator. Bring the other parts too"));
     }
     Ok(bag.done())
 }
@@ -45,9 +54,6 @@ pub fn links(text: &str) -> Result<Found, Trouble> {
 fn take(bag: &mut Bag, import: &mut otp::Import) {
     bag.found.codes.append(&mut import.accounts);
     bag.keep(CODE, import.skipped.len());
-    if let Some((part, of)) = import.part {
-        bag.found.left.push(format!("This is part {part} of {of} from Google Authenticator. Bring the other parts too"));
-    }
 }
 
 /// 2FAS and Ente, which the app could already read.

@@ -72,6 +72,7 @@ impl Screen {
         self.time += 1.0 / 60.0;
         let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size())), time: Some(self.time), events, focused: self.focused, ..Default::default() };
         input.viewports.entry(input.viewport_id).or_default().focused = Some(self.focused);
+        self.app.hold_still(&mut input);
         self.app.take_events();
         let mut out = self.ctx.clone().run_ui(input, |ui| self.app.draw(ui));
         self.delay = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
@@ -619,6 +620,8 @@ fn every_option_is_kept() {
     s.click("Animations");
     assert!(!s.sees("Right-click the icon"));
     s.click("Advanced options");
+    // They come up from nothing.
+    s.wait(1);
     s.click("Right-click the icon: Settings");
     s.click("Size: Large");
     s.wait(2);
@@ -1270,7 +1273,7 @@ fn saved_under_another_name_it_still_shows() {
 #[test]
 fn shift_enter_never_copies_a_password() {
     let mut s = Screen::with(github(), Vec::new(), Vec::new());
-    s.app.take_row(&s.app.shown(), true);
+    s.app.take_row(&s.app.shown(), Take::Code);
     assert_eq!((s.note(), s.app.copied.is_none()), ("There's no code with this one.", true));
 }
 
@@ -1821,6 +1824,19 @@ fn a_copy_in_another_folder_once_a_day() {
 }
 
 #[test]
+fn an_answer_about_another_folder_doesnt_count() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    let (send, receive) = mpsc::channel();
+    (s.app.settings.second, s.app.aside) = (Some(std::env::temp_dir().join("a slow one")), Some(receive));
+    s.settings(Section::Import);
+    s.click("Stop: Also kept in");
+    assert!(s.app.settings.second.is_none());
+    let _ = send.send(Ok(()));
+    s.wait(2);
+    assert_eq!(s.app.settings.second_done, 0);
+}
+
+#[test]
 fn a_popup_without_the_focus_goes_when_someone_clicks_beside_it() {
     let mut s = Screen::with(vec![login("Harbour", "sam", "made-up-1")], Vec::new(), Vec::new());
     s.app.query = "har".into();
@@ -1833,4 +1849,312 @@ fn a_popup_without_the_focus_goes_when_someone_clicks_beside_it() {
     s.tell.send(Event::Beside).unwrap();
     s.app.take_events();
     assert!(s.app.in_settings && s.app.query == "har");
+}
+
+// ------------------------------------------------------------ what a third look found
+
+#[test]
+fn closing_it_oneself_isnt_news() {
+    let mut s = mixed();
+    s.app.settings.lock_closed = true;
+    s.settings(Section::General);
+    s.click("Close settings");
+    s.event(Event::Opened);
+    assert_eq!(s.note(), "");
+    // From the taskbar, or with Alt and F4.
+    let mut s = mixed();
+    s.app.settings.lock_closed = true;
+    s.settings(Section::General);
+    s.app.go(Page::Keys);
+    s.app.leave();
+    s.event(Event::Opened);
+    assert_eq!(s.note(), "");
+    // Closed by the lock it is, whatever page that was.
+    let mut s = mixed();
+    s.settings(Section::General);
+    s.click("Advanced");
+    s.app.go(Page::Keys);
+    s.app.lock_and_say("Locked.".into());
+    s.event(Event::Opened);
+    assert!(s.note().contains("settings were closed"), "{}", s.note());
+}
+
+#[test]
+fn only_a_username_that_can_be_seen_is_picked() {
+    let mut s = viewing((0..8).map(|i| login(&format!("Site {i}"), &format!("user{i}"), "x")).collect(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.write("Zed");
+    s.click("Usernames you use");
+    s.keys(&[Key::ArrowDown; 7]);
+    let seen: Vec<String> = s.parts.iter().filter_map(|(n, _)| n.strip_prefix("Use ").map(str::to_owned)).collect();
+    s.keys(&[Key::Enter]);
+    let Page::Entry(draft) = &s.app.page else { panic!() };
+    assert!(seen.contains(&draft.username().to_owned()), "{} isn't in {seen:?}", draft.username());
+}
+
+#[test]
+fn a_warning_isnt_made_into_an_undo() {
+    const OLD: &str = "This file is older than your last save.";
+    let over = |s: &mut Screen| {
+        s.app.note.as_mut().unwrap().until = Instant::now();
+        s.wait(1);
+    };
+    let remove: [(Section, &[&str], &str); 3] = [(Section::Passwords, &["Edit", "Remove this password"], "GitHub removed."), (Section::Codes, &["Edit", "Remove this code", "Remove the code"], "GitHub code removed."), (Section::Groups, &["A,", "Delete group"], "A deleted.")];
+    for (section, press, said) in remove {
+        for undo in [false, true] {
+            let mut s = mixed();
+            s.app.contents.groups = vec![group("A", &[])];
+            s.settings(section);
+            s.app.warn(OLD);
+            press.iter().for_each(|name| s.click(name));
+            assert!(s.note().starts_with(said) && s.app.note.as_ref().unwrap().undo.is_some(), "{}", s.note());
+            if undo { s.click("Undo") } else { over(&mut s) }
+            // It stays until it has been seen.
+            assert!(s.note() == OLD && s.app.note.as_ref().unwrap().lasting(), "{}", s.note());
+            assert_eq!((s.app.removed(), s.app.contents.groups.len()), (usize::from(!undo && section != Section::Groups), usize::from(undo || section != Section::Groups)));
+        }
+    }
+    let mut s = mixed();
+    s.app.warn(OLD);
+    s.app.cut_short = Some("It locked before your changes were saved.");
+    s.event(Event::Opened);
+    assert!(s.note().starts_with("It locked"));
+    over(&mut s);
+    assert!(s.note() == OLD && s.app.note.as_ref().unwrap().lasting());
+}
+
+#[test]
+fn the_seconds_go_on_without_the_boxes_emptying() {
+    let mut s = mixed();
+    s.app.settings.count_down = false;
+    s.app.settle();
+    for section in [Section::Codes, Section::Passwords] {
+        s.settings(section);
+        assert!(s.sees(" second"), "{:?}", s.texts);
+        // The cursor makes it draw again as well, but only while this window is the one in use.
+        s.focused = false;
+        s.wait(3);
+        assert!(s.delay <= Duration::from_secs(1), "{:?}", s.delay);
+        s.focused = true;
+    }
+    popup::count_down(true);
+}
+
+#[test]
+fn ctrl_enter_takes_what_was_typed_just_before_it() {
+    let mut s = Screen::with(vec![login("Aaa", "kim", "pw"), login("Zed", "", "pw")], Vec::new(), Vec::new());
+    s.frame(vec![E::Text("zed".into()), E::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }]);
+    assert!(s.note().contains("no username"), "{:?}", s.note());
+}
+
+#[test]
+fn a_new_name_isnt_lost_by_looking_at_removing() {
+    let mut s = Screen::with(Vec::new(), vec![code("GitHub", "sam", KEYS[0])], Vec::new());
+    s.settings(Section::Codes);
+    s.click("Edit");
+    s.fill("Name", " two");
+    s.click("Remove this code");
+    assert!(matches!(s.app.page, Page::Code { .. }) && s.sees(entry::UNSAVED), "{:?}", s.texts);
+    s.click("Remove this code");
+    assert!(matches!(s.app.page, Page::Remove { .. }));
+}
+
+#[test]
+fn no_taller_than_what_is_left() {
+    let mut s = Screen::with(many(5), KEYS.iter().map(|key| code("Bank", "kim", key)).collect(), Vec::new());
+    s.app.settings.opens_on = Tab::Passwords;
+    s.event(Event::Opened);
+    let before = s.app.size.y;
+    s.settings(Section::Passwords);
+    for _ in 0..4 {
+        s.click("Edit");
+        s.click("Remove this password");
+    }
+    s.event(Event::Opened);
+    s.wait(2);
+    assert_eq!(s.app.rows.len(), 3);
+    assert!(s.app.size.y <= before - 2.0 * ROW + 1.0, "{} after {before}", s.app.size.y);
+}
+
+// ------------------------------------------------------------ what a fourth look found
+
+#[test]
+fn a_counter_code_is_saved_once() {
+    let mut s = Screen::with(Vec::new(), vec![counter(7)], Vec::new());
+    // Every save counts on from the last one, or goes by the clock if that's further.
+    s.app.contents.saved = now().as_secs() * 2;
+    let before = s.app.contents.saved;
+    let row = s.app.rows[0].clone();
+    s.app.copy_code(&row);
+    assert_eq!((s.app.contents.accounts[0].kind, s.app.contents.saved - before), (Kind::Counter { next: 8 }, 1));
+    let (there, _) = vault::open_codes(&vault::read(&s.app.vault_path()).unwrap(), s.app.lock.as_ref().unwrap().codes_key().clone()).ok().unwrap();
+    assert_eq!(there.accounts[0].kind, Kind::Counter { next: 8 });
+}
+
+#[test]
+fn a_wrong_password_is_forgotten_once_its_closed() {
+    let mut s = mixed();
+    s.app.lock_up(true);
+    s.wait(2);
+    s.write("not this");
+    s.keys(&[Key::Enter]);
+    assert!(s.sees("isn't right"));
+    s.event(Event::Closed);
+    s.event(Event::Opened);
+    assert!(!s.sees("isn't right"), "{:?}", s.texts);
+    // That the file is damaged is still so.
+    std::fs::write(s.app.vault_path(), b"no longer a vault").unwrap();
+    s.write("correct horse");
+    s.keys(&[Key::Enter]);
+    s.event(Event::Closed);
+    s.event(Event::Opened);
+    assert!(s.sees("damaged"), "{:?}", s.texts);
+}
+
+/// A link the way Google Authenticator makes them, with one account and which part it is. All of it is short enough for one byte each.
+fn google(name: &str, part: u8, of: u8) -> String {
+    let account = [&[0x0a, 20][..], &[name.as_bytes()[0]; 20], &[0x12, name.len() as u8], name.as_bytes(), &[0x20, 1, 0x28, 1, 0x30, 2]].concat();
+    let whole = [&[0x0a, account.len() as u8][..], &account, &[0x10, 1, 0x18, of, 0x20, part]].concat();
+    let letter = |bits: u32| char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[bits as usize & 63]);
+    let base64: String = whole.chunks(3).flat_map(|three| {
+        let bits = three.iter().chain(&[0, 0]).take(3).fold(0, |all, byte| all << 8 | u32::from(*byte));
+        (0..=three.len()).map(move |i| letter(bits >> (18 - 6 * i)))
+    }).collect();
+    format!("otpauth-migration://offline?data={}", base64.replace('+', "%2B"))
+}
+
+#[test]
+fn every_part_in_one_paste_counts() {
+    let mut s = typing(github(), "", "");
+    s.app.import(&[[google("Zebra", 0, 3), google("Netflix", 1, 3)].join("\n")]);
+    s.wait(2);
+    assert!(s.sees("1 more Google code to scan."), "{:?}", s.texts);
+    s.app.import(&[google("Uber", 2, 3)]);
+    s.wait(2);
+    assert!(matches!(s.app.page, Page::Settings) && s.app.contents.accounts.len() == 3);
+    // All of them at once, as in one picture.
+    s.app.close_settings();
+    s.app.import(&[google("Bank", 3, 5), google("Shop", 4, 5), google("Mail", 0, 5), google("Post", 1, 5), google("Work", 2, 5)]);
+    assert!(s.note().starts_with("5 codes added.") && !s.note().contains("more Google"), "{}", s.note());
+}
+
+#[test]
+fn the_last_lines_on_the_two_tiles_are_level() {
+    let mut s = mixed();
+    s.settings(Section::Import);
+    let top = |text: &str| s.texts.iter().find(|(t, _)| t == text).unwrap().1.min.y;
+    assert_eq!(top("How to export from them ›"), top("Plain text, so not protected"));
+}
+
+/// A file window that's open until the answer is sent. Whoever has the other end can tell whether it was opened at all.
+fn window(s: &mut Screen, what: For) -> mpsc::Sender<PathBuf> {
+    let (send, receive) = mpsc::channel();
+    s.app.ask(what, move |_| receive.recv().ok());
+    send
+}
+
+/// Until its thread has said so.
+fn answered(s: &mut Screen) {
+    for _ in 0..500 {
+        s.wait(1);
+        if s.app.asking.is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("the answer never came");
+}
+
+#[test]
+fn a_file_window_doesnt_hold_up_locking() {
+    for idle in [false, true] {
+        for what in [For::SaveBackup, For::SaveTable, For::Copies, For::Import] {
+            let mut s = mixed();
+            s.app.remember = false;
+            s.settings(Section::Import);
+            let picked = s.app.folder.join("picked");
+            let window = window(&mut s, what);
+            s.wait(2);
+            assert!(s.app.passwords.is_some());
+            if idle {
+                s.app.last_touch = Instant::now().checked_sub(Duration::from_secs(16 * 60)).unwrap();
+            }
+            s.tell.send(if idle { Event::Tick } else { Event::Locked }).unwrap();
+            s.app.take_events();
+            assert!(s.app.passwords.is_none() && s.app.lock.is_none());
+            // Opened again before anything was picked. It's no longer wanted, whatever comes.
+            assert!(unlock(&mut s));
+            window.send(picked.clone()).unwrap();
+            answered(&mut s);
+            assert!(!picked.exists() && !picked.with_extension("vault").exists() && s.app.settings.second.is_none());
+            assert!(matches!(s.app.page, Page::List) && !s.app.in_settings);
+        }
+    }
+}
+
+fn unlock(s: &mut Screen) -> bool {
+    *s.app.first = "correct horse".into();
+    let open = s.app.unlock();
+    s.app.go(Page::List);
+    open
+}
+
+/// The answer itself may come after the time was up and before anything looked.
+#[test]
+fn an_answer_that_took_too_long_comes_to_nothing() {
+    let mut s = mixed();
+    s.settings(Section::Import);
+    let picked = s.app.folder.join("picked.csv");
+    let window = window(&mut s, For::SaveTable);
+    s.app.last_touch = Instant::now().checked_sub(Duration::from_secs(16 * 60)).unwrap();
+    window.send(picked.clone()).unwrap();
+    answered(&mut s);
+    assert!(!picked.exists() && s.app.passwords.is_none());
+}
+
+#[test]
+fn one_file_window_at_a_time_and_nothing_behind_it() {
+    let mut s = mixed();
+    s.settings(Section::Import);
+    let first = window(&mut s, For::SaveBackup);
+    // Never opened, so the other end is gone at once.
+    assert!(window(&mut s, For::SaveTable).send("a".into()).is_err());
+    s.click("Export as plain text");
+    s.keys(&[Key::Escape]);
+    s.click("Close settings");
+    assert!(s.app.in_settings && matches!(s.app.page, Page::Settings));
+    let picked = s.app.folder.join("mine");
+    first.send(picked.clone()).unwrap();
+    answered(&mut s);
+    assert!(s.note().starts_with("Saved.") && vault::is_vault(&std::fs::read(picked.with_extension("vault")).unwrap()));
+    // And then everything can be pressed again, also when nothing was picked.
+    drop(window(&mut s, For::Import));
+    answered(&mut s);
+    s.click("Export as plain text");
+    assert!(matches!(&s.app.page, Page::Import(step) if matches!(**step, imports::Step::Table)));
+}
+
+/// Waiting for a file's password it stays when this locks, and so does the window for the key file that goes with it.
+#[test]
+fn a_key_file_is_picked_while_it_locks() {
+    let mut s = mixed();
+    s.app.remember = false;
+    s.settings(Section::Import);
+    let path = s.app.folder.join("theirs.kdbx");
+    std::fs::write(&path, include_bytes!("../../tests/data/keepass2.kdbx")).unwrap();
+    s.app.import_file(&s.ctx.clone(), path);
+    for _ in 0..200 {
+        s.wait(1);
+        if s.sees("Key file") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let window = window(&mut s, For::Key);
+    s.app.last_touch = Instant::now().checked_sub(Duration::from_secs(16 * 60)).unwrap();
+    s.event(Event::Tick);
+    assert!(s.app.passwords.is_none() && s.app.lock.is_none());
+    window.send("my.key".into()).unwrap();
+    answered(&mut s);
+    assert!(s.sees("my.key"), "{:?}", s.texts);
 }

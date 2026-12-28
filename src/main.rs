@@ -42,7 +42,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, quietly)))));
-    platform::forget_copied();
+    platform::forget_at_last();
     platform::remove_icon();
     if let Err(why) = &result {
         platform::alert(&format!("{NAME} couldn't open its window. Updating or reinstalling the graphics driver usually fixes this. Your passwords are safe.\n\n{why}"));

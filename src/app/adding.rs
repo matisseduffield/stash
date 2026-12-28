@@ -200,7 +200,7 @@ impl App {
         let second = if platform::CAN_SCAN { rect.with_min_x(rect.max.x - half) } else { rect };
         let file = if new.is_steam() { "Choose a maFile" } else { "Choose a file" };
         if way_in(&inside, second, file, |painter, spot, ink| glyph(painter, Glyph::Folder, spot, ink)) {
-            self.choose_import(ui.ctx());
+            self.choose_import();
         }
         if new.left > 0 && !self.moved {
             let left = format!("{} more Google code{} to scan.", new.left, if new.left == 1 { "" } else { "s" });

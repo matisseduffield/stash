@@ -30,7 +30,7 @@ const WORDS: &[&str] = &[
     "matthew", "andrew", "joshua", "hunter", "buster", "ginger", "pepper", "cheese", "computer", "internet", "google", "facebook", "samsung", "trustno",
     "whatever", "freedom", "killer", "summer", "winter", "spring", "autumn", "january", "february", "march", "april", "june", "july", "august", "september",
     "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mustang", "porsche", "ferrari",
-    "mercedes", "chelsea", "arsenal", "liverpool", "adelaide", "sydney", "melbourne", "australia", "london", "london", "hello", "money", "family", "happy",
+    "mercedes", "chelsea", "arsenal", "liverpool", "adelaide", "sydney", "melbourne", "australia", "london", "hello", "money", "family", "happy",
     "lucky", "angel", "flower", "orange", "purple", "yellow", "silver", "golden", "tiger", "eagle", "phoenix", "access", "user", "guest", "test", "root",
     "temp", "home", "work", "game", "star", "blue", "black", "green", "white", "queen", "king", "baby", "girl", "boy", "cookie", "chocolate", "banana",
 ];

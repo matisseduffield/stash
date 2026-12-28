@@ -4,6 +4,7 @@
 use super::settings::{CARD, End, caption, card, entry, lit, pane_title, pill, pill_width, pushed, ring, rule, scroller, sub_title, white};
 use super::*;
 use crate::find::{self, Export};
+use std::collections::HashMap;
 use stash::{
     bring::{self, Trouble},
     groups::COLOURS,
@@ -89,6 +90,8 @@ pub struct Review {
     source: Source,
     /// Nothing until the passwords here can be compared with.
     compared: Option<Compared>,
+    /// The logos of what's new.
+    icons: Vec<u16>,
     /// Groups the file could become, with the positions of the logins in each.
     folders: Vec<(String, Vec<usize>)>,
     replace: bool,
@@ -183,7 +186,11 @@ fn read(mut source: Source, mut bytes: Zeroizing<Vec<u8>>, password: Option<Zero
     // KeePass files, old and new, start this way.
     let database = bytes.starts_with(&[0x03, 0xd9, 0xa2, 0x9a]);
     match bring::read(&source.name, &bytes, password.as_ref().map(|p| p.as_str()), key.as_ref().map(|k| k.as_slice())) {
-        Ok(found) => Answer::Found(Haul { found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), original: database }, source),
+        Ok(found) => {
+            // Someone may keep their KeePass file itself in a zip.
+            let original = database || (found.source == "KeePass" && bytes.starts_with(b"PK"));
+            Answer::Found(Haul { found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), original }, source)
+        }
         Err(Trouble::NeedsPassword) | Err(Trouble::WrongPassword) => {
             Answer::Locked { source, bytes, which: if database { Locked::KeePass } else { Locked::Other }, wrong: tried }
         }
@@ -220,10 +227,12 @@ fn folders(logins: &[bring::Login]) -> Vec<(String, Vec<usize>)> {
         level += 1;
     }
     let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut known: HashMap<String, usize> = HashMap::new();
     for (i, path) in paths.iter().enumerate() {
         let Some(name) = path.get(level) else { continue };
         let name = name.chars().take(LONGEST_NAME).collect::<String>().trim_end().to_owned();
-        match out.iter_mut().find(|(other, _)| other.to_lowercase() == name.to_lowercase()) {
+        let at = *known.entry(name.to_lowercase()).or_insert(out.len());
+        match out.get_mut(at) {
             Some((_, inside)) => inside.push(i),
             None => out.push((name, vec![i])),
         }
@@ -333,14 +342,20 @@ impl App {
         if !pressed {
             return;
         }
+        // One that's still being written says nothing about the next folder.
+        self.aside = None;
         if picked.is_some() {
             (self.settings.second, self.settings.second_done, self.second_problem) = (None, 0, false);
             self.save_settings();
-        } else if let Some(folder) = self.ask(|dialog| dialog.set_title("Choose a folder for the copies").pick_folder()) {
-            (self.settings.second, self.settings.second_done, self.second_problem) = (Some(folder), 0, false);
-            self.save_settings();
-            self.copy_aside();
+        } else {
+            self.ask(For::Copies, |dialog| dialog.set_title("Choose a folder for the copies").pick_folder());
         }
+    }
+
+    pub fn keep_copies_in(&mut self, folder: PathBuf) {
+        (self.settings.second, self.settings.second_done, self.second_problem) = (Some(folder), 0, false);
+        self.save_settings();
+        self.copy_aside();
     }
 
     /// The tile that takes a file from another app.
@@ -354,10 +369,10 @@ impl App {
             }
         }
         ui.painter().text(pos2(rect.min.x + 30.0 + 36.0 * 5.0 + 22.0, rect.min.y + 74.0), Align2::LEFT_CENTER, format!("+{}", HOW.len() - FROM.len()), medium(12.5), look().quiet);
-        if look::words(ui, pos2(rect.min.x + 18.0, rect.max.y - 24.0), "How to export from them ›", look().text.gamma_multiply(0.86), look().text).clicked() {
+        if look::words(ui, pos2(rect.min.x + 18.0, rect.max.y - 26.0), "How to export from them ›", look().text.gamma_multiply(0.86), look().text).clicked() {
             self.go(Page::Import(Box::new(Step::HowTo)));
         } else if answer {
-            self.choose_import(ui.ctx());
+            self.choose_import();
         }
     }
 
@@ -395,13 +410,11 @@ impl App {
         }
     }
 
-    pub fn choose_import(&mut self, ctx: &egui::Context) {
-        if let Some(path) = self.ask(|dialog| dialog.set_title("Choose a file to import").pick_file()) {
-            self.import_file(ctx, path);
-        }
+    pub fn choose_import(&mut self) {
+        self.ask(For::Import, |dialog| dialog.set_title("Choose a file to import").pick_file());
     }
 
-    fn import_file(&mut self, ctx: &egui::Context, path: PathBuf) {
+    pub fn import_file(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.start_import(ctx, Source { name: file_name(&path), path: Some(path), stamp: None }, Zeroizing::default());
     }
 
@@ -489,10 +502,11 @@ impl App {
                 let key = opening.key.as_deref().map(|path| short(&file_name(path), 52));
                 let sub = key.as_deref().unwrap_or("Only needed if you made one in KeePass");
                 if entry(ui, "Key file", sub, End::Button(if key.is_some() { "Remove" } else { "Add" })).clicked {
-                    opening.key = match key {
-                        Some(_) => None,
-                        None => self.ask(|dialog| dialog.set_title("Choose your key file").pick_file()),
-                    };
+                    if key.is_some() {
+                        opening.key = None;
+                    } else {
+                        self.ask(For::Key, |dialog| dialog.set_title("Choose your key file").pick_file());
+                    }
                     self.fresh = true;
                 }
             }
@@ -509,6 +523,14 @@ impl App {
         let password = Zeroizing::new(std::mem::take(&mut *self.first));
         let (source, bytes, key) = (opening.source.clone(), std::mem::take(&mut opening.bytes), opening.key.clone());
         opening.work = Some(aside(ui.ctx(), move || read(source, bytes, Some(password), key)));
+    }
+
+    pub fn take_key(&mut self, path: PathBuf) {
+        if let Page::Import(step) = &mut self.page
+            && let Step::Open(opening) = &mut **step
+        {
+            opening.key = Some(path);
+        }
     }
 
     fn answered(&mut self, opening: &mut Opening, answer: Answer) {
@@ -551,7 +573,7 @@ impl App {
         let folders = folders(&haul.found.logins);
         // A backup's own groups come along unless they're turned off. Another app's folders wait to be asked for.
         let group = !haul.groups.is_empty();
-        let mut review = Review { haul, source, compared: None, folders, replace: false, group };
+        let mut review = Review { haul, source, compared: None, icons: Vec::new(), folders, replace: false, group };
         self.compare_import(&mut review);
         self.go(Page::Import(Box::new(Step::Review(Box::new(review)))));
     }
@@ -566,7 +588,11 @@ impl App {
         let found = &review.haul.found;
         // The codes here may be locked as well, and then everything would look new.
         if self.lock.is_some() && (found.logins.is_empty() || self.passwords.is_some()) {
-            review.compared = Some(logins::compare(self.logins(), &self.contents.accounts, found));
+            let all = logins::compare(self.logins(), &self.contents.accounts, found);
+            let mut seen = BTreeSet::new();
+            let logins = all.new.iter().filter_map(|&i| icons::find(&found.logins[i].title, &rows::whole_host(&found.logins[i].url)));
+            review.icons = logins.chain(all.new_codes.iter().filter_map(|&i| icons::find(&found.codes[i].issuer, ""))).filter(|icon| seen.insert(*icon)).collect();
+            review.compared = Some(all);
         }
     }
 
@@ -589,14 +615,9 @@ impl App {
         let already = all.same + all.same_codes;
         ui.spacing_mut().item_spacing.y = 0.0;
         let (mut replace, mut group) = (review.replace, review.group);
-        let icons: Vec<u16> = {
-            let mut seen = BTreeSet::new();
-            let logins = all.new.iter().filter_map(|&i| icons::find(&found.logins[i].title, &rows::whole_host(&found.logins[i].url)));
-            logins.chain(all.new_codes.iter().filter_map(|&i| icons::find(&found.codes[i].issuer, ""))).filter(|icon| seen.insert(*icon)).collect()
-        };
         let plain = passwords + codes == 0;
         if !plain {
-            self.what_is_new(ui, passwords, codes, &icons);
+            self.what_is_new(ui, passwords, codes, &review.icons);
             if already > 0 || !all.fuller.is_empty() || !all.different.is_empty() {
                 ui.add_space(12.0);
             }
@@ -740,7 +761,7 @@ impl App {
         for &(i, at) in all.different.iter().chain(&all.fuller) {
             places[i] = Some(self.logins()[at].id.clone());
         }
-        self.place_rest(found, &mut places, &new);
+        logins::place_rest(found, &mut places, &self.logins().iter().chain(&new).collect::<Vec<_>>());
         let groups = if review.group { self.groups_from(review, &places) } else { Vec::new() };
         // A backup's logins may have new ids here. What a code was matched with goes by those.
         let own = &review.haul.links;
@@ -805,16 +826,6 @@ impl App {
             (_, n) => format!("{} added, {n} updated.", both(passwords, many_codes)),
         };
         self.finish(message, review);
-    }
-
-    /// Finds the logins that were here already, or that the file has twice.
-    fn place_rest(&self, found: &bring::Found, places: &mut [Option<String>], new: &[Login]) {
-        for (place, login) in places.iter_mut().zip(&found.logins).filter(|(place, _)| place.is_none()) {
-            let same = |l: &&Login| l.password == login.password && l.username.trim().eq_ignore_ascii_case(login.username.trim());
-            let host = rows::whole_host(&login.url);
-            let near = |l: &&Login| l.title.trim().eq_ignore_ascii_case(login.title.trim()) || (!host.is_empty() && rows::whole_host(&l.url) == host);
-            *place = self.logins().iter().chain(new).filter(same).find(near).map(|l| l.id.clone());
-        }
     }
 
     fn groups_from(&self, review: &Review, places: &[Option<String>]) -> Vec<Group> {
@@ -955,14 +966,16 @@ impl App {
     }
 
     fn save_backup(&mut self) {
-        let chosen = self.ask(|dialog| {
+        self.ask(For::SaveBackup, |dialog| {
             dialog
                 .set_title("Save a backup")
                 .set_file_name(format!("{NAME} backup {}.vault", vault::date(clock())))
                 .add_filter(format!("{NAME} backup"), &["vault"])
                 .save_file()
         });
-        let Some(mut path) = chosen else { return };
+    }
+
+    pub fn save_backup_as(&mut self, mut path: PathBuf) {
         if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("vault")) {
             path.as_mut_os_string().push(".vault");
         }
@@ -1009,23 +1022,25 @@ impl App {
         if !sure || !self.unlock() {
             return;
         }
-        let chosen = self.ask(|dialog| {
+        self.ask(For::SaveTable, |dialog| {
             dialog
                 .set_title("Export as plain text")
                 .set_file_name(format!("{NAME} passwords {}.csv", vault::date(clock())))
                 .add_filter("Table", &["csv"])
                 .save_file()
         });
-        let Some(path) = chosen else { return };
+    }
+
+    pub fn save_table_as(&mut self, path: &Path) {
         // Not written beside itself first, as that could leave a second readable copy behind.
-        match std::fs::write(&path, logins::to_csv(self.logins(), &self.contents.accounts, &self.contents.links).as_bytes()) {
+        match std::fs::write(path, logins::to_csv(self.logins(), &self.contents.accounts, &self.contents.links).as_bytes()) {
             Ok(()) => {
                 self.back();
                 self.say("Saved. Delete it once you've used it.");
             }
             Err(why) => {
                 // Half of it would be just as readable.
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(path);
                 self.complain(format!("Couldn't save: {why}"));
             }
         }
@@ -1173,6 +1188,26 @@ mod tests {
         assert_eq!(names(&["All/Work", "All/Home/Bills"]), [("Work".into(), vec![0]), ("Home".into(), vec![1])]);
         assert_eq!(names(&["All", "All/Home"]), [("Home".into(), vec![1])]);
         assert_eq!(names(&["Bank", "Bank"]), [("Bank".into(), vec![0, 1])]);
+    }
+
+    #[test]
+    fn a_keepass_file_in_a_zip_is_never_offered_for_deletion() {
+        let zipped = |name: &str, bytes: &[u8]| {
+            let mut check = flate2::Crc::new();
+            check.update(bytes);
+            let size = (bytes.len() as u32).to_le_bytes();
+            let about = [&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0][..], &check.sum().to_le_bytes(), &size, &size, &(name.len() as u32).to_le_bytes()].concat();
+            let file = [b"PK\x03\x04", &about[..], name.as_bytes(), bytes].concat();
+            let list = [b"PK\x01\x02\x14\0", &about[..], &[0; 14], name.as_bytes()].concat();
+            [&file[..], &list, b"PK\x05\x06\0\0\0\0\x01\0\x01\0", &(list.len() as u32).to_le_bytes(), &(file.len() as u32).to_le_bytes(), &[0, 0]].concat()
+        };
+        let offered = |name: &str, bytes: &[u8]| {
+            let source = Source { name: "a.zip".into(), path: Some("a.zip".into()), stamp: Some((UNIX_EPOCH, 1)) };
+            let Answer::Found(haul, source) = read(source, Zeroizing::new(zipped(name, bytes)), Some(Zeroizing::new("correct horse".into())), None) else { panic!("{name}") };
+            deletable(&haul, &source).is_some()
+        };
+        assert!(!offered("Database.kdbx", include_bytes!("../../tests/data/keepass2.kdbx")));
+        assert!(offered("chrome.csv", include_bytes!("../../tests/data/bring/chrome.csv")));
     }
 
     #[test]

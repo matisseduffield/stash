@@ -526,6 +526,8 @@ fn with_headings(app: App, file_name: &str, headings: &Row, columns: &[Column], 
     let own = headings.iter().map(|h| h.as_str()).eq(["name", "url", "username", "password", "notes", "totp"]);
     let mut bag = Bag::new(if own { crate::NAME } else { source(app, file_name) });
     let keepass_root = (app == App::KeePassXc).then(|| root(rows, columns)).flatten();
+    // Some apps end every line with a separator. When only some lines have one more, it's from inside a cell.
+    let exact = rows.iter().any(|row| row.len() == headings.len());
     for row in rows {
         // Extra or missing cells here mean a stray comma or line break, and then any cell could be the wrong one.
         if app == App::LastPass && row.len() != headings.len() {
@@ -580,7 +582,7 @@ fn with_headings(app: App, file_name: &str, headings: &Row, columns: &[Column], 
                 continue;
             }
         }
-        if app != App::RoboForm && row.iter().skip(headings.len()).any(|cell| !cell.trim().is_empty()) {
+        if app != App::RoboForm && row.iter().skip(headings.len()).any(|cell| exact || !cell.trim().is_empty()) {
             bag.uneven.push(if entry.title.is_empty() { site(&entry.url).to_owned() } else { entry.title.clone() });
         }
         bag.add(entry);

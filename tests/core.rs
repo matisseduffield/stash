@@ -57,6 +57,11 @@ fn links() {
     assert_eq!(parse_uri(&a.to_uri()).unwrap(), a);
     let odd = Account::from_key("Ünï & Co?", "a+b=c/d%", "MFRGGZDFMZTWQ2LK").unwrap();
     assert_eq!(parse_uri(&odd.to_uri()).unwrap(), odd);
+    // A name with a colon in it, as a server at home has.
+    let router = Account::from_key("192.168.1.1:5001", "sam", "MFRGGZDFMZTWQ2LK").unwrap();
+    assert_eq!(parse_uri(&router.to_uri()).unwrap(), router);
+    let plain = parse_uri("otpauth://totp/ACME%3Ajohn%3Adoe?secret=MFRGG&issuer=ACME").unwrap();
+    assert_eq!((plain.issuer.as_str(), plain.name.as_str()), ("ACME", "john:doe"));
     for bad in [
         "otpauth://", "otpauth://totp/", "otpauth://totp/x?", "otpauth://totp/x?secret=", "otpauth://hotp/x?secret=MFRGG",
         "otpauth://totp/x?secret=MFRGG&digits=40", "otpauth://totp/x?secret=MFRGG&period=0", "otpauth://totp/x?secret=MFRGG&algorithm=MD5",
@@ -71,7 +76,7 @@ fn links() {
 #[test]
 fn google_authenticator_export() {
     let got = import_text(include_str!("google.txt").trim()).unwrap();
-    assert_eq!(got.part, Some((2, 3)));
+    assert_eq!(got.parts, [(2, 3)]);
     assert_eq!(got.skipped.len(), 1, "the MD5 entry");
     let a = &got.accounts;
     assert_eq!(a.len(), 3);

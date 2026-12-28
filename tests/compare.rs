@@ -61,6 +61,8 @@ fn one_login_against_one() {
 #[test]
 fn different_things_on_one_machine() {
     let router = here("Router", "http://192.168.1.1", "admin", "admin");
+    assert_eq!(fate(&here("", "http://[fd00::1]", "admin", "admin"), coming("", "http://[fd00::2]/", "admin", "admin")), "new");
+    assert_eq!(fate(&here("", "http://[fd00::1]:80", "admin", "admin"), coming("", "http://[FD00::1]/", "admin", "admin")), "same");
     assert_eq!(fate(&router, coming("Router", "http://192.168.1.1/", "admin", "admin")), "same");
     assert_eq!(fate(&router, coming("192.168.1.1", "http://192.168.1.1/", "admin", "admin")), "same");
     assert_eq!(fate(&router, coming("NAS", "http://192.168.1.1", "admin", "admin")), "new");
@@ -286,4 +288,20 @@ fn there_and_back() {
         assert_eq!((&mine.title, &mine.username, &*mine.password, &mine.url, &*mine.notes), (&theirs.title, &theirs.username, &*theirs.password, &theirs.url, &*theirs.notes));
     }
     assert_eq!(compare(&have, &codes, &found), Compared { same: have.len(), same_codes: 3, ..Default::default() });
+}
+
+/// "Admin" on two sites with one password. A code in the file has to end up with its own, also when they were all here already.
+#[test]
+fn what_is_here_already_is_found_again() {
+    let mut have = vec![here("Admin", "https://a.example", "sam", "pw"), here("Admin", "https://b.example", "sam", "pw"), here("Notes", "", "sam", "x")];
+    for (i, login) in have.iter_mut().enumerate() {
+        login.id = i.to_string();
+    }
+    have[2].notes = Zeroizing::new("mine".into());
+    let logins = vec![coming("Admin", "https://b.example/in", "Sam", "pw"), coming("b.example", "https://b.example", "sam", "pw"), coming("Admin", "https://a.example", "sam", ""), coming("Admin", "https://c.example", "sam", "pw"), coming("", "", "sam", "")];
+    let found = bring::Found { logins, ..Default::default() };
+    let mut places = vec![None; found.logins.len()];
+    place_rest(&found, &mut places, &have.iter().collect::<Vec<_>>());
+    let places: Vec<_> = places.iter().map(|p| p.as_deref().unwrap_or("none")).collect();
+    assert_eq!(places, ["1", "1", "0", "none", "none"]);
 }

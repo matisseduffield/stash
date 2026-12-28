@@ -129,6 +129,8 @@ impl App {
             self.go(Page::Import(step));
         }
         self.stage = Stage::default();
+        // There may be more or fewer rows after this, or room for them.
+        self.held = 0.0;
         motion::put(&self.ctx, egui::Id::unique("note"), 0.0);
         self.window.spread();
         self.size = Vec2::ZERO;
@@ -136,8 +138,9 @@ impl App {
 
     pub fn close_settings(&mut self) {
         self.go(Page::List);
-        self.leave();
+        // Before it locks, if it does: whoever closed this needn't be told that it was.
         self.in_settings = false;
+        self.leave();
     }
 
     /// Where "back" goes: the page this came from if what it was about is still here, or else the section or the list.
@@ -285,7 +288,8 @@ impl App {
                 }
                 self.stage.said = Some(Said { text: note.text.clone(), bad: note.bad, undo: note.undo.is_some() });
             } else {
-                self.note = None;
+                self.end_note();
+                ui.ctx().request_repaint();
             }
         }
         let seen = motion::follow(ui.ctx(), seen, if self.note.is_some() { 1.0 } else { 0.0 }, motion::SMOOTH);
@@ -316,7 +320,7 @@ impl App {
         press.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Undo"));
         painter.text(button.center(), Align2::CENTER_CENTER, "Undo", bold(13.0), AMBER.lerp_to_gamma(Color32::WHITE, lit(ui, &press)));
         if press.clicked() {
-            self.note = None;
+            self.end_note();
             self.bring_back(gone);
         }
     }
@@ -405,7 +409,7 @@ impl App {
                 }
                 if red_pill(ui, "Delete for good").clicked() && self.empty_bin() {
                     // An Undo that's still showing has nothing left to bring back.
-                    self.note = None;
+                    self.end_note();
                     wanted = None;
                     self.back();
                 }
@@ -496,11 +500,8 @@ impl App {
             contents.removed.truncate(REMOVED);
         }) {
             self.back();
-            self.say(format!("{title} code removed."));
+            self.say_gone(format!("{title} code removed."), Gone::Code(0));
             sound::play(Sound::Gone);
-            if let Some(note) = &mut self.note {
-                (note.undo, note.until) = (Some(Gone::Code(0)), Instant::now() + Duration::from_secs(12));
-            }
         }
     }
 

@@ -212,7 +212,6 @@ impl App {
                 let at = TABS.iter().position(|t| *t == app.settings.opens_on).unwrap_or(0);
                 if let Some(to) = setting(ui, Glyph::Window, ROSE, "Opens with", End::Choice(&["Everything", "Codes", "Passwords"], at)).chosen {
                     app.settings.opens_on = TABS[to];
-                    app.held = 0.0;
                     app.save_settings();
                 }
                 rule(ui);
@@ -229,7 +228,6 @@ impl App {
                 let at = (0..COUNTS.len()).min_by_key(|i| COUNTS[*i].abs_diff(app.settings.first_look)).unwrap_or(0);
                 if let Some(to) = setting(ui, Glyph::Rows, SKY, "Rows", End::Choice(&["3", "4", "5", "6", "8"], at)).chosen {
                     app.settings.first_look = COUNTS[to];
-                    app.held = 0.0;
                     app.save_settings();
                 }
             });

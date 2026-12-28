@@ -119,7 +119,9 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 #[cfg(all(windows, not(test)))]
 pub use windows::*;
 
-#[cfg(all(windows, not(test)))]
+/// Built for the tests as well, for those that try it with windows of their own. The app in them has `elsewhere`.
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
 mod windows {
     use image::GrayImage;
     use std::{
@@ -138,7 +140,7 @@ mod windows {
     };
     use stash::NAME;
     use windows_sys::Win32::{
-        Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, WPARAM},
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, WAIT_OBJECT_0, WPARAM},
         Graphics::{Dwm::*, Gdi::*},
         Security::Cryptography::*,
         System::{
@@ -288,7 +290,7 @@ mod windows {
                 if attempt > 0 {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                (unsafe { OpenClipboard(ptr::null_mut()) } != 0).then_some(Self)
+                (unsafe { OpenClipboard(ptr::null_mut()) } != 0).then(|| Self)
             })
         }
 
@@ -373,6 +375,16 @@ mod windows {
         true
     }
 
+    /// The same before the program ends, when nothing comes round to try again: whoever keeps it busy gets up to three seconds.
+    pub fn forget_at_last() {
+        for _ in 0..20 {
+            if forget_copied() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Takes no locks and no memory, as either may be what went wrong.
     fn wipe_after_crash() {
         unsafe {
@@ -411,6 +423,16 @@ mod windows {
         }
     }
 
+    /// Hears everything that's sent to the window before the app does.
+    unsafe extern "system" fn before_the_app(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // A bar can close the settings while they're minimised. The app isn't drawn then, so it couldn't say that only its window goes,
+        // and all of it would stop.
+        if message == WM_CLOSE {
+            Window(hwnd as isize).unminimise();
+        }
+        unsafe { DefSubclassProc(hwnd, message, w, l) }
+    }
+
     impl Window {
         pub fn of(cc: &eframe::CreationContext<'_>) -> Self {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -418,6 +440,7 @@ mod windows {
                 Ok(RawWindowHandle::Win32(h)) => Self(h.hwnd.get()),
                 _ => Self(0),
             };
+            unsafe { SetWindowSubclass(window.hwnd(), Some(before_the_app), 1, 0) };
             let round = DWMWCP_ROUND;
             unsafe { DwmSetWindowAttribute(window.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const round).cast(), 4) };
             window
@@ -439,6 +462,15 @@ mod windows {
             unsafe { ShowWindow(self.hwnd(), SW_HIDE) };
         }
 
+        /// Hidden by its own thread. Windows only gives the focus back to the program before it when that thread does it,
+        /// and clicks on the icon and the keys come in on another.
+        fn hide_itself(self) {
+            if self.visible() {
+                HIDDEN_AT.store(unsafe { GetTickCount64() }, Relaxed);
+            }
+            unsafe { ShowWindowAsync(self.hwnd(), SW_HIDE) };
+        }
+
         /// Started with Windows: it has to draw once, off to the side, before it can be put away.
         pub fn hide_once_drawn(self) {
             std::thread::spawn(move || {
@@ -449,7 +481,8 @@ mod windows {
                         break;
                     }
                 }
-                if !self.visible() {
+                // Someone may be opening it just now: it's shown a moment before it's put against the bar.
+                if !self.visible() && WATCHED.lock().unwrap().is_none() {
                     self.hide();
                 }
             });
@@ -468,6 +501,14 @@ mod windows {
         /// The file window that's waiting for an answer.
         fn dialog(self) -> Option<HWND> {
             unsafe { (self.0 != 0 && IsWindowEnabled(self.hwnd()) == 0).then(|| GetLastActivePopup(self.hwnd())) }
+        }
+
+        /// Asks that one to go, as Escape would.
+        pub fn close_dialog(self) {
+            // For a moment there may be none yet.
+            if let Some(dialog) = self.dialog().filter(|dialog| *dialog != self.hwnd()) {
+                unsafe { PostMessageW(dialog, WM_CLOSE, 0, 0) };
+            }
         }
 
         /// While cloaked the window draws but isn't seen, so an old picture never flashes up.
@@ -595,7 +636,7 @@ mod windows {
             // The click already took the focus, which closed the popup: that was the whole point of it.
             let just_closed = GetTickCount64().saturating_sub(HIDDEN_AT.load(Relaxed)) < 300;
             if window.dialog().is_none() && ((window.visible() && !SPREAD.load(Relaxed)) || just_closed) {
-                window.hide();
+                window.hide_itself();
                 (shell.tell)(Event::Closed);
                 return;
             }
@@ -638,10 +679,7 @@ mod windows {
 
     fn locked(shell: &Shell) {
         (shell.tell)(Event::Locked);
-        // The app hears nothing while a file window is open.
-        if let Some(dialog) = shell.window.dialog() {
-            unsafe { PostMessageW(dialog, WM_CLOSE, 0, 0) };
-        }
+        shell.window.close_dialog();
         forget_copied();
         shell.window.hide();
     }
@@ -650,15 +688,22 @@ mod windows {
     pub fn first_instance(quietly: bool) -> bool {
         QUIET.store(quietly, Relaxed);
         unsafe {
-            // Held for the life of the process on purpose.
-            let ours = CreateMutexW(ptr::null(), 0, wide(&format!("Local\\{NAME}.single-instance")).as_ptr());
-            let why = GetLastError();
-            // Refused: it exists, and belongs to a copy that was started as administrator.
-            if why != ERROR_ALREADY_EXISTS && !(ours.is_null() && why == ERROR_ACCESS_DENIED) {
-                return true;
-            }
-            // The other one may only just have been started.
-            for _ in 0..if quietly { 0 } else { 50 } {
+            // The other copy may only just have been started and have no window yet, or be stopping and have none any more.
+            for _ in 0..50 {
+                // Held for the life of the process on purpose, if it's ours.
+                let ours = CreateMutexW(ptr::null(), 0, wide(&format!("Local\\{NAME}.single-instance")).as_ptr());
+                let why = GetLastError();
+                // Refused: it exists, and belongs to a copy that was started as administrator.
+                if why != ERROR_ALREADY_EXISTS && !(ours.is_null() && why == ERROR_ACCESS_DENIED) {
+                    return true;
+                }
+                // Otherwise it would go on existing after the other copy is gone.
+                if !ours.is_null() {
+                    CloseHandle(ours);
+                }
+                if quietly {
+                    break;
+                }
                 let other = FindWindowW(tray_class().as_ptr(), ptr::null());
                 if !other.is_null() {
                     let mut process = 0;
@@ -673,20 +718,30 @@ mod windows {
         }
     }
 
-    /// Asks the copy that's running to stop, and waits a moment for that. False if it's still there, with something unsaved
-    /// for example.
+    /// Asks the copy that's running to stop, and waits a moment until it has: only then can its file be replaced. False if it's
+    /// still there, with something unsaved for example.
     pub fn quit_running() -> bool {
-        for turn in 0..50 {
-            let other = unsafe { FindWindowW(tray_class().as_ptr(), ptr::null()) };
-            if other.is_null() {
-                return true;
-            }
-            if turn == 0 {
-                unsafe { PostMessageW(other, QUIT, 0, 0) };
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        let find = || unsafe { FindWindowW(tray_class().as_ptr(), ptr::null()) };
+        let other = find();
+        if other.is_null() {
+            return true;
         }
-        false
+        unsafe {
+            let mut id = 0;
+            GetWindowThreadProcessId(other, &mut id);
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+            PostMessageW(other, QUIT, 0, 0);
+            if !process.is_null() {
+                let gone = WaitForSingleObject(process, 5000) == WAIT_OBJECT_0;
+                CloseHandle(process);
+                return gone;
+            }
+        }
+        // Windows won't say when it's gone, so it's when its window is.
+        (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            find().is_null()
+        })
     }
 
     fn tray_icon(hwnd: HWND, message: NOTIFY_ICON_MESSAGE) -> bool {
@@ -734,6 +789,12 @@ mod windows {
         for (at, after) in CHECKS.into_iter().enumerate() {
             unsafe { SetTimer(hwnd, EARLY + at, after, None) };
         }
+    }
+
+    /// Someone who opens the popup without its icon may be doing that because it's gone. In a while, as a bar that's busy would hold the
+    /// popup up.
+    fn look_for_icon(hwnd: HWND) {
+        unsafe { SetTimer(hwnd, EARLY, CHECKS[0], None) };
     }
 
     fn sight(window: Window) -> Sight {
@@ -862,10 +923,21 @@ mod windows {
         NEXT_TICK.store(unsafe { GetTickCount64() } + time.as_millis() as u64, Relaxed);
     }
 
-    /// Plays a whole WAV file while everything else goes on. Another one cuts it short.
+    /// Plays a whole WAV file while everything else goes on. Another one cuts it short. It's asked for on a thread of its own, as Windows
+    /// can take its time with the first one.
     pub fn play(file: &'static [u8]) {
         use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
-        unsafe { PlaySoundW(file.as_ptr().cast(), ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+        static PLAYER: OnceLock<std::sync::mpsc::Sender<&'static [u8]>> = OnceLock::new();
+        let player = PLAYER.get_or_init(|| {
+            let (send, receive) = std::sync::mpsc::channel::<&'static [u8]>();
+            std::thread::spawn(move || {
+                while let Ok(file) = receive.recv() {
+                    unsafe { PlaySoundW(file.as_ptr().cast(), ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+                }
+            });
+            send
+        });
+        let _ = player.send(file);
     }
 
     /// Windows has a switch for animations, under Accessibility.
@@ -897,21 +969,20 @@ mod windows {
             QUIT => (shell.tell)(Event::Quit),
             OPEN => {
                 open(shell);
-                check(hwnd);
+                look_for_icon(hwnd);
             }
             WM_HOTKEY => {
                 // Something else may have the focus while it waits, for a picture to be dropped on it for example.
                 let in_use = shell.window.visible() && unsafe { GetForegroundWindow() } == shell.window.hwnd();
                 if in_use && !SPREAD.load(Relaxed) {
-                    shell.window.hide();
+                    shell.window.hide_itself();
                     (shell.tell)(Event::Closed);
                 } else if shell.window.visible() && !SPREAD.load(Relaxed) && shell.window.dialog().is_none() {
                     // It's there already, waiting with a code for example.
                     shell.window.front();
                 } else {
                     open(shell);
-                    // Someone who opens it with the keys may be doing that because the icon is gone.
-                    check(hwnd);
+                    look_for_icon(hwnd);
                 }
             }
             LATER => unsafe {
@@ -989,7 +1060,7 @@ mod windows {
             // Never shown, but a real top-level window: only those hear that the bar was restarted.
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), ptr::null(), WS_POPUP, 0, 0, 0, 0, ptr::null_mut(), ptr::null_mut(), module, ptr::null());
             // When run as administrator, these would otherwise not get through from ordinary programs.
-            for message in [taskbar_created, TRAY, OPEN] {
+            for message in [taskbar_created, TRAY, OPEN, QUIT] {
                 ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, ptr::null_mut());
             }
             TRAY_WINDOW.store(hwnd as isize, Relaxed);
@@ -1197,6 +1268,158 @@ mod windows {
         remove_value(APPROVED, name);
         remove_value(RUN, name) == 0 && was_on
     }
+
+    /// With windows made for the purpose. None of them touch the clipboard, the registry or the bar.
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// One test at a time: there's one window in front, and one popup being watched.
+        static TURN: Mutex<()> = Mutex::new(());
+
+        /// Windows that belong to another thread, as the popup does. They wait off to the side, and aren't shown yet. None if there's no
+        /// screen here.
+        fn made_elsewhere(name: &str, many: usize) -> Vec<Window> {
+            let class = wide(&format!("Popup test of {name} {}", std::process::id()));
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || unsafe {
+                let mut kind: WNDCLASSW = std::mem::zeroed();
+                kind.lpfnWndProc = Some(DefWindowProcW);
+                kind.lpszClassName = class.as_ptr();
+                RegisterClassW(&kind);
+                for _ in 0..many {
+                    let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), ptr::null(), WS_POPUP, -10_000, -10_000, 50, 50, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+                    if !hwnd.is_null() {
+                        send.send(Window(hwnd as isize)).unwrap();
+                    }
+                }
+                drop(send);
+                let mut message: MSG = std::mem::zeroed();
+                while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&message);
+                }
+            });
+            receive.iter().collect()
+        }
+
+        fn soon(what: impl Fn() -> bool) -> bool {
+            (0..250).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                what()
+            })
+        }
+
+        #[test]
+        fn opened_without_its_icon_it_looks_for_it_in_a_while() {
+            let _turn = TURN.lock();
+            let _ = SHELL.set(Shell { window: Window(0), tell: Box::new(|_| {}), taskbar_created: 0 });
+            // Not a window that can be seen: it only gets messages.
+            let hwnd = unsafe { CreateWindowExW(0, wide("STATIC").as_ptr(), ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, ptr::null_mut(), ptr::null_mut(), ptr::null()) };
+            assert!(!hwnd.is_null());
+            HAS_ICON.store(true, Relaxed);
+            for way in [WM_HOTKEY, OPEN] {
+                unsafe { tray_proc(hwnd, way, 0, 0) };
+                // Stopping a timer says whether there was one.
+                assert!(unsafe { KillTimer(hwnd, EARLY) } != 0, "nobody looks for the icon");
+                assert!(HAS_ICON.load(Relaxed), "and not yet either");
+            }
+            HAS_ICON.store(false, Relaxed);
+            has_focus();
+            unsafe { DestroyWindow(hwnd) };
+        }
+
+        #[test]
+        fn a_quiet_start_puts_the_popup_away_but_not_from_under_a_click() {
+            let _turn = TURN.lock();
+            let [popup] = made_elsewhere("starting", 1)[..] else { return };
+            let shown = || unsafe { IsWindowVisible(popup.hwnd()) != 0 };
+            unsafe { ShowWindow(popup.hwnd(), SW_SHOWNOACTIVATE) };
+            popup.hide_once_drawn();
+            assert!(soon(|| !shown()), "it has been drawn");
+            // The icon was clicked, and the popup is on its way to the bar.
+            watch();
+            unsafe { ShowWindow(popup.hwnd(), SW_SHOWNOACTIVATE) };
+            assert!(shown() && !popup.visible());
+            popup.hide_once_drawn();
+            std::thread::sleep(Duration::from_millis(400));
+            assert!(shown(), "whoever clicked wants to see it");
+            has_focus();
+            popup.hide();
+        }
+
+        #[test]
+        fn a_minimised_window_is_there_again_when_the_app_hears_it_should_close() {
+            static MINIMISED: AtomicIsize = AtomicIsize::new(-1);
+            unsafe extern "system" fn app(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+                if message == WM_CLOSE {
+                    MINIMISED.store(unsafe { IsIconic(hwnd) } as isize, Relaxed);
+                    return 0;
+                }
+                unsafe { DefWindowProcW(hwnd, message, w, l) }
+            }
+            let _turn = TURN.lock();
+            unsafe {
+                let class = wide(&format!("Popup test of closing {}", std::process::id()));
+                let mut kind: WNDCLASSW = std::mem::zeroed();
+                kind.lpfnWndProc = Some(app);
+                kind.lpszClassName = class.as_ptr();
+                RegisterClassW(&kind);
+                let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), ptr::null(), WS_POPUP, 10, 10, 50, 50, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+                if hwnd.is_null() {
+                    return;
+                }
+                SetWindowSubclass(hwnd, Some(before_the_app), 1, 0);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                ShowWindow(hwnd, SW_MINIMIZE);
+                assert_ne!(IsIconic(hwnd), 0);
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                DestroyWindow(hwnd);
+            }
+            assert_eq!(MINIMISED.load(Relaxed), 0);
+        }
+
+        /// The window in front goes away. The one before it should get what's typed next.
+        #[test]
+        fn putting_it_away_by_its_icon_gives_the_focus_back() {
+            let _turn = TURN.lock();
+            let [before, popup] = made_elsewhere("focus", 2)[..] else { return };
+            for window in [before, popup] {
+                unsafe { SetWindowPos(window.hwnd(), ptr::null_mut(), 10, 10, 50, 50, SWP_SHOWWINDOW) };
+                window.front();
+            }
+            assert!(soon(|| unsafe { GetForegroundWindow() } == popup.hwnd()));
+            clicked(&Shell { window: popup, tell: Box::new(|_| {}), taskbar_created: 0 });
+            assert!(soon(|| !popup.visible()));
+            assert!(soon(|| unsafe { GetForegroundWindow() } == before.hwnd()), "it stayed with a window that's gone");
+        }
+
+        /// A real one. It belongs to the window, which goes on hearing everything, and goes when it's told to. Not among the others,
+        /// which would take it for the popup: `cargo test file_window -- --ignored`.
+        #[test]
+        #[ignore = "opens file windows"]
+        fn a_file_window_goes_when_its_told_to() {
+            let _turn = TURN.lock();
+            let [owner] = made_elsewhere("files", 1)[..] else { return };
+            unsafe { SetWindowPos(owner.hwnd(), ptr::null_mut(), 10, 10, 400, 300, SWP_SHOWWINDOW) };
+            // Without one this does nothing, and above all doesn't close the window itself.
+            owner.close_dialog();
+            for folder in [false, true] {
+                let dialog = owner.over(rfd::FileDialog::new());
+                let picked = std::thread::spawn(move || if folder { dialog.pick_folder() } else { dialog.set_file_name("a.vault").save_file() });
+                assert!(soon(|| owner.dialog().is_some_and(|dialog| dialog != owner.hwnd()) || picked.is_finished()));
+                assert!(!picked.is_finished(), "it never opened");
+                let mut answer = 0;
+                assert!(unsafe { SendMessageTimeoutW(owner.hwnd(), WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut answer) } != 0, "it holds up the window");
+                assert!(soon(|| {
+                    owner.close_dialog();
+                    picked.is_finished()
+                }));
+                assert_eq!(picked.join().unwrap(), None);
+                assert!(owner.dialog().is_none() && owner.visible());
+            }
+            owner.hide();
+        }
+    }
 }
 
 #[cfg(any(not(windows), test))]
@@ -1246,6 +1469,7 @@ mod elsewhere {
         pub fn over(self, dialog: rfd::FileDialog) -> rfd::FileDialog {
             dialog
         }
+        pub fn close_dialog(self) {}
         pub fn show(self) {}
         pub fn spread(self) {}
         pub fn centre(self, _: (i32, i32)) {}
@@ -1338,6 +1562,9 @@ mod elsewhere {
             let _ = clipboard.clear();
         }
         true
+    }
+    pub fn forget_at_last() {
+        forget_copied();
     }
     /// The tests stand in for Windows here, without protecting anything.
     pub fn protect(secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {

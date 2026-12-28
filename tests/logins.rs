@@ -360,3 +360,52 @@ fn steam_keys_however_they_come() {
     assert_eq!(Account::typed("SteamDB", "sam", plain).unwrap().digits, 6);
     assert!(Account::typed("Steam", "sam", "not a key!").unwrap_err().contains("shared_secret"));
 }
+
+/// Someone with thousands of logins and hundreds of codes mustn't wait for the list each time something is saved.
+#[test]
+fn thousands_of_logins_are_quick() {
+    let logins: Vec<Login> = (0..5_000).map(|i| login(&format!("Site {i}"), "sam@example.com", "pw", &format!("https://www.site{i}.example/login"))).collect();
+    let codes: Vec<Account> = (0..600u16).map(|i| {
+        let user = if i % 2 == 0 { "sam@example.com" } else { "sam@example.org" };
+        Account::from_key(&format!("Site {}", i * 7), user, &format!("MFRGG{}", base32_encode(&i.to_be_bytes()))).unwrap()
+    }).collect();
+    let start = std::time::Instant::now();
+    let rows = build(&logins, &codes);
+    assert_eq!(rows.iter().filter(|r| r.login.is_some() && r.code.is_some()).count(), 300);
+    assert_eq!(rows::search(&rows, "site 4999 sam@example.com").len(), 1);
+    let known = rows::Known::of(&logins, &codes);
+    for a in 0..codes.len() {
+        assert!(known.likely(&codes[a]).contains(&(a * 7)));
+        assert_eq!(known.sure(a, a * 7), a % 2 == 0);
+    }
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_code_that_names_no_site_is_not_sure() {
+    // Only an address: it could be for anything, and this one isn't even the same person's.
+    let code = |name: &str| [Account::from_key("", name, "MFRGG").unwrap()];
+    for (login, name) in [(login("Google", "kim@gmail.com", "pw", ""), "pat@gmail.com"), (login("Outlook", "kim@outlook.com", "pw", "https://outlook.live.com"), "pat@outlook.com"), (login("GitHub", "kim", "pw", "https://github.com"), "github@example.com")] {
+        assert!(!rows::sure(std::slice::from_ref(&login), &code(name), 0, 0), "{} {name}", login.title);
+        assert_eq!(rows::pair(std::slice::from_ref(&login), &code(name), &Links::new()), [None], "{} {name}", login.title);
+    }
+}
+
+#[test]
+fn addresses_and_their_endings() {
+    let paired = |url: &str, site: &str| rows::pair(&[login("Something else", "pat@example.com", "pw", url)], &[Account::from_key(site, "pat@example.com", "MFRGG").unwrap()], &Links::new())[0].is_some();
+    for (url, site) in [("https://www.example.co.uk/in", "Example"), ("https://login.example.com.au:8443", "Example"), ("https://api.id.me/en", "ID"), ("https://login.realme.govt.nz", "RealMe"), ("https://www.impots.gouv.fr", "Impots"), ("https://bank.example.or.jp", "Example"), ("https://sam.id.au", "Sam"), ("https://example.net.nz", "Example")] {
+        assert!(paired(url, site), "{url} {site}");
+    }
+    for url in ["https://evil-example.com", "https://example.com.evil.net", "https://examples.com", "https://evil.net/example.com", "https://example.com@evil.net", "https://evil.net?x=example.com", "https://co.uk", ""] {
+        assert!(!paired(url, "Example"), "{url}");
+    }
+    // A longer number is another one.
+    let numbered = |title: &str, code: &str| rows::pair(&[login(title, "", "pw", "")], &[Account::from_key(code, "", "MFRGG").unwrap()], &Links::new())[0].is_some();
+    assert!(!numbered("Server 10", "Server 1") && numbered("Server 1", "server1") && numbered("Server 1 (old)", "Server 1") && numbered("Steam 2", "Steam"));
+    // What people put on someone else's servers isn't an account there.
+    for (url, site) in [("https://sam.github.io/blog", "GitHub"), ("https://my-shop.vercel.app", "Vercel"), ("https://sam.netlify.app", "Netlify")] {
+        assert!(!paired(url, site), "{url} {site}");
+    }
+    assert!(paired("https://gist.github.com", "GitHub") && paired("https://vercel.com/login", "Vercel"));
+}

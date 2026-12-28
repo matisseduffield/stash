@@ -216,12 +216,9 @@ impl App {
                     if self.change_groups(|groups| drop(groups.remove(at))) {
                         self.query.clear();
                         self.back();
-                        self.say(format!("{} deleted. The logins in it are still here.", gone.name));
+                        self.say_gone(format!("{} deleted. The logins in it are still here.", gone.name), Gone::Group);
                         sound::play(Sound::Gone);
                         self.lost_group = Some((at, gone));
-                        if let Some(note) = &mut self.note {
-                            (note.undo, note.until) = (Some(Gone::Group), Instant::now() + Duration::from_secs(12));
-                        }
                     }
                     return;
                 }

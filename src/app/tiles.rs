@@ -129,7 +129,7 @@ impl App {
         let middle = pos2(rect.center().x, rect.min.y + 44.0);
         let said = if let Some(left) = popup::left(account) {
             popup::large_boxes(ui.painter(), middle, account, self.settings.hide_codes && !answer.hovered());
-            self.wait_for(ui, account);
+            self.wait_for_seconds(ui, account);
             format!("{left} second{}", if left == 1 { "" } else { "s" })
         } else {
             ui.painter().text(middle, Align2::CENTER_CENTER, "Copy the next code", bold(17.0), look().text);
@@ -191,7 +191,7 @@ impl App {
     fn code_tile(&self, ui: &egui::Ui, rect: Rect, account: &Account) -> bool {
         let answer = self.tile(ui, ui.painter(), rect, "Code", Part::Code, rect.width() - 80.0, true);
         let covered = self.settings.hide_codes && !answer.hovered();
-        self.wait_for(ui, account);
+        self.wait_for_seconds(ui, account);
         let said = match popup::left(account) {
             Some(1) => "1 second".to_owned(),
             Some(left) => format!("{left} seconds"),

@@ -168,6 +168,66 @@ fn starting_again_keeps_what_there_was() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+/// In a folder of someone's own, copies from days that are still to come don't push out today's.
+#[test]
+fn a_wrong_clock_doesnt_stop_the_other_copies() {
+    let folder = folder("elsewhere");
+    let there = |day: &str| folder.join(format!("Stash copy {day}.vault")).exists();
+    for day in 1..=9 {
+        keep_in(&folder, &format!("2035-01-0{day}"), b"early", 5).unwrap();
+    }
+    for day in 1..=9 {
+        keep_in(&folder, &format!("2026-12-0{day}"), b"right", 5).unwrap();
+        assert!(there(&format!("2026-12-0{day}")), "gone as soon as it was made");
+    }
+    assert_eq!((1..=9).filter(|day| there(&format!("2026-12-0{day}"))).count(), 5);
+    // Back to when the battery ran out.
+    keep_in(&folder, "1970-01-01", b"late", 5).unwrap();
+    assert!(there("1970-01-01") && there("2026-12-09"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// Someone else's file is there and can't be replaced, however often that's tried.
+#[test]
+fn trying_again_doesnt_push_out_other_copies() {
+    let folder = folder("again-and-again");
+    let mut store = Store::new(&folder, "a password");
+    store.save(5, NOW).unwrap();
+    fs::write(file(&folder), "the first of theirs").unwrap();
+    assert_eq!(store.save(6, NOW + 1), Ok(Saved::Replaced));
+    fs::write(file(&folder), "the second of theirs").unwrap();
+    let block = folder.join("vault.dat.tmp");
+    fs::create_dir_all(block.join("x")).unwrap();
+    for i in 0..15 {
+        assert!(store.save(7, NOW + 2 + i).is_err());
+    }
+    fs::remove_dir_all(block).unwrap();
+    assert_eq!(store.save(7, NOW + 60), Ok(Saved::Replaced));
+    let aside: Vec<Vec<u8>> = spares(&folder).iter().filter(|s| s.kind == Which::Aside).map(|s| fs::read(&s.path).unwrap()).collect();
+    assert_eq!(aside, [&b"the second of theirs"[..], b"the first of theirs"]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// What was started again after damage: the damaged file still says which password it had, but it's no copy.
+#[test]
+fn a_damaged_copy_doesnt_stand_in_for_a_good_one() {
+    let folder = folder("stand-in");
+    let mut store = Store::new(&folder, "a password");
+    for day in 0..5 {
+        store.save(200 + day as usize, NOW + day * DAY).unwrap();
+    }
+    let mut bad = fs::read(file(&folder)).unwrap();
+    bad[50] ^= 4;
+    fs::write(file(&folder), &bad).unwrap();
+    fs::remove_file(&spares(&folder)[0].path).unwrap();
+    let mut new = Store::new(&folder, "second password");
+    for week in 0..70 {
+        new.save(1, NOW + (10 + 7 * week) * DAY).unwrap();
+    }
+    assert!(spares(&folder).iter().any(|s| store.count(&s.path).is_some()), "nothing opens with the first password any more");
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn two_programs_at_once() {
     let folder = folder("two");
@@ -333,4 +393,36 @@ fn held_by_another_program() {
     let saved = store.save(6, NOW + DAY);
     assert_eq!(store.count(&file(&folder)), Some(if saved.is_ok() { 6 } else { 5 }));
     println!("read-only: {saved:?}");
+    // Or it couldn't be removed, and would be in the way of another run with the same number.
+    let mut rights = fs::metadata(file(&folder)).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    fs::set_permissions(file(&folder), rights).unwrap();
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// Something else changed the file and still has it open in a way that nobody else can read it, only move it.
+#[cfg(windows)]
+#[test]
+fn a_file_that_cant_be_read_is_put_aside() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = folder("unread");
+    let mut store = Store::new(&folder, "a password");
+    store.save(1, NOW).unwrap();
+    let mut other = Store::open(&folder, "a password");
+    other.save(2, NOW + 1).unwrap();
+    let theirs = fs::read(file(&folder)).unwrap();
+    let held = fs::OpenOptions::new().read(true).share_mode(4).open(file(&folder)).unwrap();
+    // When saving fails it's still where it was.
+    let blocked = folder.join("vault.dat.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(store.save(3, NOW + 60).is_err());
+    assert!(file(&folder).exists() && !spares(&folder).iter().any(|s| s.kind == Which::Aside));
+    fs::remove_dir(&blocked).unwrap();
+    store.save(3, NOW + 120).unwrap();
+    drop(held);
+    assert!(Store::open(&folder, "a password").passwords == some(3));
+    let kept = spares(&folder).into_iter().filter(|s| s.kind == Which::Aside).any(|s| fs::read(s.path).unwrap() == theirs);
+    assert!(kept, "{:?}", store.copies());
+    fs::remove_dir_all(folder).unwrap();
 }

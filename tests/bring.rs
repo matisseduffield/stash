@@ -547,3 +547,54 @@ fn steam_ma_files() {
     let Err(Trouble::Unreadable(why)) = stash::bring::read("1.maFile", b"q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=", None, None) else { panic!() };
     assert!(why.contains("Manage Encryption"));
 }
+
+/// What a file adds the first time, it doesn't add again.
+#[test]
+fn every_kind_of_file_twice() {
+    use stash::logins::{self, compare};
+    for (name, bytes) in everything() {
+        let password = LOCKED.contains(&name.as_str()).then_some(LOCK);
+        let Ok(found) = bring::read(&name, &bytes, password, None) else { continue };
+        let first = compare(&[], &[], &found);
+        let have: Vec<_> = first.new.iter().map(|&i| {
+            let l = &found.logins[i];
+            logins::Login { id: i.to_string(), title: l.title.clone(), username: l.username.clone(), password: l.password.clone(), url: l.url.clone(), notes: l.notes.clone(), ..Default::default() }
+        }).collect();
+        let codes: Vec<_> = first.new_codes.iter().map(|&i| found.codes[i].clone()).collect();
+        let again = compare(&have, &codes, &found);
+        assert!(again.new.is_empty() && again.fuller.is_empty() && again.different.is_empty() && again.new_codes.is_empty(), "{name}: {again:?}");
+    }
+}
+
+#[test]
+fn rows_that_dont_line_up_are_named() {
+    // The password was "p,w". With nothing in the last box, the extra comma leaves only an empty cell behind.
+    let hand = from("site,user,pass,notes\na.com,sam,p,w,\nb.com,sue,x,\n").unwrap();
+    assert_eq!(hand.left, ["a.com: its line had an extra comma or separator, so check its password"]);
+    // One at the end of every line is only how some apps write them.
+    assert!(from("site,user,pass\na.com,sam,x,\nb.com,sue,y,\n").unwrap().left.is_empty());
+}
+
+#[test]
+fn times_that_make_no_sense() {
+    let enpass = |at: &str| from(&format!(r#"{{"items":[{{"template_type":"login.default","title":"A","updated_at":{at},"fields":[{{"type":"password","value":"pw"}}]}}]}}"#)).unwrap().logins[0].changed;
+    assert_eq!([enpass("1700000000"), enpass("18446744073709551615"), enpass("1700000000000")], [CHANGED, 0, 0]);
+}
+
+#[test]
+fn both_halves_of_a_google_export() {
+    // Two codes over two pictures, as Google Authenticator splits them.
+    let part = |at: u8| {
+        let key = [b'a' + at; 10];
+        let entry = [&[0x0a, 10][..], &key, &[0x12, 1, b'x'], &[0x20, 1, 0x28, 1, 0x30, 2]].concat();
+        let whole = [&[0x0a, entry.len() as u8][..], &entry, &[0x10, 1, 0x18, 2, 0x20, at]].concat();
+        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bits: String = whole.iter().map(|b| format!("{b:08b}")).collect();
+        let text: String = bits.as_bytes().chunks(6).map(|c| letters[c.iter().fold(0, |n, b| n << 1 | usize::from(*b == b'1')) << (6 - c.len())] as char).collect();
+        format!("otpauth-migration://offline?data={text}\n")
+    };
+    let one = from(&part(0)).unwrap();
+    assert_eq!((one.codes.len(), one.left.len()), (1, 1));
+    let both = from(&(part(0) + &part(1))).unwrap();
+    assert_eq!((both.codes.len(), both.left), (2, vec![]));
+}

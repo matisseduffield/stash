@@ -460,6 +460,14 @@ impl App {
         }
     }
 
+    /// The same where it says how many seconds a code has left.
+    pub fn wait_for_seconds(&self, ui: &egui::Ui, account: &Account) {
+        self.wait_for(ui, account);
+        if popup::left(account).is_some() && self.window.visible() {
+            ui.ctx().request_repaint_after(Duration::from_nanos(1_000_000_000 - u64::from(now().subsec_nanos())));
+        }
+    }
+
     fn about_code(&mut self, ui: &mut egui::Ui, row: &Row) -> Option<Act> {
         let account = self.account(row.code?)?.clone();
         let mut act = self.whole_code(ui, &account).then_some(Act::Copy(Part::Code));
