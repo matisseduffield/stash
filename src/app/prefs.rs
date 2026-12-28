@@ -470,16 +470,26 @@ impl App {
                 ui.painter().image(picture.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             ui.painter().text(pos2(spot.center().x, spot.min.y + 94.0), Align2::CENTER_CENTER, NAME, bold(20.0), look().text);
-            ui.painter().text(pos2(spot.center().x, spot.min.y + 118.0), Align2::CENTER_CENTER, format!("Version {}", env!("CARGO_PKG_VERSION")), medium(13.0), look().quiet);
+            ui.painter().text(pos2(spot.center().x, spot.min.y + 118.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
 
             let counts = [
                 (Glyph::Key, SKY, app.contents.logins.max(app.logins().len()), "Passwords"),
                 (Glyph::Clock, SUN, app.contents.accounts.len(), "Codes"),
                 (Glyph::Folder, GRAPE, app.contents.groups.len(), "Groups"),
             ];
-            for ((picture, colour, many, words), rect) in counts.into_iter().zip(beside::<3>(ui, 104.0)) {
-                ui.painter().rect_filled(rect, CornerRadius::same(14), CARD);
-                number_tile(ui.painter(), rect, picture, colour, &counted(ui, words, app.stage.visit, many).to_string(), words);
+            if notice::has_card(&app.updates) {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
+                notice::card(ui, rect, &app.updates, NAME);
+            } else {
+                for ((picture, colour, many, words), rect) in counts.into_iter().zip(beside::<3>(ui, 104.0)) {
+                    ui.painter().rect_filled(rect, CornerRadius::same(14), CARD);
+                    number_tile(ui.painter(), rect, picture, colour, &counted(ui, words, app.stage.visit, many).to_string(), words);
+                }
+            }
+            gap(ui);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), notice::SWITCH), Sense::hover());
+            if notice::switch(ui, rect, &app.updates) {
+                sound::play(Sound::Switch);
             }
             gap(ui);
             card(ui, |ui| {
@@ -491,11 +501,11 @@ impl App {
                     platform::show_folder(&app.folder);
                 }
             });
-            remark(ui, "Never goes online. The logos come from Dashboard Icons, SVG Logos and Simple Icons, and belong to their companies.");
+            remark(ui, "Stash never sends what you keep here. The logos come from Dashboard Icons, SVG Logos and Simple Icons, and belong to their companies.");
         });
     }
 
-    fn own_picture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    pub fn own_picture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if !self.pictures.contains_key(&OWN_PICTURE) {
             let picture = image::load_from_memory(include_bytes!("../../assets/icon.png")).ok()?.to_rgba8();
             let size = [picture.width() as usize, picture.height() as usize];

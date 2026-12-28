@@ -108,6 +108,14 @@ pub fn data_folder() -> PathBuf {
     base.unwrap_or_else(|| ".".into()).join(NAME)
 }
 
+/// A square of red, green, blue and how solid, four bytes a dot, from the top.
+#[derive(Clone)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Picture {
+    pub size: usize,
+    pub dots: Vec<u8>,
+}
+
 /// Copies something that isn't secret, such as a username.
 pub fn copy_text(text: &str) -> Result<(), String> {
     if cfg!(test) {
@@ -133,7 +141,7 @@ mod windows {
         },
         time::Duration,
     };
-    use super::{Shortcut, data_folder};
+    use super::{Picture, Shortcut, data_folder};
     use crate::{
         taskbar::{self, Screen},
         watch::{Sight, Verdict, Watch},
@@ -183,6 +191,8 @@ mod windows {
     const GONE: u32 = WM_APP + 4;
     const SHORTCUT: u32 = WM_APP + 5;
     const QUIT: u32 = WM_APP + 6;
+    const HAND_OVER: u32 = WM_APP + 7;
+    const ICON: u32 = WM_APP + 8;
     // Its timers.
     const TICK: usize = 1;
     const UNCLOAK: usize = 2;
@@ -217,6 +227,12 @@ mod windows {
     static HAS_SHORTCUT: AtomicBool = AtomicBool::new(false);
     /// Which shortcut it should have, by its place among `Shortcut::ALL`.
     static SHORTCUT_WANTED: AtomicUsize = AtomicUsize::new(0);
+    /// There's a new version, so the icon has a dot.
+    static DOT: AtomicBool = AtomicBool::new(false);
+    /// What says that this is the only copy, for as long as it's open.
+    static ONLY: AtomicIsize = AtomicIsize::new(0);
+    /// A new version is taking over.
+    static ASIDE: AtomicBool = AtomicBool::new(false);
     static HEARS_LOCK: AtomicBool = AtomicBool::new(false);
     /// When the app next wants a tick. Until then it's left asleep.
     static NEXT_TICK: AtomicU64 = AtomicU64::new(0);
@@ -360,6 +376,11 @@ mod windows {
             });
         }
         Ok(())
+    }
+
+    /// Whether one of ours is still on the clipboard.
+    pub fn holds_secret() -> bool {
+        COPIED.lock().unwrap().is_some()
     }
 
     /// Clears the clipboard if the last secret is still on it. False if another program kept it busy.
@@ -619,6 +640,11 @@ mod windows {
         }
     }
 
+    /// Whether the popup or the settings can be seen.
+    pub fn is_open() -> bool {
+        SHELL.get().is_some_and(|shell| shell.window.visible())
+    }
+
     pub fn anchor() -> Option<(i32, i32)> {
         *ANCHOR.lock().unwrap()
     }
@@ -690,11 +716,12 @@ mod windows {
         unsafe {
             // The other copy may only just have been started and have no window yet, or be stopping and have none any more.
             for _ in 0..50 {
-                // Held for the life of the process on purpose, if it's ours.
+                // Held for the life of the process, if it's ours, or until a new version takes over.
                 let ours = CreateMutexW(ptr::null(), 0, wide(&format!("Local\\{NAME}.single-instance")).as_ptr());
                 let why = GetLastError();
                 // Refused: it exists, and belongs to a copy that was started as administrator.
                 if why != ERROR_ALREADY_EXISTS && !(ours.is_null() && why == ERROR_ACCESS_DENIED) {
+                    ONLY.store(ours as isize, Relaxed);
                     return true;
                 }
                 // Otherwise it would go on existing after the other copy is gone.
@@ -744,6 +771,66 @@ mod windows {
         })
     }
 
+    /// The dots of one of Windows' own icons. None if it hasn't got that many colours.
+    fn picture_of(icon: HICON) -> Option<Picture> {
+        unsafe {
+            let mut parts: ICONINFO = std::mem::zeroed();
+            if GetIconInfo(icon, &mut parts) == 0 {
+                return None;
+            }
+            let mut about: BITMAP = std::mem::zeroed();
+            let known = GetObjectW(parts.hbmColor, size_of::<BITMAP>() as i32, (&raw mut about).cast()) != 0;
+            let size = about.bmWidth;
+            let mut dots = Vec::new();
+            if known && size > 0 && size == about.bmHeight && about.bmBitsPixel == 32 {
+                dots.resize((size * size * 4) as usize, 0u8);
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: size, biHeight: -size, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+                let screen = GetDC(ptr::null_mut());
+                let rows = GetDIBits(screen, parts.hbmColor, 0, size as u32, dots.as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+                ReleaseDC(ptr::null_mut(), screen);
+                if rows != size {
+                    dots.clear();
+                }
+            }
+            DeleteObject(parts.hbmColor);
+            DeleteObject(parts.hbmMask);
+            // Windows has blue first.
+            dots.as_chunks_mut::<4>().0.iter_mut().for_each(|dot| dot.swap(0, 2));
+            (!dots.is_empty()).then_some(Picture { size: size as usize, dots })
+        }
+    }
+
+    /// Windows' own kind of icon. Whoever asks for it has to give it back.
+    fn handle(picture: &Picture) -> Option<HICON> {
+        unsafe {
+            let size = picture.size as i32;
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: size, biHeight: -size, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+            let mut bits = ptr::null_mut();
+            let colour = CreateDIBSection(ptr::null_mut(), &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+            if colour.is_null() {
+                return None;
+            }
+            let to = std::slice::from_raw_parts_mut(bits.cast::<u8>(), picture.size * picture.size * 4);
+            for (to, from) in to.chunks_exact_mut(4).zip(picture.dots.chunks_exact(4)) {
+                to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+            }
+            let mask = CreateBitmap(size, size, 1, 1, ptr::null());
+            let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: colour });
+            DeleteObject(mask);
+            DeleteObject(colour);
+            (!icon.is_null()).then_some(icon)
+        }
+    }
+
+    /// The same icon with a dot, for a new version.
+    fn dotted(icon: HICON) -> Option<HICON> {
+        let mut picture = picture_of(icon)?;
+        crate::app::notice::dot(&mut picture);
+        handle(&picture)
+    }
+
     fn tray_icon(hwnd: HWND, message: NOTIFY_ICON_MESSAGE) -> bool {
         unsafe {
             let mut icon: NOTIFYICONDATAW = std::mem::zeroed();
@@ -756,16 +843,29 @@ mod windows {
             // The second is white, for a dark bar, and the third is dark.
             let picture = if taskbar::draw_light() { 3usize } else { 2 };
             icon.hIcon = LoadImageW(GetModuleHandleW(ptr::null()), picture as *const u16, IMAGE_ICON, size, size, LR_SHARED);
+            // One of our own, that has to be given back.
+            let dotted = if DOT.load(Relaxed) { dotted(icon.hIcon) } else { None };
+            if let Some(dotted) = dotted {
+                icon.hIcon = dotted;
+            }
             for (to, from) in icon.szTip.iter_mut().zip(wide(NAME)) {
                 *to = from;
             }
-            Shell_NotifyIconW(message, &icon) != 0
+            let done = Shell_NotifyIconW(message, &icon) != 0;
+            // The bar keeps a copy.
+            if let Some(dotted) = dotted {
+                DestroyIcon(dotted);
+            }
+            done
         }
     }
 
     /// Asks Windows for the icon, the shortcut and word of being locked. Any of them may be refused while Windows is
     /// still starting, or while another program has the shortcut, so what's missing is asked for again on every tick.
     fn settle(hwnd: HWND) {
+        if ASIDE.load(Relaxed) {
+            return;
+        }
         let ask = |has: &AtomicBool, get: &dyn Fn() -> bool| {
             if !has.load(Relaxed) {
                 has.store(get(), Relaxed);
@@ -775,6 +875,71 @@ mod windows {
         ask(&HAS_ICON, &|| tray_icon(hwnd, NIM_ADD) || tray_icon(hwnd, NIM_MODIFY));
         ask(&HEARS_LOCK, &|| unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != 0 });
         ask(&HAS_SHORTCUT, &|| claim(hwnd, SHORTCUT_WANTED.load(Relaxed)));
+    }
+
+    /// Only the thread that owns the icon's window can give up its keys.
+    fn hand_over(hwnd: HWND, away: bool) {
+        if !away {
+            // The keys are asked for along with it.
+            check(hwnd);
+            return;
+        }
+        HAS_ICON.store(false, Relaxed);
+        tray_icon(hwnd, NIM_DELETE);
+        if HAS_SHORTCUT.swap(false, Relaxed) {
+            unsafe { UnregisterHotKey(hwnd, SHORTCUT_WANTED.load(Relaxed) as i32 + 1) };
+        }
+    }
+
+    /// Whether the icon has a dot, for a new version.
+    pub fn set_dot(on: bool) {
+        if DOT.swap(on, Relaxed) != on && !tray_window().is_null() {
+            unsafe { PostMessageW(tray_window(), ICON, 0, 0) };
+        }
+    }
+
+    /// Lets go of all that only one copy can have, for a new version that's about to start: being the only one, the icon, and the keys.
+    /// Nothing should be written to the app's files from here on, see `is_aside`.
+    pub fn step_aside() {
+        ASIDE.store(true, Relaxed);
+        if let Some(shell) = SHELL.get() {
+            shell.window.hide_itself();
+        }
+        unsafe {
+            if !tray_window().is_null() {
+                SendMessageW(tray_window(), HAND_OVER, 1, 0);
+            }
+            let only = ONLY.swap(0, Relaxed);
+            if only != 0 {
+                CloseHandle(only as _);
+            }
+        }
+    }
+
+    /// The new version didn't start, so this one goes on. `open` brings the popup back for whoever had it open.
+    pub fn come_back(open: bool) {
+        unsafe {
+            ONLY.store(CreateMutexW(ptr::null(), 0, wide(&format!("Local\\{NAME}.single-instance")).as_ptr()) as isize, Relaxed);
+            ASIDE.store(false, Relaxed);
+            if !tray_window().is_null() {
+                SendMessageW(tray_window(), HAND_OVER, 0, 0);
+                if open {
+                    PostMessageW(tray_window(), OPEN, 0, 0);
+                }
+            }
+        }
+    }
+
+    /// Whether a new version is taking over just now. The files are its own then.
+    pub fn is_aside() -> bool {
+        ASIDE.load(Relaxed)
+    }
+
+    /// The new version has taken over, so this one stops. Everything worth keeping has been saved by then.
+    pub fn leave() -> ! {
+        forget_at_last();
+        remove_icon();
+        std::process::exit(0)
     }
 
     /// Puts the icon there again, even if it was there already. A bar that replaces Windows' own may start later than this
@@ -967,6 +1132,12 @@ mod windows {
                 }
             }
             QUIT => (shell.tell)(Event::Quit),
+            HAND_OVER => hand_over(hwnd, w == 1),
+            ICON => {
+                if HAS_ICON.load(Relaxed) {
+                    check(hwnd);
+                }
+            }
             OPEN => {
                 open(shell);
                 look_for_icon(hwnd);
@@ -1378,6 +1549,35 @@ mod windows {
             assert_eq!(MINIMISED.load(Relaxed), 0);
         }
 
+        #[test]
+        fn a_new_version_can_start_while_this_one_steps_aside() {
+            let _turn = TURN.lock();
+            // Another name than the one in use has.
+            let name = format!("Popup test of starting {}", std::process::id());
+            let only = |name: &str| unsafe { (CreateMutexW(ptr::null(), 0, wide(name).as_ptr()), GetLastError() != ERROR_ALREADY_EXISTS) };
+            let (ours, first) = only(&name);
+            assert!(first && !only(&name).1);
+            ONLY.store(ours as isize, Relaxed);
+            step_aside();
+            assert!(is_aside() && ONLY.load(Relaxed) == 0);
+            ASIDE.store(false, Relaxed);
+        }
+
+        #[test]
+        fn the_dot_is_all_that_changes_about_an_icon() {
+            let dots: Vec<u8> = (0..32 * 32).flat_map(|at: u32| [(at % 32 * 7) as u8, 90, (at / 32 * 7) as u8, 255]).collect();
+            let plain = handle(&Picture { size: 32, dots: dots.clone() }).unwrap();
+            assert!(picture_of(plain).unwrap().dots == dots, "the colours are as they were");
+            let new = dotted(plain).unwrap();
+            let now = picture_of(new).unwrap();
+            let at = |x: usize, y: usize| (now.dots[(y * 32 + x) * 4..][..4].to_vec(), dots[(y * 32 + x) * 4..][..4].to_vec());
+            for (x, y) in [(2, 2), (2, 29), (29, 29), (14, 16)] {
+                assert_eq!(at(x, y).0, at(x, y).1);
+            }
+            assert_eq!(at(25, 6).0, [0x3F, 0x82, 0xEE, 255]);
+            unsafe { (DestroyIcon(plain), DestroyIcon(new)) };
+        }
+
         /// The window in front goes away. The one before it should get what's typed next.
         #[test]
         fn putting_it_away_by_its_icon_gives_the_focus_back() {
@@ -1481,6 +1681,21 @@ mod elsewhere {
     }
     pub fn anchor() -> Option<(i32, i32)> {
         None
+    }
+    pub fn is_open() -> bool {
+        true
+    }
+    pub fn set_dot(_: bool) {}
+    pub fn step_aside() {}
+    pub fn come_back(_: bool) {}
+    pub fn is_aside() -> bool {
+        false
+    }
+    pub fn leave() -> ! {
+        std::process::exit(0)
+    }
+    pub fn holds_secret() -> bool {
+        COPIED.lock().unwrap().is_some()
     }
     pub fn watch() {}
     pub fn has_focus() {}

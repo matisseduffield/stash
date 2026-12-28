@@ -149,6 +149,24 @@ fn pictures() {
         }
         all.spawn(|| {
             let mut s = start(false);
+            for (name, stage) in [("found", renew::Stage::Found), ("getting", renew::Stage::Getting(62)), ("trouble", renew::Stage::Trouble("No internet".into())), ("done", renew::Stage::Done)] {
+                tests::found(&s, stage);
+                for (page, title) in [(Page::List, "list"), (Page::News, "page")] {
+                    s.app.go(page);
+                    s.wait(3);
+                    save(&format!("update {name} {title}"), &s);
+                }
+            }
+            s.settings(Section::About);
+            save("update about", &s);
+            s.app.lock_up(true);
+            tests::found(&s, renew::Stage::Found);
+            s.app.go(Page::Locked);
+            s.wait(3);
+            save("update locked", &s);
+        });
+        all.spawn(|| {
+            let mut s = start(false);
             save("0 popup", &s);
             s.settings(Section::Import);
             save("4 backup", &s);

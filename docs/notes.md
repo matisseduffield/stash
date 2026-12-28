@@ -3,7 +3,7 @@
 A small popup on the Windows taskbar for passwords and two-factor codes. Click the icon (or press Ctrl+Alt+2), type a few letters, press
 Enter: the password is copied. Press Enter again and its code is.
 
-One program, no installer, nothing online. Written in Rust.
+One program, no installer, and online only to look for new versions if that's switched on. Written in Rust.
 
 ## Using it
 
@@ -57,3 +57,31 @@ Logos: Dashboard Icons (Apache-2.0), SVG Logos and Simple Icons (CC0), and sites
 Font: Inter (SIL Open Font License).
 
 In the moving picture on the page, the app's own code drew its windows, with made-up content. The desktop, pointer and captions were drawn around them, and some waits are shorter than in real life. It isn't a recording of a screen.
+
+## New versions
+
+Off until someone switches on "Tell me about new versions" on the About page. While it's off nothing is ever asked. Switched on it asks
+GitHub right away and then once a day, for one small text beside the newest release, `update.txt`. GitHub sees the name Stash and an
+address, as with any download, and nothing else.
+
+- `renew/` does the work and has no window code: looking, getting, checking, putting in place. `src/app/notice.rs` is what's seen: a
+  dot on the icon, a badge on the popup's corner, the page it opens, and the card and switch on the About page.
+- Leaving the badge alone changes nothing. **Later** hides it for that version; the About page still has the update. The
+  badge comes back with the next version.
+- `update.txt` says the version, the size and the SHA-256 of the program, and is signed (ECDSA, P-256, by Windows' own code). The public
+  half of the key is `KEYS` in `renew/src/lib.rs`. The other half is only on the PC that makes the releases, where Windows doesn't give
+  it out. Another app's text, an older version, or a text or program with one bit changed is refused before anything is run. Windows'
+  virus scanner sees it too.
+- The new program is put beside the old one, the store, its latest backup and the settings are copied to `previous`, still locked, and the two change names. If the new one doesn't say
+  within a minute that it has started, the old one and its files come back. Otherwise the old one stays as `Stash (previous).exe`.
+- Stash locks before the new one starts, and waits as long as something's being typed or copied.
+
+A release, on the PC with the key:
+
+1. The tag `v1.2.0` makes GitHub test, build and put up a draft, which nobody else sees. The build's log has the SHA-256 of `Stash.exe`.
+2. Download `Stash.exe` from the draft and compare: `Get-FileHash Stash.exe` has to say the same as the log.
+3. Sign it with the tool there, which writes `update.txt`, and upload that to the draft.
+4. Only then publish the draft as the latest release. Apps look at the latest one only, and one without `update.txt` tells nobody anything.
+
+`cargo test -p renew --features renew/trial` runs the whole of it with programs that take each other's place. With that feature
+`RENEW_FROM` and `RENEW_KEY` say whom to ask and which key counts; the real program doesn't have it.

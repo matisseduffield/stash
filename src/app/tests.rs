@@ -2158,3 +2158,132 @@ fn a_key_file_is_picked_while_it_locks() {
     answered(&mut s);
     assert!(s.sees("my.key"), "{:?}", s.texts);
 }
+
+// ------------------------------------------------------------ a new version
+
+/// A new version, as if it had been found.
+pub fn found(s: &Screen, stage: renew::Stage) {
+    s.app.updates.pretend("9.8.7", &["Finds logins quicker", "More logos"], stage);
+}
+
+fn words(s: &Screen) -> Vec<&str> {
+    s.texts.iter().map(|(text, _)| text.as_str()).collect()
+}
+
+/// How tall the popup is.
+fn tall(s: &Screen) -> f32 {
+    s.app.size.y / s.ctx.pixels_per_point()
+}
+
+#[test]
+fn a_new_version_is_told_about_in_the_corner() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    let before = (words(&s).len(), tall(&s));
+    let cog = |s: &Screen| s.parts.iter().find(|(name, _)| name == "Settings").unwrap().1;
+    let there = cog(&s);
+    found(&s, renew::Stage::Found);
+    s.wait(2);
+    // Only the badge, where the settings' button was, which makes room.
+    assert_eq!((words(&s).len(), tall(&s)), before);
+    let badge = s.parts.iter().find(|(name, _)| name == "New version").unwrap().1;
+    assert!(there.contains(badge.center()) && !cog(&s).intersects(badge) && s.app.updates.dot());
+    assert!(!s.delay.is_zero(), "it rests");
+    s.click("New version");
+    s.wait(2);
+    assert_eq!(words(&s), ["Stash 9.8.7", "Finds logins quicker", "More logos", "Later", "Update"]);
+    assert_eq!(tall(&s), notice::PAGE);
+    s.click("Update");
+    assert_eq!(s.app.updates.stage(), renew::Stage::Getting(0));
+    for (stage, said) in [
+        (renew::Stage::Getting(62), &["Getting 9.8.7", "62%", "Stop"][..]),
+        (renew::Stage::Ready, &["Got 9.8.7", "Waits until it’s free", "Stop"]),
+        (renew::Stage::Starting, &["Starting 9.8.7", "One moment"]),
+        (renew::Stage::Trouble("It didn’t start. The old one is back".into()), &["Didn’t update", "It didn’t start. The old one is back", "Later", "Again"]),
+        (renew::Stage::Done, &["Stash is up to date", "This is the new version", "OK"]),
+    ] {
+        found(&s, stage.clone());
+        s.wait(2);
+        assert_eq!(words(&s), said);
+        assert!(!s.delay.is_zero(), "{stage:?} wants another frame");
+        let sheet = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, notice::PAGE)).shrink(7.0);
+        assert!(s.texts.iter().all(|(_, rect)| sheet.contains_rect(*rect)), "{stage:?} sticks out");
+    }
+    // Once it's been read that it's up to date, that goes.
+    s.click("OK");
+    s.wait(2);
+    assert_ne!(s.app.updates.stage(), renew::Stage::Done);
+    assert!(matches!(s.app.page, Page::List) && tall(&s) == before.1);
+}
+
+/// The badge goes, and it can still be had from the About page.
+#[test]
+fn later_leaves_it_on_the_about_page() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    found(&s, renew::Stage::Found);
+    s.wait(2);
+    s.click("New version");
+    s.wait(2);
+    s.click("Later");
+    s.wait(2);
+    assert!(s.app.updates.stage() == renew::Stage::Quiet && matches!(s.app.page, Page::List) && !s.app.updates.dot());
+    assert!(!s.parts.iter().any(|(name, _)| name == "New version"));
+    s.settings(Section::About);
+    assert!(s.sees("Stash 9.8.7") && s.sees("More logos"));
+    s.click("Update");
+    assert_eq!(s.app.updates.stage(), renew::Stage::Getting(0));
+    // While it's locked it can be had as well, and Escape goes back to where it was.
+    s.app.lock_up(true);
+    found(&s, renew::Stage::Found);
+    s.event(Event::Opened);
+    s.click("New version");
+    s.wait(2);
+    assert!(matches!(s.app.page, Page::News) && s.app.lock.is_none());
+    s.keys(&[Key::Escape]);
+    assert!(matches!(s.app.page, Page::Locked));
+}
+
+#[test]
+fn looking_for_versions_is_off_until_its_switched_on() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::About);
+    let said = s.app.folder.join("updates.json");
+    assert!(!s.app.updates.on() && !said.exists() && s.sees("Asks GitHub once a day"));
+    s.click("Tell me about new versions");
+    assert!(s.app.updates.on() && std::fs::read_to_string(&said).unwrap().contains("\"on\": true"));
+    s.click("Tell me about new versions");
+    assert!(!s.app.updates.on());
+}
+
+/// Not in the middle of anything, and it's locked before the new one starts.
+#[test]
+fn a_new_version_waits_and_finds_it_locked() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    assert!(s.app.is_free());
+    s.write("git");
+    assert!(!s.app.is_free());
+    s.app.query.clear();
+    s.settings(Section::Passwords);
+    assert!(s.app.is_free());
+    s.app.new_entry_for("Example".into());
+    s.wait(2);
+    assert!(!s.app.is_free(), "a login that's typed would be lost");
+    s.app.go(Page::Settings);
+    s.app.close_settings();
+    s.app.remember = false;
+    let read = |s: &Screen| ["vault.dat", SETTINGS].map(|name| std::fs::read(s.app.folder.join(name)).ok());
+    s.app.save_settings();
+    let before = read(&s);
+    let lock = s.app.lock.clone();
+    found(&s, renew::Stage::Starting);
+    s.app.lend();
+    assert!(s.app.lock.is_none() && s.app.passwords.is_none() && s.app.contents.accounts.is_empty());
+    s.app.lock = lock;
+    assert!(!s.app.edit(|contents, _| contents.logins = 7), "the files are the new one's");
+    s.app.settings.lock_after = 3;
+    s.app.save_settings();
+    s.app.lock = None;
+    assert!(read(&s) == before);
+    found(&s, renew::Stage::Trouble("It didn’t start. The old one is back".into()));
+    s.app.lend();
+    assert!(!s.app.lent && s.app.lock.is_none(), "it stays locked");
+}

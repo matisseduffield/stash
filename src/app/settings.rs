@@ -253,6 +253,9 @@ impl App {
             if let Some(count) = counts.get(i).filter(|n| **n > 0) {
                 end = ui.painter().text(pos2(end, spot.center().y), Align2::RIGHT_CENTER, count, medium(12.5), look.quiet.gamma_multiply(0.85)).min.x - 6.0;
             }
+            if section == Section::About {
+                notice::spot(ui.painter(), pos2(end - 4.0, spot.center().y), motion::turn(ui.ctx(), answer.id.with("spot"), self.updates.dot(), motion::QUICK));
+            }
             line(ui.painter(), pos2(spot.min.x + 41.0, spot.center().y - 9.0), end - spot.min.x - 41.0, name, medium(14.0), look.text);
             if answer.clicked() && !self.unsaved() {
                 self.section = section;

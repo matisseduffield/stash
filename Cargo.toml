@@ -1,6 +1,9 @@
+[workspace]
+members = [".", "renew"]
+
 [package]
 name = "stash"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A small popup for your passwords and two-factor codes"
@@ -8,6 +11,7 @@ license = "MIT"
 repository = "https://github.com/matisseduffield/stash"
 
 [dependencies]
+renew = { path = "renew" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "x11"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
@@ -42,6 +46,9 @@ windows-sys = { version = "0.61", features = [
 ] }
 raw-window-handle = "0.6"
 egui_system_font_provider = "0.38"
+
+[dev-dependencies]
+renew = { path = "renew", features = ["pretend"] }
 
 [build-dependencies]
 winresource = "0.1"

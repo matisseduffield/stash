@@ -10,6 +10,8 @@ mod grouping;
 mod imports;
 mod look;
 mod motion;
+pub(crate) mod notice;
+mod paint;
 mod pairs;
 mod picker;
 mod popup;
@@ -56,6 +58,7 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 pub const WIDTH: f32 = 304.0;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 52.0;
 /// How far the wheel has to turn to move the list by a row.
@@ -294,6 +297,8 @@ enum Page {
     Making(Zeroizing<String>),
     /// The keys that work in the popup.
     Keys,
+    /// What the new version brings.
+    News,
 }
 
 /// A page to come back to from one further in, by what it's about: places in the lists shift when something's removed.
@@ -357,6 +362,9 @@ pub struct App {
     window: Window,
     ctx: egui::Context,
     events: mpsc::Receiver<Event>,
+    updates: renew::Updates,
+    /// It has let go of everything for a new version that's starting.
+    lent: bool,
 
     /// The file couldn't be opened, and there are copies of it.
     spares: bool,
@@ -454,7 +462,33 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, quietly: bool) -> Self {
         style(&cc.egui_ctx);
-        Self::start(&cc.egui_ctx, Window::of(cc), platform::data_folder(), quietly)
+        let mut app = Self::start(&cc.egui_ctx, Window::of(cc), platform::data_folder(), quietly);
+        // Not the key for this PC: that never gets a second place.
+        if !cfg!(test) {
+            app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat"]);
+        }
+        app
+    }
+
+    /// Whether a new version can take over: not while something's typed, chosen or on its way that would be lost, nor while a password
+    /// that was copied still has to be wiped.
+    fn is_free(&self) -> bool {
+        let typed = [&self.first, &self.second, &self.third].iter().any(|typed| !typed.is_empty()) || !self.query.is_empty();
+        let kept = self.unfinished.is_some() || self.waiting_import.is_some() || self.backup.is_some() || self.note.as_ref().is_some_and(|note| note.undo.is_some());
+        let busy = self.asking.is_some() || self.scan.is_some() || self.aside.is_some() || self.picker.is_some() || self.listening || self.copied.is_some();
+        matches!(self.page, Page::List | Page::Locked | Page::News | Page::Settings | Page::Keys) && !typed && !kept && !busy && !platform::holds_secret()
+    }
+
+    /// The new version starts locked, and so this one locks before it: nothing's open in two places, and nothing's saved over what the
+    /// new one has. If it didn't start, this one goes on, still locked.
+    fn lend(&mut self) {
+        let starts = self.updates.stage() == renew::Stage::Starting;
+        if starts != self.lent {
+            self.lent = starts;
+            if starts {
+                self.lock_up(!self.remember);
+            }
+        }
     }
 
     fn start(ctx: &egui::Context, window: Window, folder: PathBuf, quietly: bool) -> Self {
@@ -475,6 +509,8 @@ impl App {
         });
         let now = Instant::now();
         let mut app = Self {
+            updates: notice::asleep(NAME, VERSION, &folder),
+            lent: false,
             folder,
             settings,
             unread,
@@ -610,6 +646,10 @@ impl App {
     }
 
     fn save_settings(&mut self) {
+        // A new version that's starting has the files to itself.
+        if self.lent {
+            return;
+        }
         if self.unread {
             if self.in_settings {
                 self.complain("The file with your settings can't be read just now, so that isn't saved.");
@@ -743,6 +783,9 @@ impl App {
     }
 
     fn set_remembered(&self, on: bool) -> Result<(), String> {
+        if self.lent {
+            return Ok(());
+        }
         let path = self.remembered_path();
         if !on {
             return match std::fs::remove_file(&path) {
@@ -787,6 +830,9 @@ impl App {
     }
 
     fn save(&mut self) -> Result<(), String> {
+        if self.lent {
+            return Err("A new version is starting.".into());
+        }
         let lock = self.lock.as_mut().ok_or("It's locked.")?;
         let saved = vault::save(&self.folder, &mut self.contents, self.passwords.as_ref(), lock, clock())?;
         self.noticed(&saved);
@@ -829,7 +875,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         let mut page = page;
-        if self.lock.is_none() && !matches!(page, Page::Setup | Page::Locked | Page::Import(_) | Page::Recover(_)) {
+        if self.lock.is_none() && !matches!(page, Page::Setup | Page::Locked | Page::News | Page::Import(_) | Page::Recover(_)) {
             // An import can still be waiting when everything has locked. There's nothing to go back to from it but this.
             // And the way to an earlier copy is for whoever can't unlock.
             page = Page::Locked;
@@ -1262,6 +1308,8 @@ impl App {
                     self.rebuild();
                     if matches!(self.page, Page::Login(_) | Page::Groups(_)) {
                         self.go(Page::List);
+                    } else if matches!(self.page, Page::News) {
+                        self.go(self.front());
                     }
                     self.fresh = true;
                     if let Some(cut) = self.cut_short.take() {
@@ -1343,7 +1391,7 @@ impl App {
 
     /// Whether a click beside it closes it, which it doesn't while something is being filled in.
     fn goes_by_itself(&self) -> bool {
-        !self.in_settings && matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock)
+        !self.in_settings && matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock | Page::News)
     }
 
     fn take_input(&mut self, ctx: &egui::Context) {
@@ -1423,7 +1471,13 @@ impl App {
 impl eframe::App for App {
     /// Also runs while the popup is hidden, so locking doesn't wait for it to be opened.
     fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        // A new version is taking over, and whatever comes in is for that one.
+        if platform::is_aside() {
+            return;
+        }
         self.take_events();
+        notice::tend(&self.updates, NAME, self.is_free());
+        self.lend();
     }
 
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
@@ -1454,6 +1508,7 @@ impl eframe::App for App {
 impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        notice::drawn(&ctx);
         self.take_input(&ctx);
         self.cover_again(&ctx);
         let look = look();
@@ -1487,6 +1542,9 @@ impl App {
                 // A thin edge in the group's colour, so it's plain that not everything is here.
                 let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height));
                 ui.painter().rect_stroke(edge, CornerRadius::same(8), Stroke::new(2.0, settings::tone(group.rgb()).gamma_multiply(0.75)), egui::StrokeKind::Inside);
+            }
+            if !self.in_settings && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
+                self.go(Page::News);
             }
         });
         if self.in_settings || self.draw_again(&ctx) {
@@ -1589,9 +1647,25 @@ impl App {
             Page::ChangePassword => self.change_page(ui),
             Page::Making(sample) => self.making_page(ui, sample),
             Page::Keys => self.keys_page(ui),
+            Page::News => self.news_page(ui),
         }
         if !self.moved {
             self.page = page;
+        }
+    }
+
+    /// The new version, over the whole popup.
+    fn news_page(&mut self, ui: &mut egui::Ui) {
+        ui.allocate_exact_size(vec2(ui.available_width(), notice::PAGE - 2.0 * MARGIN), Sense::hover());
+        let picture = self.own_picture(ui.ctx());
+        let sheet = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, notice::PAGE));
+        let stays = notice::page(ui, sheet, &self.updates, NAME, |painter, middle, size| {
+            if let Some(picture) = picture {
+                painter.image(picture.id(), Rect::from_center_size(middle, Vec2::splat(size)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+        });
+        if !stays {
+            self.back();
         }
     }
 
@@ -1930,6 +2004,8 @@ impl App {
         }
 
         let start = ui.cursor().min.y;
+        // The settings' button, and beside it the badge of a new version.
+        let buttons = 30.0 + notice::room(ui.ctx(), &self.updates);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(10.0);
@@ -1937,7 +2013,6 @@ impl App {
             if let Some((name, tone)) = &group {
                 let ink = tone.lerp_to_gamma(Color32::WHITE, 0.55);
                 // However long it is, there has to be room for the box and the buttons.
-                let buttons = 30.0;
                 let text = cut(ui.painter(), ui.available_width() - buttons - 80.0, name, bold(13.0), ink);
                 let (rect, tag) = ui.allocate_exact_size(vec2(text.size().x + 34.0, 30.0), Sense::click());
                 tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Leave {name}")));
@@ -1953,7 +2028,6 @@ impl App {
                 let (rect, _) = ui.allocate_exact_size(vec2(23.0, 30.0), Sense::hover());
                 settings::glyph(ui.painter(), Glyph::Find, Rect::from_center_size(rect.center() - vec2(4.0, 0.0), Vec2::splat(14.0)), look().quiet);
             }
-            let buttons = 30.0;
             let width = (ui.available_width() - buttons).max(20.0);
             // Before the box, so that it gets even what was typed while this was opening.
             if !unlocking && (std::mem::take(&mut self.fresh) || ui.ctx().memory(|m| m.focused().is_none())) {
