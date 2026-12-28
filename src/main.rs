@@ -10,9 +10,13 @@ mod taskbar;
 #[cfg(windows)]
 #[cfg_attr(test, allow(dead_code))]
 mod watch;
+mod wiping;
 
 use eframe::egui;
 use stash::NAME;
+
+#[global_allocator]
+static MEMORY: wiping::Wiping = wiping::Wiping(std::alloc::System);
 
 fn main() -> eframe::Result {
     platform::harden();

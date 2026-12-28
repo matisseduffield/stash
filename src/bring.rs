@@ -59,6 +59,9 @@ const LAST_DAY: u64 = 253_402_300_799;
 /// Longer than any folder's whole path. Every login in it gets a copy.
 const LONGEST_PATH: usize = 1000;
 
+/// Where a maFile's code is from.
+pub const MAFILE: &str = "a Steam maFile";
+
 const TOO_BIG: &str = "That file is too big to be a password export.";
 const DAMAGED: &str = "That file is damaged or cut short. Try exporting it again.";
 const UNKNOWN: &str = "That doesn't look like a password export. Export as CSV from the other app and try that file.";

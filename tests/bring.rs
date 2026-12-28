@@ -259,6 +259,20 @@ fn text_kept_by_hand() {
 }
 
 #[test]
+fn text_with_an_email_and_a_username() {
+    let text = |user: &str| format!("GitHub\n{user}Password: pw1\n");
+    for (user, username, notes) in [
+        ("Email: a@b.c\nUsername: sam\n", "sam", "Email: a@b.c"),
+        ("Username: sam\nE-mail = a@b.c\n", "sam", "Email: a@b.c"),
+        ("Email: a@b.c\nUsername:\n", "a@b.c", ""),
+        ("Username: sam\nLogin: joe\nid: sam\n", "sam", "Login: joe"),
+    ] {
+        let login = &from(&text(user)).unwrap().logins[0];
+        assert_eq!((login.username.as_str(), login.notes.as_str()), (username, notes), "{user}");
+    }
+}
+
+#[test]
 fn unclear_text_is_left_alone() {
     for text in [
         "Dear Sam,\nthe password is on the fridge.\n",

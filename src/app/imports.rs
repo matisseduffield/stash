@@ -187,8 +187,8 @@ fn read(mut source: Source, mut bytes: Zeroizing<Vec<u8>>, password: Option<Zero
     let database = bytes.starts_with(&[0x03, 0xd9, 0xa2, 0x9a]);
     match bring::read(&source.name, &bytes, password.as_ref().map(|p| p.as_str()), key.as_ref().map(|k| k.as_slice())) {
         Ok(found) => {
-            // Someone may keep their KeePass file itself in a zip.
-            let original = database || (found.source == "KeePass" && bytes.starts_with(b"PK"));
+            // Someone may keep their KeePass file itself in a zip. And a maFile holds the only recovery code there is.
+            let original = database || (found.source == "KeePass" && bytes.starts_with(b"PK")) || found.source == bring::MAFILE;
             Answer::Found(Haul { found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), original }, source)
         }
         Err(Trouble::NeedsPassword) | Err(Trouble::WrongPassword) => {
@@ -779,12 +779,7 @@ impl App {
         }).collect();
         let saved = self.edit(|contents, open| {
             for code in codes {
-                // A counter that has moved on since is still the same code.
-                let counts = |a: &Account| matches!(a.kind, Kind::Counter { .. });
-                match contents.accounts.iter_mut().find(|a| counts(a) && counts(&code) && a.secret == code.secret && a.algorithm == code.algorithm && a.digits == code.digits) {
-                    Some(old) => old.kind = code.kind,
-                    None => contents.accounts.push(code),
-                }
+                put(&mut contents.accounts, code);
             }
             for (code, login) in links.into_iter().chain(joined) {
                 contents.links.entry(code).or_insert(login);

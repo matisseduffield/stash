@@ -107,7 +107,30 @@ fn home() -> Option<PathBuf> {
 
 fn usual_folders() -> Vec<PathBuf> {
     let Some(home) = home() else { return Vec::new() };
-    ["Downloads", "Documents", "Desktop", "OneDrive/Documents", "OneDrive/Desktop"].iter().map(|name| home.join(name)).collect()
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut out: Vec<PathBuf> = ["Downloads", "Documents", "Desktop", "OneDrive/Documents", "OneDrive/Desktop"].iter().map(|name| home.join(name)).collect();
+    #[cfg(windows)]
+    if std::env::var_os("STORE_HOME").is_none() {
+        for folder in moved() {
+            if !out.contains(&folder) {
+                out.push(folder);
+            }
+        }
+    }
+    out
+}
+
+/// Documents and the desktop as Windows has them: OneDrive, or the person, may have put them somewhere else.
+#[cfg(windows)]
+fn moved() -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::UI::Shell::{CSIDL_DESKTOPDIRECTORY, CSIDL_FLAG_DONT_VERIFY, CSIDL_PERSONAL, SHGFP_TYPE_CURRENT, SHGetFolderPathW};
+    [CSIDL_PERSONAL, CSIDL_DESKTOPDIRECTORY].into_iter().filter_map(|which| {
+        let mut path = [0u16; 260];
+        let found = unsafe { SHGetFolderPathW(std::ptr::null_mut(), (which | CSIDL_FLAG_DONT_VERIFY) as i32, std::ptr::null_mut(), SHGFP_TYPE_CURRENT as u32, path.as_mut_ptr()) } >= 0;
+        let long = path.iter().position(|letter| *letter == 0)?;
+        (found && long > 0).then(|| std::ffi::OsString::from_wide(&path[..long]).into())
+    }).collect()
 }
 
 fn newest(mut folders: Vec<PathBuf>, depth: usize, wanted: impl Fn(&str) -> bool) -> Option<PathBuf> {
@@ -175,6 +198,24 @@ mod tests {
         let config = "<Configuration><LastUsedFile>\n<Path>..\\..\\Users\\me\\R&amp;D.kdbx</Path></LastUsedFile></Configuration>";
         assert_eq!(last_used(config).as_deref(), Some("..\\..\\Users\\me\\R&D.kdbx"));
         assert_eq!(last_used("<LastUsedFile><Path /></LastUsedFile>"), None);
+    }
+
+    /// It's only somewhere else where someone has moved it.
+    #[cfg(windows)]
+    #[test]
+    fn looks_where_windows_has_documents_and_the_desktop() {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let there: Vec<PathBuf> = ["Personal", "Desktop"].iter().map(|name| {
+            let (mut text, mut size) = ([0u16; 1024], 2048);
+            let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders");
+            // As it's written with names in it, such as %USERPROFILE%, those are filled in.
+            let asked = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut size) };
+            assert_eq!(asked, 0, "{name}");
+            String::from_utf16_lossy(&text[..size as usize / 2 - 1]).into()
+        }).collect();
+        assert_eq!(moved(), there);
+        assert!(there.iter().all(|folder| usual_folders().contains(folder)));
     }
 
     #[test]

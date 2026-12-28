@@ -61,6 +61,8 @@ pub const WIDTH: f32 = 304.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 52.0;
+/// How tall the popup's list is at most without its rows: the search box, the filters, two groups, and a line about something else.
+const BESIDE_ROWS: f32 = 190.0;
 /// How far the wheel has to turn to move the list by a row.
 const PER_ROW: f32 = 20.0;
 const ICON: f32 = 26.0;
@@ -385,6 +387,8 @@ pub struct App {
     glide: Option<popup::Glide>,
     /// How tall the popup is with everything in it, which a filter doesn't change: its button has to stay under the mouse.
     held: f32,
+    /// How high the popup can be on its screen, in the screen's own dots, as it was when it opened. Nothing if that isn't known.
+    free: Option<i32>,
 
     page: Page,
     trail: Vec<Stop>,
@@ -529,6 +533,7 @@ impl App {
             places: Vec::new(),
             glide: None,
             held: 0.0,
+            free: platform::free(),
             page: Page::Setup,
             trail: Vec::new(),
             moved: false,
@@ -988,18 +993,7 @@ impl App {
             self.code_for_draft(texts);
             return;
         }
-        let mut found = Vec::new();
-        let (mut parts, mut skipped, mut problem) = (Vec::new(), Vec::new(), None);
-        for text in texts {
-            match otp::import_text(text) {
-                Ok(mut import) => {
-                    found.append(&mut import.accounts);
-                    skipped.append(&mut import.skipped);
-                    parts.append(&mut import.parts);
-                }
-                Err(why) => problem = Some(why),
-            }
-        }
+        let (otp::Import { accounts: mut found, parts, skipped }, problem) = gather(texts);
         if found.is_empty() {
             self.complain(problem.unwrap_or_else(|| "No accounts were found there.".into()));
             return;
@@ -1261,9 +1255,11 @@ impl App {
 
     /// How many rows are in view.
     fn room(&self) -> usize {
-        let first = self.settings.first_look.clamp(1, 12);
+        let wanted = self.settings.first_look.clamp(1, 12);
         // The same while something is typed, or the popup would jump with the first letter.
-        first
+        let Some(free) = self.free else { return wanted };
+        let fit = (free as f32 / self.ctx.pixels_per_point() - BESIDE_ROWS) / ROW;
+        wanted.min(fit.max(1.0) as usize)
     }
 
     // ------------------------------------------------------------ what happens around the popup
@@ -1291,6 +1287,8 @@ impl App {
                                 self.waiting_import = Some(step);
                                 self.cut_short = Some("Your import is still waiting in the settings.");
                             }
+                            // This one has been opened, and what's in it isn't kept in the open.
+                            Page::Import(step) if step.unfinished() => self.cut_short = Some("The import wasn't finished, so nothing was added."),
                             mut page => {
                                 if let Page::Entry(draft) = &mut page {
                                     draft.put_aside();
@@ -1301,6 +1299,10 @@ impl App {
                         self.go(Page::List);
                     }
                     (self.opened, self.had_focus) = (Instant::now(), false);
+                    let free = platform::free();
+                    if free != self.free {
+                        (self.free, self.held) = (free, 0.0);
+                    }
                     self.settle();
                     (self.tab, self.glide) = (self.settings.opens_on, None);
                     self.last_touch = self.idle_check();
@@ -1336,7 +1338,7 @@ impl App {
                 Event::Beside => self.leave(),
                 // Nothing that isn't saved is lost to it.
                 Event::Quit => {
-                    let unsaved = self.unfinished.is_some() || self.waiting_import.is_some() || self.changed(&self.page);
+                    let unsaved = self.unfinished.is_some() || self.waiting_import.is_some() || self.changed(&self.page) || matches!(&self.page, Page::Import(step) if step.unfinished());
                     if !unsaved {
                         self.lock_up(!self.remember);
                         self.quitting = true;
@@ -1421,15 +1423,7 @@ impl App {
         if self.lock.is_none() {
             return;
         }
-        for file in dropped {
-            if self.unsaved() {
-                break;
-            }
-            match file.bytes() {
-                Ok(bytes) => self.import_bytes(ctx, file_name(file.path()), bytes.to_vec(), Some(file.path().to_owned()).filter(|p| p.is_file())),
-                Err(why) => self.complain(format!("That file couldn't be opened: {why}")),
-            }
-        }
+        self.take_dropped(ctx, &dropped);
         // A setup link or picture can be pasted from anywhere; other text goes to the focused box.
         let pasted = ctx.input_mut(|i| {
             let is_ours = |e: &egui::Event| match e {
@@ -1464,6 +1458,23 @@ impl App {
                 Ok(texts) => self.import(&texts),
                 Err(why) => self.complain(why),
             }
+        }
+    }
+}
+
+impl App {
+    /// Each file has pages of its own to go through, so of several only the first is opened, and that's said.
+    fn take_dropped(&mut self, ctx: &egui::Context, files: &[egui::DroppedFileHandle]) {
+        let Some(file) = files.first() else { return };
+        if self.unsaved() {
+            return;
+        }
+        match file.bytes() {
+            Ok(bytes) => self.import_bytes(ctx, file_name(file.path()), bytes.to_vec(), Some(file.path().to_owned()).filter(|p| p.is_file())),
+            Err(why) => return self.complain(format!("That file couldn't be opened: {why}")),
+        }
+        if files.len() > 1 && matches!(self.page, Page::Import(_)) {
+            self.complain("Only the first of those files was opened. Drop the others one at a time.");
         }
     }
 }
@@ -2076,8 +2087,10 @@ impl App {
         }
         ui.add_space(1.0);
         if unlocking {
-            self.unlock_box(ui);
-            self.hold(ui, start);
+            // Once that's open the list comes, and until it's drawn nobody knows how tall that is.
+            if !self.unlock_box(ui) || self.held > 0.0 {
+                self.hold(ui, start);
+            }
             return;
         }
 
@@ -2472,6 +2485,27 @@ fn look() -> &'static Look {
 #[cfg(not(test))]
 fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+/// What these texts hold together, and what was wrong with one that holds nothing. A screen can show other QR codes beside the one
+/// that's meant, or the same one twice.
+fn gather(texts: &[String]) -> (otp::Import, Option<String>) {
+    let (mut all, mut problem) = (otp::Import::default(), None);
+    for text in texts {
+        match otp::import_text(text) {
+            Ok(import) => {
+                for account in import.accounts {
+                    if !all.accounts.contains(&account) {
+                        all.accounts.push(account);
+                    }
+                }
+                all.skipped.extend(import.skipped);
+                all.parts.extend(import.parts);
+            }
+            Err(why) => problem = Some(why),
+        }
+    }
+    (all, problem)
 }
 
 /// Adds a code, unless it's here. A counter that has moved on since is still the same code.

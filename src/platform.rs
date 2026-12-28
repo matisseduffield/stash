@@ -425,6 +425,12 @@ mod windows {
         Screen::at(x, y, ROOM)
     }
 
+    /// How high the popup can be there without covering the bar.
+    pub fn free() -> Option<i32> {
+        let screen = here();
+        Some(screen.free(&screen.aim(None, anchor()))).filter(|free| *free > 0)
+    }
+
     /// The popup. The handle may cross threads.
     #[derive(Clone, Copy)]
     pub struct Window(isize);
@@ -1388,13 +1394,9 @@ mod windows {
         result == 0 && state[0] & 1 == 1
     }
 
-    fn run_command() -> Result<String, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        Ok(format!("\"{}\"{QUIETLY}", exe.display()))
-    }
-
     fn write_run_entry() -> Result<(), String> {
-        let command = wide(&run_command()?);
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let command = wide(&format!("\"{}\"{QUIETLY}", exe.display()));
         let (key, name, size) = (wide(RUN), wide(NAME), (command.len() * 2) as u32);
         let result = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), size) };
         if result == 0 { Ok(()) } else { Err(format!("Windows refused the change (error {result}).")) }
@@ -1406,8 +1408,15 @@ mod windows {
 
     /// True only if Windows really will start this copy of the program.
     pub fn starts_with_windows() -> bool {
-        let ours = run_command().unwrap_or_default();
-        run_entry(NAME).is_some_and(|entry| entry.eq_ignore_ascii_case(&ours)) && !switched_off(NAME)
+        run_entry(NAME).is_some_and(|entry| std::env::current_exe().is_ok_and(|exe| starts(&entry, &exe))) && !switched_off(NAME)
+    }
+
+    /// Whether that's what the entry starts. Started by hand, a program is told its path as it was asked for: a short name, or a way
+    /// round through a link, is still the same file.
+    fn starts(entry: &str, exe: &Path) -> bool {
+        let Some(theirs) = entry.strip_suffix(QUIETLY).map(|path| path.trim_matches('"')) else { return false };
+        let real = |path: &Path| std::fs::canonicalize(path).ok();
+        exe.to_str().is_some_and(|ours| ours.eq_ignore_ascii_case(theirs)) || real(exe).is_some_and(|ours| real(Path::new(theirs)) == Some(ours))
     }
 
     pub fn set_starts_with_windows(on: bool) -> Result<(), String> {
@@ -1478,6 +1487,23 @@ mod windows {
                 std::thread::sleep(Duration::from_millis(20));
                 what()
             })
+        }
+
+        #[test]
+        fn it_starts_with_windows_however_it_was_started_by_hand() {
+            let exe = std::env::current_exe().unwrap();
+            let entry = |path: &Path| format!("\"{}\" --minimized", path.display());
+            assert!(starts(&entry(&exe), &exe));
+            assert!(starts(&entry(&exe).to_uppercase().replace("--MINIMIZED", "--minimized"), &exe));
+            let folder = exe.parent().unwrap();
+            let round = folder.join("..").join(folder.file_name().unwrap()).join(exe.file_name().unwrap());
+            assert!(round.exists() && starts(&entry(&exe), &round), "it's the same file");
+            // Another copy, one that's gone, and something that isn't ours.
+            let copy = std::env::temp_dir().join(format!("stash copy {}.exe", std::process::id()));
+            std::fs::write(&copy, "a copy").unwrap();
+            assert!(!starts(&entry(&copy), &exe));
+            std::fs::remove_file(&copy).unwrap();
+            assert!(!starts(&entry(&copy), &exe) && !starts("", &exe) && !starts(&exe.display().to_string(), &exe));
         }
 
         #[test]
@@ -1719,6 +1745,11 @@ mod elsewhere {
     thread_local! {
         /// As if another program had this one.
         pub static TAKEN: Cell<Option<Shortcut>> = const { Cell::new(None) };
+        /// How high the popup can be.
+        pub static FREE: Cell<Option<i32>> = const { Cell::new(None) };
+    }
+    pub fn free() -> Option<i32> {
+        FREE.get()
     }
     pub fn shortcut_works() -> bool {
         true

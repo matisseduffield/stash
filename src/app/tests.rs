@@ -15,8 +15,12 @@ pub struct Screen {
     texts: Vec<(String, Rect)>,
     parts: Vec<(String, Rect)>,
     focused: bool,
+    /// Files that are dropped on the next frame.
+    dropped: Vec<egui::DroppedFileHandle>,
     /// How long it could be left alone for.
     delay: Duration,
+    /// How much of the screen the bar leaves for the settings.
+    pub high: f32,
 }
 
 fn login(title: &str, user: &str, password: &str) -> Login {
@@ -56,7 +60,7 @@ impl Screen {
         app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, removed: Vec::new() }), lock);
         app.go(Page::List);
         app.save().unwrap();
-        let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, delay: Duration::MAX };
+        let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, dropped: Vec::new(), delay: Duration::MAX, high: f32::INFINITY };
         screen.wait(2);
         screen
     }
@@ -70,7 +74,7 @@ impl Screen {
 
     fn frame(&mut self, events: Vec<E>) {
         self.time += 1.0 / 60.0;
-        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size())), time: Some(self.time), events, focused: self.focused, ..Default::default() };
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size())), time: Some(self.time), events, focused: self.focused, dropped_files: std::mem::take(&mut self.dropped), ..Default::default() };
         input.viewports.entry(input.viewport_id).or_default().focused = Some(self.focused);
         self.app.hold_still(&mut input);
         self.app.take_events();
@@ -93,7 +97,7 @@ impl Screen {
     }
 
     pub fn size(&self) -> Vec2 {
-        if self.app.in_settings { settings::SIZE } else { vec2(WIDTH, 620.0) }
+        if self.app.in_settings { settings::SIZE.min(vec2(settings::SIZE.x, self.high)) } else { vec2(WIDTH, 620.0) }
     }
 
     /// Turns the wheel over the middle of the page.
@@ -1207,6 +1211,31 @@ fn looking_something_up() {
 }
 
 #[test]
+fn the_settings_fit_on_a_low_screen() {
+    // 1366 x 768 at 125%, and 1920 x 1080 at 200%.
+    for high in [566.0, 492.0] {
+        let mut s = made_up();
+        (s.app.settings.advanced, s.high) = (true, high);
+        for section in [Section::Passwords, Section::Codes, Section::Groups, Section::General, Section::Popup, Section::Security, Section::Import, Section::About] {
+            s.settings(section);
+            s.wait(2);
+            let room = Rect::from_min_size(pos2(0.0, 0.0), s.size());
+            for name in ["About", "Quit"] {
+                assert!(s.texts.iter().any(|(text, rect)| text == name && room.shrink(8.0).contains_rect(*rect)), "{name}, {high} high");
+            }
+            // What a page has at its foot stays put. The rest scrolls.
+            s.app.complain("A message");
+            s.wait(2);
+            assert!(s.texts.iter().any(|(text, rect)| text == "A message" && room.contains_rect(*rect)), "{high} high");
+            if let Ok(folder) = std::env::var("LOW") {
+                s.paper.draw(&s.ctx, s.size(), 1.0, Color32::BLACK).save(format!("{folder}/{high} {}.png", section as u8)).unwrap();
+            }
+            s.app.note = None;
+        }
+    }
+}
+
+#[test]
 fn the_settings_rest_too() {
     let mut s = mixed();
     s.app.settings.still = false;
@@ -1252,6 +1281,206 @@ fn the_same_key_again_puts_it_right() {
     assert_eq!((s.app.contents.accounts.len(), s.app.contents.accounts[0].digits, s.app.contents.accounts[0].kind), (1, 8, other.kind));
     s.app.add(vec![other], None, Vec::new());
     assert_eq!(s.note(), "GitHub is already here.");
+}
+
+#[test]
+fn an_import_never_puts_a_code_here_twice() {
+    let mut s = Screen::with(github(), vec![code("Bank", "sam", KEYS[0]), counter(7)], Vec::new());
+    let path = s.app.folder.join("codes.txt");
+    let link = |rest: &str| format!("otpauth://{rest}&issuer=Bank\n");
+    std::fs::write(&path, [link(&format!("totp/Bank:sam?secret={}&digits=8", KEYS[0])), link(&format!("hotp/Bank:sam?secret={}&counter=9&digits=8", KEYS[1]))].concat()).unwrap();
+    s.app.in_settings = true;
+    s.app.import_now(&path, "").unwrap();
+    let now: Vec<_> = s.app.contents.accounts.iter().map(|a| (a.digits, a.kind)).collect();
+    assert_eq!(now, [(8, Kind::Time { period: 30 }), (8, Kind::Counter { next: 9 })]);
+}
+
+/// Google Authenticator, for one, doesn't write down that a code changes every minute.
+#[test]
+fn an_import_from_an_app_that_leaves_things_out_undoes_nothing() {
+    let mut right = code("Bank", "sam", KEYS[0]);
+    (right.digits, right.kind) = (8, Kind::Time { period: 60 });
+    let mut s = Screen::with(github(), vec![right.clone()], Vec::new());
+    let path = s.app.folder.join("codes.txt");
+    std::fs::write(&path, format!("otpauth://totp/Bank:sam?secret={}&issuer=Bank\notpauth://totp/New:sam?secret={}&issuer=New", KEYS[0], KEYS[1])).unwrap();
+    s.app.in_settings = true;
+    s.app.import_now(&path, "").unwrap();
+    assert_eq!(s.app.contents.accounts.len(), 2);
+    assert!(s.app.contents.accounts[0] == right);
+}
+
+#[test]
+fn another_qr_code_on_the_screen_doesnt_matter() {
+    let ours = format!("otpauth://totp/GitHub:sam?secret={}&issuer=GitHub", KEYS[0]);
+    let screen = ["https://example.com/get-the-app".to_owned(), ours.clone(), ours];
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Passwords);
+    s.click("Edit");
+    s.app.import(&screen[..1]);
+    assert_eq!(s.note(), "That isn't a two-factor setup code.");
+    s.app.note = None;
+    s.app.import(&screen);
+    assert_eq!(s.note(), "");
+    let Page::Entry(draft) = &s.app.page else { panic!() };
+    assert!(draft.changed());
+
+    // Nor on the page for a login's code, where it's still for that login.
+    let mut s = Screen::with(vec![login("Work", "sam@work.com", "x")], Vec::new(), Vec::new());
+    s.settings(Section::Codes);
+    let id = s.app.logins()[0].id.clone();
+    s.app.new_code(Some(id.clone()));
+    s.app.import(&screen);
+    assert_eq!(s.app.contents.links.values().collect::<Vec<_>>(), [&Some(id)]);
+}
+
+#[test]
+fn a_mafile_is_never_offered_for_deletion() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    let (mafile, links) = (s.app.folder.join("7656119.maFile"), s.app.folder.join("codes.txt"));
+    std::fs::write(&mafile, r#"{"shared_secret":"MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=","account_name":"sam","revocation_code":"R12345"}"#).unwrap();
+    std::fs::write(&links, format!("otpauth://totp/Bank:sam?secret={}&issuer=Bank", KEYS[0])).unwrap();
+    for (path, offered) in [(mafile, false), (links, true)] {
+        s.settings(Section::Import);
+        s.app.import_file(&s.ctx.clone(), path);
+        for _ in 0..300 {
+            std::thread::sleep(Duration::from_millis(10));
+            s.wait(1);
+            if s.sees("Add 1 code") {
+                break;
+            }
+        }
+        s.click("Add 1 code");
+        s.wait(3);
+        assert_eq!(s.sees("Delete the file"), offered, "{:?}", s.texts);
+    }
+}
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn of_several_files_dropped_at_once_the_first_is_opened_and_that_is_said() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Import);
+    let files: Vec<egui::DroppedFileHandle> = ["ann", "bob", "cat"].iter().zip(KEYS.iter().chain(&["JBSWY3DPEHPK3PXP"])).map(|(name, key)| {
+        let path = s.app.folder.join(format!("{name}.txt"));
+        std::fs::write(&path, format!("otpauth://totp/{name}:sam?secret={key}&issuer={name}")).unwrap();
+        std::sync::Arc::new(Dropped(path)) as _
+    }).collect();
+    for (many, said) in [(3, "Only the first of those files was opened. Drop the others one at a time."), (1, "")] {
+        s.dropped = files[..many].to_vec();
+        for _ in 0..200 {
+            s.wait(1);
+            if s.sees("Add 1 code") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(s.note(), said);
+        assert!(matches!(&s.app.page, Page::Import(step) if step.unfinished()));
+    }
+    s.click("Add 1 code");
+    assert_eq!(s.app.contents.accounts[0].issuer, "ann");
+}
+
+#[test]
+fn an_import_being_looked_through_isnt_dropped_in_silence() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Import);
+    let path = s.app.folder.join("chrome.csv");
+    std::fs::write(&path, "name,url,username,password,note\nexample,https://example.com,sam,pw,\n").unwrap();
+    s.app.import_file(&s.ctx.clone(), path);
+    for _ in 0..200 {
+        s.wait(1);
+        if s.sees("Add 1 password") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Asked to stop, for a new version for example, it stays.
+    s.event(Event::Quit);
+    assert!(!s.app.quitting && s.sees("Add 1 password"));
+    s.event(Event::Opened);
+    assert_eq!(s.note(), "The import wasn't finished, so nothing was added.");
+    s.event(Event::Quit);
+    assert!(s.app.quitting);
+}
+
+#[test]
+fn a_login_being_changed_leaves_groups_alone_that_were_changed_in_the_popup() {
+    let mut s = Screen::with(github(), Vec::new(), vec![group("A", &[]), group("B", &[]), group("C", &["id GitHub sam"])]);
+    s.settings(Section::Passwords);
+    s.click("Edit");
+    s.fill("Username", "2");
+    let Page::Entry(draft) = &mut s.app.page else { panic!() };
+    draft.fill("GitHub", "sam2", "x", &[1]);
+    s.event(Event::Opened);
+    s.app.go(Page::Groups(Box::new(s.app.rows[0].clone())));
+    s.wait(2);
+    s.click("A");
+    assert_eq!(s.groups(), [("A", 1), ("B", 0), ("C", 1)]);
+    s.settings(Section::Passwords);
+    s.click("Save");
+    assert_eq!(s.app.logins()[0].username, "sam2");
+    assert_eq!(s.groups(), [("A", 1), ("B", 1), ("C", 0)]);
+}
+
+#[test]
+fn on_a_small_screen_there_are_fewer_rows_and_all_of_it_is_in_view() {
+    let mut s = Screen::with(many(20), vec![code("GitHub", "sam", KEYS[0])], vec![group("Site one", &[]), group("Site two", &[])]);
+    s.app.settings.first_look = 8;
+    // What a bar leaves of 1080 dots at 175% and 150%, and of 768 at 125%, and more and less than any of them.
+    for (free, size, rows) in [(None, Size::Larger, 8), (Some(1400), Size::Larger, 8), (Some(560), Size::Larger, 4), (Some(646), Size::Larger, 5), (Some(557), Size::Large, 5), (Some(300), Size::Normal, 2), (Some(100), Size::Normal, 1)] {
+        platform::FREE.set(free);
+        s.app.settings.size = size;
+        // It opens with a filter on, which goes by how tall it was before.
+        s.app.settings.opens_on = Tab::Passwords;
+        s.event(Event::Opened);
+        assert_eq!(s.app.room(), rows, "{free:?}");
+        let fits = |s: &Screen| free.is_none_or(|free| free < 200 || s.app.size.y <= free as f32);
+        s.app.say("Something short.");
+        s.wait(2);
+        assert!(fits(&s), "{free:?}: {}", s.app.size.y);
+        s.app.note = None;
+        s.write("site");
+        assert!(fits(&s), "{free:?}: {}", s.app.size.y);
+        s.keys(&[Key::ArrowDown; 12]);
+        assert!(s.app.selected == 12 && s.app.selected < s.app.scrolled + rows);
+        s.app.leave();
+    }
+    platform::FREE.set(None);
+}
+
+#[test]
+fn unlocked_where_it_opened_it_is_as_high_as_ever() {
+    let mut s = Screen::with(many(8), Vec::new(), Vec::new());
+    s.app.settings.opens_on = Tab::Passwords;
+    s.event(Event::Opened);
+    let open = s.app.size.y;
+    s.app.remember = true;
+    // As after a start, when nobody has seen the list yet, and then once they have.
+    for held in [0.0, open] {
+        s.app.leave();
+        s.app.lock_up(false);
+        s.app.held = held.min(s.app.held);
+        s.event(Event::Opened);
+        assert!(s.app.unlocking());
+        s.write("correct horse");
+        s.keys(&[Key::Enter]);
+        s.wait(5);
+        assert!(!s.app.unlocking());
+        assert_eq!(s.app.size.y, open);
+    }
 }
 
 #[test]

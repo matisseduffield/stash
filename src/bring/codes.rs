@@ -127,7 +127,7 @@ impl Parts<'_> {
 
 /// A maFile, in which Steam Desktop Authenticator and others keep one account.
 pub fn steam(json: &Value) -> Result<Found, Trouble> {
-    let mut bag = Bag::new("a Steam maFile");
+    let mut bag = Bag::new(super::MAFILE);
     match Account::typed("Steam", text(&json["account_name"]), text(&json["shared_secret"])) {
         Ok(code) => bag.found.codes.push(code),
         Err(_) => return unreadable(DAMAGED),

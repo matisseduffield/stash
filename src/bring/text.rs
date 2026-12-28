@@ -78,9 +78,14 @@ enum Label {
     Notes,
 }
 
-fn label(line: &str) -> Option<(Label, &str)> {
+/// What a line calls what's in it, and the rest of the line.
+fn parted(line: &str) -> Option<(String, &str)> {
     let at = line.find([':', '='])?;
-    let name = line[..at].trim().trim_start_matches(['-', '*', '•']).trim().to_lowercase();
+    Some((line[..at].trim().trim_start_matches(['-', '*', '•']).trim().to_lowercase(), &line[at + 1..]))
+}
+
+fn label(line: &str) -> Option<(Label, &str)> {
+    let (name, value) = parted(line)?;
     let label = match name.as_str() {
         "title" | "name" | "account" | "service" | "app" => Label::Title,
         "site" | "website" | "url" | "web site" | "web" | "link" | "address" | "domain" => Label::Url,
@@ -91,7 +96,7 @@ fn label(line: &str) -> Option<(Label, &str)> {
         _ => return None,
     };
     // A space either side was typed to make it readable, so it isn't part of a password.
-    Some((label, line[at + 1..].trim()))
+    Some((label, value.trim()))
 }
 
 /// "site: … / user: … / pass: …", one login after another.
@@ -124,12 +129,15 @@ fn labelled(text: &str) -> Option<Found> {
         }
         good += 1;
         let mut entry = Entry::default();
+        let mut emails = Vec::new();
         for (at, line) in block.iter().enumerate() {
             match label(line) {
                 Some((Label::Title, value)) if entry.title.is_empty() => entry.title = value.to_owned(),
                 Some((Label::Url, value)) if looks_like_address(value) => entry.web(value),
                 Some((Label::Url, value)) if entry.title.is_empty() => entry.title = value.to_owned(),
-                Some((Label::Username, value)) => entry.email(value),
+                Some((Label::Username, value)) if parted(line).is_some_and(|(name, _)| ["email", "e-mail", "mail"].contains(&name.as_str())) => emails.push(value),
+                Some((Label::Username, value)) if entry.username.is_empty() => entry.username = value.to_owned(),
+                Some((Label::Username, value)) if value.is_empty() || value == entry.username => {}
                 Some((Label::Password, value)) if entry.password.is_empty() => entry.password = Zeroizing::new(value.to_owned()),
                 Some((Label::Key, value)) => entry.key(value),
                 Some((Label::Notes, value)) => entry.note("", value),
@@ -139,6 +147,8 @@ fn labelled(text: &str) -> Option<Found> {
                 _ => entry.note("", line),
             }
         }
+        // Only now is it known whether there was a username to prefer over the email.
+        emails.into_iter().for_each(|email| entry.email(email));
         bag.add(entry);
     }
     // Most of it has to make sense, or it's a page of writing that happens to mention a password.

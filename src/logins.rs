@@ -2,7 +2,7 @@
 
 use crate::{
     bring,
-    otp::{Account, Kind},
+    otp::{Account, Algorithm, Kind},
     rows,
 };
 use serde::{Deserialize, Serialize};
@@ -257,11 +257,13 @@ pub fn compare(have: &[Login], codes: &[Account], found: &bring::Found) -> Compa
 
     for (i, code) in found.codes.iter().enumerate() {
         // A counter that's further along than the one here is worth having: the site only takes later codes.
+        // Many apps leave out that a code has 8 numbers or changes every minute. That's no reason to undo it here.
+        let plain = matches!(code.kind, Kind::Time { period: 30 }) && code.digits == 6 && code.algorithm == Algorithm::Sha1;
         let same = |a: &Account| {
-            a.secret == code.secret && a.algorithm == code.algorithm && a.digits == code.digits && match (a.kind, code.kind) {
+            a.secret == code.secret && (plain || a.algorithm == code.algorithm && a.digits == code.digits && match (a.kind, code.kind) {
                 (Kind::Counter { next: here }, Kind::Counter { next }) => next <= here,
                 (a, b) => a == b,
-            }
+            })
         };
         if codes.iter().any(same) || out.new_codes.iter().any(|&j| same(&found.codes[j])) {
             out.same_codes += 1;

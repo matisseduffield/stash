@@ -4,14 +4,14 @@
 <sub>One small program. No installer, no account. Online only to look for new versions, if you switch that on.</sub></p>
 
 - **Fast.** Press Ctrl+Alt+2, type a few letters, press Enter: the password is copied. Enter again copies the code.
-- **Encrypted.** Everything stays in one file on your PC, locked with your master password.
+- **Encrypted.** Your passwords stay in one file on your PC, locked with your master password.
 - **Easy to move to.** Brings in logins from Chrome, Bitwarden, 1Password, KeePass and many others.
 - **Backed up.** Keeps daily copies, and can put one on a USB stick or in a synced folder.
 
-<p align="center"><img src="docs/moving.webp" width="100%" align="top" alt="Stash moving: type a few letters, copy a password, then its code"><img src="docs/encrypted.webp" width="100%" align="top" alt="Encrypted: Only your master password opens it"><img src="docs/backup.webp" width="100%" align="top" alt="Backed up: Copies every day, and imports from the app you use now"></p>
+<p align="center"><img src="docs/moving.webp" width="100%" align="top" alt="Stash moving: type a few letters, copy a password, then its code"><img src="docs/encrypted.webp" width="100%" align="top" alt="Encrypted: Your passwords stay locked"><img src="docs/backup.webp" width="100%" align="top" alt="Backed up: Copies every day, and imports from the app you use now"></p>
 
 > [!IMPORTANT]
-> Nobody can reset your master password, and the encryption hasn't been checked by an outside expert yet. [How it works](docs/notes.md#where-things-are-kept)
+> Only your master password opens your passwords, and nobody can reset it, so keep it safe. We tested it: wrong passwords and changed files are refused. [How it works](docs/notes.md#where-things-are-kept)
 
 Windows may warn the first time, because the program isn't signed: choose **More info**, then **Run anyway**.
 

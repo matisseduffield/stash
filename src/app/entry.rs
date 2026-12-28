@@ -533,11 +533,7 @@ impl App {
 
     /// A setup link or a QR code that turned up while a login is being filled in is for that login.
     pub fn code_for_draft(&mut self, texts: &[String]) {
-        let found: Result<Vec<_>, String> = texts.iter().map(|text| otp::import_text(text)).collect();
-        let mut found: Vec<Account> = match found {
-            Ok(found) => found.into_iter().flat_map(|import| import.accounts).collect(),
-            Err(why) => return self.complain(why),
-        };
+        let (otp::Import { accounts: mut found, .. }, problem) = gather(texts);
         let Page::Entry(draft) = &mut self.page else { return };
         if draft.row.as_ref().is_some_and(|row| row.code.is_some()) {
             self.complain("This login already has a code. Remove that one first, under Codes.");
@@ -552,7 +548,8 @@ impl App {
             draft.key.zeroize();
             (draft.code, draft.warned) = (Some(account), false);
         } else {
-            self.complain(if found.is_empty() { "There's no code in that." } else { "There's more than one code in that. Add them under Codes." });
+            let none = || problem.unwrap_or_else(|| "There's no code in that.".into());
+            self.complain(if found.is_empty() { none() } else { "There's more than one code in that. Add them under Codes.".into() });
         }
     }
 
@@ -711,7 +708,8 @@ impl App {
             contents.groups.extend(made.iter().cloned());
             for (i, group) in contents.groups.iter_mut().enumerate() {
                 match row {
-                    Some(row) => group.set(row, groups.contains(&i)),
+                    // One that was left alone here may have been changed in the popup meanwhile.
+                    Some(row) => group.set(row, if groups.contains(&i) == draft.old_groups.contains(&i) { group.has(row) } else { groups.contains(&i) }),
                     None if groups.contains(&i) => drop(group.members.insert(id.clone())),
                     None => {}
                 }
