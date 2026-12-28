@@ -55,3 +55,5 @@ The checks never touch the clipboard, the registry or the copy that is in use.
 
 Logos: Dashboard Icons (Apache-2.0), SVG Logos and Simple Icons (CC0), and sites' own icons. They belong to their companies.
 Font: Inter (SIL Open Font License).
+
+In the moving picture on the page, the app's own code drew its windows, with made-up content. The desktop, pointer and captions were drawn around them, and some waits are shorter than in real life. It isn't a recording of a screen.
