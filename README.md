@@ -25,7 +25,7 @@ With Rust 1.95 or newer: `cargo build --release`. More in the [notes](docs/notes
 
 <br>
 
-<p align="center"><sub>More small apps for the taskbar</sub><br>
+<p align="center"><sub><a href="https://taskbar.cc">More small apps for the taskbar</a></sub><br>
 <a href="https://github.com/matisseduffield/charge"><img src="https://raw.githubusercontent.com/matisseduffield/charge/main/assets/icon.png" width="48" title="Charge" alt="Charge: battery levels"></a>
 <a href="https://github.com/matisseduffield/mixer"><img src="https://raw.githubusercontent.com/matisseduffield/mixer/main/assets/icon.png" width="48" title="Mixer" alt="Mixer: volume for each app"></a>
 <a href="https://github.com/matisseduffield/swap"><img src="https://raw.githubusercontent.com/matisseduffield/swap/main/assets/icon.png" width="48" title="Swap" alt="Swap: Steam accounts"></a>
