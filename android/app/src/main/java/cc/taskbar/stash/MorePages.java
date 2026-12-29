@@ -89,6 +89,7 @@ final class MakerPage extends Page {
         shown.setTypeface(Look.bold);
         shown.setGravity(Gravity.CENTER);
         Look.add(hero, shown, -1, 0);
+        Look.margins(Look.add(hero, Look.sign(app, Sign.AGAIN, 20, 0xFFCFC8FF), 22, 22), 0, 14, 0, 0);
         Look.press(hero, 20, this::again);
         hero.setContentDescription("Make another one");
         Look.margins(Look.add(in, hero, -1, 132), 0, 0, 0, 12);

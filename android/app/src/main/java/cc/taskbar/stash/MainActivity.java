@@ -161,7 +161,8 @@ public class MainActivity extends Activity {
         now.setElevation(Look.dp(8));
         Look.pad(now, 18, 12, 18, 12);
         FrameLayout.LayoutParams at = Look.at(0, 0, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        Look.margins(at, 24, 0, 24, 92);
+        // Above the tabs, or low enough to leave the lines of the other pages free.
+        Look.margins(at, 24, 0, 24, !pages.isEmpty() && pages.get(pages.size() - 1) instanceof ListPage ? 92 : 28);
         root.addView(now, at);
         now.setAlpha(0);
         now.setTranslationY(Look.dp(10));

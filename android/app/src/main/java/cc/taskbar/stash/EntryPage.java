@@ -192,7 +192,7 @@ final class EntryPage extends Page {
         if (changed > 0) {
             TextView when = Look.text(app, "Changed " + Look.ago(changed).toLowerCase(java.util.Locale.getDefault()), 13.5f, false, Look.FAINT);
             when.setGravity(Gravity.CENTER);
-            Look.margins(Look.add(in, when, -1, 0), 0, 4, 0, 0);
+            Look.margins(Look.add(in, when, -1, 0), 0, 4, 0, 16);
         }
     }
 

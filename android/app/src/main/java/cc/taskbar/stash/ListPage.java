@@ -134,9 +134,9 @@ final class ListPage extends Page {
         Look.add(all, strip, -1, 0);
         groups = new HorizontalScrollView(app);
         groups.setHorizontalScrollBarEnabled(false);
-        groups.setClipToPadding(false);
-        Look.pad(groups, 14, 2, 14, 8);
         chips = Look.row(app);
+        // On the row itself, or the last one would end at the edge.
+        Look.pad(chips, 14, 2, 14, 8);
         groups.addView(chips);
         Look.add(all, groups, -1, 0);
         FrameLayout middle = new FrameLayout(app);

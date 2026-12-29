@@ -727,6 +727,9 @@ public class PretendPhone {
     private final List<String> asked = java.util.Collections.synchronizedList(new ArrayList<>());
     private static final byte[] NEWER = "a made-up newer Stash".getBytes(StandardCharsets.UTF_8);
 
+    /** The one that's on the made-up phone, whatever is being built. */
+    private static final int MINE = 2;
+
     private void github(int code, String version, byte[] app, String sum) throws Exception {
         github = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         String text = "{\"code\": " + code + ", \"version\": \"" + version + "\", \"size\": " + NEWER.length + ", \"sha256\": \"" + sum + "\"}";
@@ -743,7 +746,7 @@ public class PretendPhone {
         Renew.place = at + "/android-v%s/Stash.apk";
         android.content.pm.PackageManager packages = RuntimeEnvironment.getApplication().getPackageManager();
         android.content.pm.PackageInfo here = shadowOf(packages).getInternalMutablePackageInfo("cc.taskbar.stash");
-        here.setLongVersionCode(2);
+        here.setLongVersionCode(MINE);
         here.signingInfo = signed("made-up key");
         there("made-up key", 99, "cc.taskbar.stash");
         shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED));
@@ -756,11 +759,6 @@ public class PretendPhone {
     }
 
     /** What Android would say about the app that was downloaded. */
-    /** Which one this is, as Android counts. */
-    private static int mine() throws Exception {
-        return (int) RuntimeEnvironment.getApplication().getPackageManager().getPackageInfo("cc.taskbar.stash", 0).getLongVersionCode();
-    }
-
     private static void there(String key, long code, String name) {
         android.content.pm.PackageInfo out = new android.content.pm.PackageInfo();
         out.packageName = name;
@@ -850,7 +848,7 @@ public class PretendPhone {
         Renew.turn(app, true, () -> {});
         renewed();
         assertFalse(newer().exists());
-        there("made-up key", mine(), "cc.taskbar.stash");
+        there("made-up key", MINE, "cc.taskbar.stash");
         Renew.turn(app, true, () -> {});
         renewed();
         assertFalse(newer().exists());
@@ -861,7 +859,7 @@ public class PretendPhone {
     }
 
     @Test public void the_newest_one_stays() throws Exception {
-        github(mine(), "0.0.9", NEWER, sum(NEWER));
+        github(MINE, "0.0.9", NEWER, sum(NEWER));
         unlock();
         Renew.turn(app, true, () -> {});
         renewed();

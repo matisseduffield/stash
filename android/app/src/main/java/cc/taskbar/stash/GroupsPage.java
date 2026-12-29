@@ -15,6 +15,7 @@ import org.json.JSONObject;
 /** All groups, or for one login the ones it's in. */
 final class GroupsPage extends Page {
     private final String of;
+    private boolean mine;
 
     /** `of` is the key of a login to put in groups, or null for the page in the settings. */
     GroupsPage(MainActivity app, String of) {
@@ -26,6 +27,7 @@ final class GroupsPage extends Page {
     static int colour(JSONArray rgb) { return 0xFF000000 | rgb.optInt(0) << 16 | rgb.optInt(1) << 8 | rgb.optInt(2); }
 
     @Override void again() {
+        if (mine) return;
         JSONArray[] all = {null};
         try {
             all[0] = of == null ? Core.ask("groups") : Core.ask("groups", "key", of);
@@ -58,7 +60,10 @@ final class GroupsPage extends Page {
             if (of == null) option(card, Sign.GROUPS, colour, name, "" + group.optInt("many"), go(), () -> app.go(new One(app, group, null)));
             else toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> app.tried(() -> {
                 Core.ask("member", "key", of, "name", name, "on", on);
+                // The switch has shown it already.
+                mine = true;
                 app.changed();
+                mine = false;
             }));
         }
         if (of == null) Look.margins(Look.add(in, Look.button(app, "Sort the rest for me", false, this::sort), -1, 52), 0, 2, 0, 0);

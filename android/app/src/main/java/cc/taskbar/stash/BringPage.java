@@ -123,6 +123,7 @@ final class BringPage extends Page {
                 group = now.optBoolean("own");
                 if (!now.optBoolean("locked")) wipe();
                 app.hideKeys();
+                app.quiet();
                 draw();
             });
         });
@@ -191,12 +192,12 @@ final class BringPage extends Page {
         if (fuller > 0) option(card, Sign.PLUS, Look.BLUE, "Get what they lack", "" + fuller, null, null);
         if (different > 0) toggle(card, Sign.AGAIN, Look.ORANGE, different == 1 ? "Replace 1 that differs" : "Replace " + different + " that differ", replace, on -> {
             replace = on;
-            draw();
+            turned();
         });
         JSONArray groups = found.optJSONArray("groups");
         if (groups != null && groups.length() > 0) toggle(card, Sign.GROUPS, Look.PURPLE, "Bring " + groups.length() + (groups.length() == 1 ? " group" : " groups"), group, on -> {
             group = on;
-            draw();
+            turned();
         });
         if (card.getChildCount() > 0) Look.margins(Look.add(in, card, -1, 0), 0, 0, 0, 12);
         if (different > 0) note(in, found.optJSONArray("names"), replace ? "The ones here now are kept as earlier passwords:" : "These have another password here, and keep it:");
@@ -207,6 +208,11 @@ final class BringPage extends Page {
         boolean some = passwords + codes + updated > 0 || group && fresh > 0;
         String add = passwords + codes > 0 ? "Add " + both(passwords, codes) : updated > 0 ? "Update " + both(updated, 0) : "Add " + fresh + (fresh == 1 ? " group" : " groups");
         Look.margins(Look.add(in, Look.button(app, some ? add : "Nothing new in it", some, some ? this::add : () -> app.close(this)), -1, 54), 0, 4, 0, 0);
+    }
+
+    /** What the button says goes along, once the switch is over. */
+    private void turned() {
+        app.main.postDelayed(() -> { if (isAttachedToWindow() && found != null) draw(); }, Look.QUICK);
     }
 
     private void note(LinearLayout in, JSONArray names, String before) {
