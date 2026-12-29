@@ -418,6 +418,29 @@ public class PretendPhone {
         assertTrue(sees("Discord, alexplays"));
     }
 
+    /** Nothing at the top is pushed off the screen, however large the letters are. */
+    private void reachable() throws Exception {
+        for (String tab : new String[] {"Codes tab", "Passwords tab"}) {
+            press(tab);
+            for (View view : all()) if (List.of("Settings", "Show a list with usernames", "Codes tab", "Passwords tab").contains(said(view))) {
+                Rect seen = new Rect();
+                assertTrue(said(view), view.getGlobalVisibleRect(seen));
+                assertTrue(said(view) + seen, seen.width() == view.getWidth() && seen.right <= app.getWindow().getDecorView().getWidth());
+            }
+            photo("44 largest letters, " + tab + " " + app.getResources().getConfiguration().screenWidthDp);
+        }
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void the_largest_letters_on_a_small_phone() throws Exception {
+        unlock();
+        reachable();
+    }
+
+    @Test @Config(sdk = 36, fontScale = 2) public void the_largest_letters() throws Exception {
+        unlock();
+        reachable();
+    }
+
     private void drag(float from, float to) throws Exception {
         View page = app.pages.get(0);
         long at = android.os.SystemClock.uptimeMillis();

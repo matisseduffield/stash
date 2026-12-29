@@ -97,7 +97,7 @@ final class ListPage extends Page {
                 return slip;
             }
             LinearLayout out = old instanceof LinearLayout row ? row : Look.row(app);
-            if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, 88, () -> new Card(app));
+            if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, (Look.sp(14.5f) + Look.sp(29)) / Look.density + 44.5f, () -> new Card(app));
             else if (line instanceof Tiles tiles) fill(out, tiles.items, tilesAcross, 10, 114, () -> new Tile(app));
             return out;
         }
@@ -168,7 +168,7 @@ final class ListPage extends Page {
         middle.addView(empty, place);
 
         View fade = new View(app);
-        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x0016181A, 0xE016181A}));
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x0016181A, Look.BACK}));
         middle.addView(fade, Look.at(-1, 76, Gravity.BOTTOM));
         glass = new Glass(app, list);
         Look.pad(glass, 17, 0, 1, 0);
@@ -270,8 +270,10 @@ final class ListPage extends Page {
         logins.setTextSize(25);
         float room = getWidth() - Look.dp(14 + 8 + 2 * 48), wide = codes.wide() + logins.wide(), edges = Look.dp(4 * 8);
         if (wide + edges <= room) return;
-        codes.setTextSize(25 * (room - edges) / wide);
-        logins.setTextSize(25 * (room - edges) / wide);
+        // In pixels, as Android doesn't make all letters larger by as much.
+        float size = codes.getTextSize() * (room - edges - 2) / wide;
+        codes.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
+        logins.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
     }
 
     /** A swipe to the side opens the other tab too. */
@@ -578,13 +580,13 @@ final class ListPage extends Page {
             logo.setBounds((int) edge, top, (int) edge + size, top + size);
             logo.draw(canvas);
             Look.ring(canvas, paint, getWidth() - Look.dp(33), getHeight() / 2f, Look.dp(11), item.row.optLong("period"), much);
-            float most = getWidth() - left - Look.dp(60);
-            if (much < 1) name(canvas, left, Look.dp(32), most, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
+            float most = getWidth() - left - Look.dp(60), first = Look.density * 17.5f + Look.sp(14.5f), second = first + Look.density * 4 + Look.sp(29);
+            if (much < 1) name(canvas, left, first, most, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
             if (much > 0) {
                 letters.setTypeface(Look.medium);
                 letters.setTextSize(Look.sp(14.5f));
                 letters.setColor(Look.mix(0x007FE0A2, 0xFF7FE0A2, much));
-                canvas.drawText("Copied", left, Look.dp(32), letters);
+                canvas.drawText("Copied", left, first, letters);
             }
             String code = Look.spaced(item.row.optString("code"));
             letters.setTypeface(Look.bold);
@@ -593,7 +595,7 @@ final class ListPage extends Page {
             letters.setLetterSpacing(.02f);
             float wide = letters.measureText(code);
             if (wide > most) letters.setTextSize(letters.getTextSize() * most / wide);
-            canvas.drawText(code, left, Look.dp(65), letters);
+            canvas.drawText(code, left, second, letters);
             letters.setLetterSpacing(0);
         }
     }

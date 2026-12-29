@@ -19,7 +19,7 @@ Coming from 0.2.0 or older? Download it once by hand and open it. Your passwords
 
 ## What it does
 
-- **Codes and passwords in their own tabs.** Press a code to copy it. Open a password to see or copy it.
+- **Codes and passwords side by side**, one press or swipe apart, with the search where your thumb is. Press a code to copy it. Open a password to see or copy it.
 - **Passwords as tiles or as a list** with the username under each name. One press changes it.
 - **Bring your passwords in** from a copy of Stash on your PC, or from Bitwarden, 1Password, Chrome, Brave, KeePass and others. You see what's in it before anything is added.
 - **Groups** with a colour, which you make yourself or have sorted for you.
