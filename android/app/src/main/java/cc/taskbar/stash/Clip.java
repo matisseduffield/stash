@@ -20,6 +20,8 @@ import android.os.PersistableBundle;
 /** Copies, and clears that again a little later. It's a service because Android puts apps to sleep moments after someone leaves them. */
 public final class Clip extends Service {
     private final Handler later = new Handler(Looper.getMainLooper());
+    /** Something is still to be cleared, so Stash can't be renewed just now. */
+    static boolean waits;
     private final Runnable clear = () -> {
         getSystemService(ClipboardManager.class).clearPrimaryClip();
         stopSelf();
@@ -34,6 +36,7 @@ public final class Clip extends Service {
         marks.putBoolean(Build.VERSION.SDK_INT >= 33 ? ClipDescription.EXTRA_IS_SENSITIVE : "android.content.extra.IS_SENSITIVE", true);
         clip.getDescription().setExtras(marks);
         context.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+        waits = true;
         context.startForegroundService(new Intent(context, Clip.class));
     }
 
@@ -55,6 +58,12 @@ public final class Clip extends Service {
 
     /** Android's own limit for this kind of service is far longer, but if it comes, better too early than never. */
     @Override public void onTimeout(int id) { clear.run(); }
+
+    @Override public void onDestroy() {
+        waits = false;
+        Renew.left(this);
+        super.onDestroy();
+    }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 }

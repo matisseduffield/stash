@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     void home() {
         only(new ListPage(this));
         step();
+        Renew.look(this);
     }
 
     /** The store was just opened. */
@@ -99,6 +100,11 @@ public class MainActivity extends Activity {
 
     void again() {
         if (Core.open()) for (Page page : new ArrayList<>(pages)) page.again();
+    }
+
+    /** Only the pages that show a new version. On the others something may be half typed. */
+    private void renewed() {
+        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof ListPage || page instanceof SettingsPage) page.again();
     }
 
     void only(Page page) {
@@ -197,7 +203,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        Renew.seen--;
         if (isChangingConfigurations()) return;
+        if (!away) Renew.left(this);
         left = Core.now();
         int after = away ? 120 : lockAfter(this);
         if (after == 0) lock(); else main.postDelayed(shut, after * 1000L);
@@ -205,6 +213,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        Renew.seen++;
         back = true;
         main.removeCallbacks(shut);
         // Android may have put the app to sleep before it could lock itself.
@@ -221,12 +230,18 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         here = true;
+        Renew.front = this;
+        Renew.changed = this::renewed;
         if (back && !pages.isEmpty() && pages.get(0) instanceof Door door) door.finger();
         back = false;
     }
 
     @Override protected void onPause() {
         here = false;
+        if (Renew.front == this) {
+            Renew.front = null;
+            Renew.changed = () -> {};
+        }
         super.onPause();
     }
 

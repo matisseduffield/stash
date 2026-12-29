@@ -51,4 +51,4 @@ jobs:
         # A draft: `update.txt` is signed where the key is and goes on it before anyone sees it, see docs/notes.md.
         run: |
           sha256sum out/Stash.exe
-          gh release create "$GITHUB_REF_NAME" out/Stash.exe out/THIRD-PARTY.txt --title "Stash ${GITHUB_REF_NAME#v}" --generate-notes --draft
+          gh release create "$GITHUB_REF_NAME" out/Stash.exe out/THIRD-PARTY.txt --title "Stash ${GITHUB_REF_NAME#v}" --generate-notes --notes-start-tag "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)" --draft

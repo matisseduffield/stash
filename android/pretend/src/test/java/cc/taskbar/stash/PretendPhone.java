@@ -51,6 +51,7 @@ public class PretendPhone {
         File folder = new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "stash");
         File[] files = folder.listFiles();
         if (files != null) for (File file : files) file.delete();
+        Look.settings(RuntimeEnvironment.getApplication()).edit().clear().putBoolean("renew", false).commit();
         // Android gives these to every app that asks, as it's put on.
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS, android.Manifest.permission.USE_BIOMETRIC, android.Manifest.permission.FOREGROUND_SERVICE);
     }
@@ -493,5 +494,195 @@ public class PretendPhone {
         rest();
         assertFalse("what the PC removed came back", sees("Steam"));
         assertTrue(sees("Netflix") && many > 0);
+    }
+
+    // ------------------------------------------------------------ a new version
+
+    /** A made-up GitHub on this PC. */
+    private com.sun.net.httpserver.HttpServer github;
+    private final List<String> asked = java.util.Collections.synchronizedList(new ArrayList<>());
+    private static final byte[] NEWER = "a made-up newer Stash".getBytes(StandardCharsets.UTF_8);
+
+    private void github(int code, String version, byte[] app, String sum) throws Exception {
+        github = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        String text = "{\"code\": " + code + ", \"version\": \"" + version + "\", \"size\": " + NEWER.length + ", \"sha256\": \"" + sum + "\"}";
+        github.createContext("/", ask -> {
+            asked.add(ask.getRequestURI().getPath() + " " + ask.getRequestHeaders().getFirst("User-Agent"));
+            byte[] out = ask.getRequestURI().getPath().endsWith(".json") ? text.getBytes(StandardCharsets.UTF_8) : app;
+            ask.sendResponseHeaders(200, out.length);
+            ask.getResponseBody().write(out);
+            ask.close();
+        });
+        github.start();
+        String at = "http://127.0.0.1:" + github.getAddress().getPort();
+        Renew.text = at + "/newest.json";
+        Renew.place = at + "/android-v%s/Stash.apk";
+        android.content.pm.PackageManager packages = RuntimeEnvironment.getApplication().getPackageManager();
+        android.content.pm.PackageInfo here = shadowOf(packages).getInternalMutablePackageInfo("cc.taskbar.stash");
+        here.setLongVersionCode(2);
+        here.signingInfo = signed("made-up key");
+        there("made-up key", 3, "cc.taskbar.stash");
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED));
+    }
+
+    private static android.content.pm.SigningInfo signed(String key) {
+        android.content.pm.SigningInfo out = org.robolectric.shadow.api.Shadow.newInstanceOf(android.content.pm.SigningInfo.class);
+        shadowOf(out).setSignatures(new android.content.pm.Signature[] {new android.content.pm.Signature(key.getBytes(StandardCharsets.UTF_8))});
+        return out;
+    }
+
+    /** What Android would say about the app that was downloaded. */
+    private static void there(String key, long code, String name) {
+        android.content.pm.PackageInfo out = new android.content.pm.PackageInfo();
+        out.packageName = name;
+        out.setLongVersionCode(code);
+        out.signingInfo = signed(key);
+        for (String file : new String[] {"new.part", "new.apk"}) shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).setPackageArchiveInfo(new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), file).getPath(), out);
+    }
+
+    private static String sum(byte[] of) throws Exception { return String.format("%064x", new java.math.BigInteger(1, java.security.MessageDigest.getInstance("SHA-256").digest(of))); }
+
+    private void renewed() throws Exception {
+        for (int i = 0; i < 6; i++) {
+            Renew.work.submit(() -> {}).get();
+            rest();
+        }
+    }
+
+    private static List<android.content.pm.PackageInstaller.SessionInfo> sessions() { return RuntimeEnvironment.getApplication().getPackageManager().getPackageInstaller().getMySessions(); }
+    private static File newer() { return new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "new.apk"); }
+
+    @After public void offline() {
+        if (github != null) github.stop(0);
+        newer().delete();
+    }
+
+    @Test public void nothing_is_asked_until_it_is_switched_on() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").commit();
+        unlock();
+        renewed();
+        photo("30 update by itself");
+        assertTrue(sees("Update by itself?") && asked.isEmpty());
+        press("Not now");
+        renewed();
+        assertFalse(sees("Update by itself?"));
+        assertTrue(asked.isEmpty());
+        press("Settings");
+        photo("31 settings with updates");
+        assertTrue(asked.isEmpty());
+    }
+
+    @Test public void a_new_version_goes_in_when_stash_is_left() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").commit();
+        unlock();
+        press("Turn on");
+        renewed();
+        assertEquals(List.of("/newest.json Stash", "/android-v0.1.2/Stash.apk Stash"), asked);
+        assertArrayEquals(NEWER, Files.readAllBytes(newer().toPath()));
+        // Not while it's in use, and not again the same day.
+        Renew.look(app);
+        renewed();
+        assertEquals(2, asked.size());
+        assertTrue(sessions().isEmpty());
+        // Not before a copied code is cleared.
+        Clip.waits = true;
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        renewed();
+        assertTrue(sessions().isEmpty());
+        Clip.waits = false;
+        Renew.left(app);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        renewed();
+        assertEquals(1, sessions().size());
+        assertEquals("cc.taskbar.stash", sessions().get(0).getAppPackageName());
+        phone.start().resume();
+    }
+
+    @Test public void one_that_is_not_right_is_thrown_away() throws Exception {
+        github(3, "0.1.2", "something else, longer or not".substring(0, NEWER.length).getBytes(StandardCharsets.UTF_8), sum(NEWER));
+        unlock();
+        Renew.turn(app, true, () -> app.say(Renew.how(app)));
+        renewed();
+        assertEquals(2, asked.size());
+        assertFalse(newer().exists());
+    }
+
+    @Test public void one_from_someone_else_is_thrown_away() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        unlock();
+        there("another key", 3, "cc.taskbar.stash");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(newer().exists());
+        there("made-up key", 3, "some.other.app");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(newer().exists());
+        there("made-up key", 2, "cc.taskbar.stash");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(newer().exists());
+        there("made-up key", 3, "cc.taskbar.stash");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertTrue(newer().exists());
+    }
+
+    @Test public void the_newest_one_stays() throws Exception {
+        github(2, "0.1.1", NEWER, sum(NEWER));
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertEquals(1, asked.size());
+        assertEquals("This is the newest one.", Renew.how(app));
+        assertFalse(newer().exists());
+    }
+
+    @Test public void on_mobile_data_it_waits_for_a_press() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        shadowOf(app == null ? RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class) : null).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_MOBILE, 0, true, android.net.NetworkInfo.State.CONNECTED));
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertEquals(1, asked.size());
+        assertTrue(sees("Stash 0.1.2") && sees("A new version is out"));
+        photo("32 a new version");
+        press("Update");
+        renewed();
+        assertEquals(1, sessions().size());
+        // Android wants to ask first, so from now on this one waits for a press.
+        app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, new Intent("made.up.QUESTION")));
+        renewed();
+        assertFalse(Renew.alone(app));
+        assertEquals("made.up.QUESTION", shadowOf(app).getNextStartedActivity().getAction());
+        assertTrue(sees("Ready to go in"));
+    }
+
+    @Test public void without_the_internet_nothing_breaks() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        github.stop(0);
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertEquals("GitHub can't be reached just now.", Renew.how(app));
+        assertTrue(Core.open());
+    }
+
+    @Test public void looking_for_a_new_version_leaves_what_is_typed() throws Exception {
+        github(3, "0.1.2", NEWER, sum(NEWER));
+        unlock();
+        Page[] drawn = {null};
+        int[] times = {0};
+        app.go(drawn[0] = new Page(app) {
+            @Override void again() { times[0]++; }
+        });
+        rest();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertEquals(2, asked.size());
+        assertEquals(0, times[0]);
     }
 }

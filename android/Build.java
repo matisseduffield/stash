@@ -1,4 +1,5 @@
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.*;
@@ -23,15 +24,15 @@ public class Build {
         Files.createDirectories(made.resolve("classes"));
 
         // The Rust part, the same as in Stash on the PC.
-        // Where the crates are on this computer has no business in the app.
-        String cargo = System.getenv().getOrDefault("CARGO_HOME", Path.of(System.getProperty("user.home"), ".cargo").toString());
         for (String kind : kinds) {
             String target = kind.equals("arm64") ? "aarch64-linux-android" : "x86_64-linux-android";
             Path bin = newest(sdk.resolve("ndk")).resolve("toolchains/llvm/prebuilt/" + (WINDOWS ? "windows-x86_64" : "linux-x86_64") + "/bin");
             String clang = bin.resolve(target + "30-clang" + (WINDOWS ? ".cmd" : "")).toString(), ar = bin.resolve("llvm-ar" + (WINDOWS ? ".exe" : "")).toString();
             String name = target.replace('-', '_');
             run(here.resolve("core"), Map.of("CARGO_TARGET_" + name.toUpperCase() + "_LINKER", clang, "CC_" + name, clang, "AR_" + name, ar,
-                "CARGO_ENCODED_RUSTFLAGS", String.join("" + (char) 31, "-C", "link-arg=-Wl,-z,max-page-size=16384", "--remap-path-prefix=" + cargo + "=cargo")), "cargo", "build", "--release", "--lib", "--locked", "--target", target);
+                "CARGO_ENCODED_RUSTFLAGS", String.join("\u001f", "-Clink-arg=-Wl,-z,max-page-size=16384",
+                // Otherwise the finished app says in which folder of whose PC it was made.
+                "--remap-path-prefix=" + System.getProperty("user.home") + "=home", "--remap-path-prefix=" + here + "=stash")), "cargo", "build", "--release", "--lib", "--locked", "--target", target);
             Path to = made.resolve("lib/" + (kind.equals("arm64") ? "arm64-v8a" : "x86_64"));
             Files.createDirectories(to);
             Files.copy(here.resolve("core/target/" + target + "/release/libstash.so"), to.resolve("libstash.so"));
@@ -52,6 +53,11 @@ public class Build {
         List<String> d8 = new ArrayList<>(List.of(home("java"), "-cp", tools.resolve("lib/d8.jar").toString(), "com.android.tools.r8.D8", "--release", "--min-api", "30", "--lib", jar.toString(), "--output", made.toString()));
         d8.addAll(files(made.resolve("classes"), ".class"));
         run(here, Map.of(), d8.toArray(String[]::new));
+
+        // Nobody's folders go along.
+        String mine = System.getProperty("user.home").replace('\\', '/');
+        for (String one : Stream.concat(files(made.resolve("lib"), ".so").stream(), files(made, ".dex").stream()).toList())
+            if (new String(Files.readAllBytes(Path.of(one)), StandardCharsets.ISO_8859_1).replace('\\', '/').contains(mine)) throw new IOException(one + " says where it was made");
 
         Path loose = made.resolve("loose.apk"), even = made.resolve("even.apk"), out = Path.of(ask.length > 4 ? ask[4] : made.resolve("Stash-" + VERSION + (kinds.size() == 1 ? "" : "-both") + ".apk").toString());
         try (ZipFile in = new ZipFile(made.resolve("bare.apk").toFile()); ZipOutputStream to = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(loose)))) {

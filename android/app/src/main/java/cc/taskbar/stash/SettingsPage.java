@@ -75,6 +75,14 @@ final class SettingsPage extends Page {
         option(third, Sign.SCAN, Look.GREEN, "Scan a code", null, go(), () -> app.go(new ScanPage(app, null)));
         option(third, Sign.BIN, Look.GREY, "Recently removed", bin == 0 ? "None" : "" + bin, bin == 0 ? null : go(), bin == 0 ? null : () -> app.go(new BinPage(app)));
 
+        LinearLayout fourth = card(in);
+        toggle(fourth, Sign.AGAIN, Look.BLUE, "Update by itself", Renew.on(app), on -> {
+            Renew.turn(app, on, () -> app.say(Renew.how(app)));
+            again();
+        });
+        String found = Renew.found(app);
+        if (found != null) option(fourth, Sign.DOWN, Look.GREEN, "Stash " + found, Renew.busy() ? "One moment" : "Update", Renew.busy() ? null : go(), Renew.busy() ? null : () -> Renew.now(app));
+
         TextView version = Look.text(app, "Stash " + version(), 13.5f, false, Look.FAINT);
         version.setGravity(Gravity.CENTER);
         Look.margins(Look.add(in, version, -1, 0), 0, 8, 0, 0);

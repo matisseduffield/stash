@@ -15,7 +15,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Reads the one file the PC and this phone share, joins it with what's here, and writes it back. Stash can't reach the internet itself: Google Drive's own app carries the file. */
+/** Reads the one file the PC and this phone share, joins it with what's here, and writes it back. Stash doesn't go online for it: Google Drive's own app carries the file. */
 final class InStep {
     static final ExecutorService work = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());

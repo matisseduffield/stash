@@ -41,6 +41,7 @@ final class ListPage extends Page {
     private final LinearLayout top, looking;
     private final Tab codes, logins;
     private final ImageView plus;
+    private final LinearLayout strip;
     /** The tab that's open, and how far down each one was. */
     private boolean onLogins;
     private final int[] first = new int[2], down = new int[2];
@@ -123,6 +124,9 @@ final class ListPage extends Page {
         bar.addView(looking, new FrameLayout.LayoutParams(-1, -1));
         Look.add(all, bar, -1, 66);
 
+        strip = Look.column(app);
+        Look.pad(strip, 14, 4, 14, 6);
+        Look.add(all, strip, -1, 0);
         FrameLayout middle = new FrameLayout(app);
         list = new ListView(app);
         list.setDivider(null);
@@ -252,8 +256,41 @@ final class ListPage extends Page {
         split(named(found[0]), onLogins ? tilesAcross : cardsAcross, !onLogins);
         adapter.notifyDataSetChanged();
         empty.removeAllViews();
+        renewed();
         list.setVisibility(lines.isEmpty() ? GONE : VISIBLE);
         if (lines.isEmpty()) nothing();
+    }
+
+    /** The question whether Stash may renew itself, once, and later the new version if it waits for a press. */
+    private void renewed() {
+        strip.removeAllViews();
+        String found = Renew.found(app);
+        boolean first = !Renew.asked(app) && !lines.isEmpty();
+        strip.setVisibility((first || found != null && !(Renew.ready(app) && Renew.alone(app))) && search.length() == 0 ? VISIBLE : GONE);
+        if (strip.getVisibility() == GONE) return;
+        LinearLayout card = Look.row(app);
+        card.setBackground(Look.round(Look.CARD, 18));
+        Look.pad(card, 14, 0, first ? 4 : 14, 0);
+        ImageView mark = Look.sign(app, Sign.AGAIN, 21, 0xFFFFFFFF);
+        mark.setBackground(Look.round(Look.BLUE, 11));
+        Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
+        LinearLayout words = Look.column(app);
+        Look.add(words, Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT), 0, 0);
+        Look.margins(Look.add(words, Look.text(app, first ? "Asks GitHub once a day" : Renew.busy() ? "One moment" : Renew.ready(app) ? "Ready to go in" : "A new version is out", 13, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
+        Look.fill(card, words);
+        TextView yes = Look.button(app, first ? "Turn on" : "Update", true, () -> {
+            if (first) Renew.turn(app, true, () -> app.say(Renew.how(app))); else Renew.now(app);
+            again();
+        });
+        yes.setTextSize(14.5f);
+        Look.pad(yes, 15, 0, 15, 0);
+        yes.setAlpha(Renew.busy() ? .5f : 1);
+        Look.add(card, yes, 0, 38);
+        if (first) Look.add(card, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 19, Look.QUIET, "Not now", () -> {
+            Renew.turn(app, false, null);
+            again();
+        }), 42, 48);
+        Look.add(strip, card, -1, 70);
     }
 
     private JSONArray rows(boolean logins) { return Core.rows(search.getText().toString(), logins ? "passwords" : "codes"); }

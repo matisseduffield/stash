@@ -8,14 +8,12 @@
 > [!NOTE]
 > This is an early version, so far only tested on a computer. Keep your passwords somewhere else as well for now.
 
-## Get it, with updates
+## Get it
 
-1. Install [Obtainium](https://github.com/ImranR98/Obtainium/releases/latest), a free app that keeps apps from GitHub up to date.
-2. On your phone, open **[Stash in Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522cc.taskbar.stash%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fmatisseduffield%252Fstash%2522%252C%2522author%2522%253A%2522matisseduffield%2522%252C%2522name%2522%253A%2522Stash%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Afalse%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522sortMethodChoice%255C%2522%253A%255C%2522date%255C%2522%252C%255C%2522filterReleaseTitlesByRegEx%255C%2522%253A%255C%2522%255EStash%2520for%2520Android%255C%2522%252C%255C%2522versionExtractionRegEx%255C%2522%253A%255C%2522android-v%2528%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%2529%255C%2522%252C%255C%2522matchGroupToUse%255C%2522%253A%255C%25221%255C%2522%252C%255C%2522versionDetection%255C%2522%253Atrue%257D%2522%257D)**, add it and install it.
+1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.1.1/Stash.apk)** and open it. Android asks once whether your browser may install apps.
+2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer. The first time Android may ask you.
 
-New versions then come by themselves on Android 12 and newer. Stash never goes online itself: Android doesn't let it, because it doesn't ask to.
-
-Or get `Stash.apk` once from the [releases](https://github.com/matisseduffield/stash/releases) named "Stash for Android". That one doesn't update by itself.
+Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
 
 ## What it does
 
@@ -33,8 +31,11 @@ With a JDK, Rust with the target `aarch64-linux-android`, and Android's SDK with
 - `pretend/` runs the real app on Android's own code without a phone, and takes pictures: `gradle -p pretend test`
 - `trial/` has made-up accounts for that.
 
-A release is tagged `android-v0.1.1` and never marked as the latest one: Stash for Windows looks there for its own. Its title starts with
-"Stash for Android", which Obtainium looks for. The key that signs it isn't in here. Its certificate's SHA-256 is
+### Releases
+
+A release is tagged `android-v0.1.1` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
+downloaded, `newest.json` here gets its version, size and SHA-256, and phones with updates switched on find it (`Renew.java`). They only take an app that
+is newer and signed with the same key. That key isn't in here. Its certificate's SHA-256 is
 `15a97cd77a963d09fd0ccdb80f216f56cf0f248361fb363bdda90d9855d8b004`.
 
 ## Licence
