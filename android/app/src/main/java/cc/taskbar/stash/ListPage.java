@@ -280,6 +280,7 @@ final class ListPage extends Page {
     @Override public boolean onInterceptTouchEvent(MotionEvent touch) {
         switch (touch.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
+                if (android.os.SystemClock.uptimeMillis() - came < 400) return true;
                 startX = touch.getX();
                 startY = touch.getY();
                 swiping = false;
@@ -324,36 +325,82 @@ final class ListPage extends Page {
         if (lines.isEmpty()) nothing();
     }
 
-    /** The question whether Stash may renew itself, once, and later the new version if it waits for a press. */
+    /** The question whether Stash may renew itself, once, and later the new version. Nobody has to press that: left alone it goes in once Stash is left. */
     private void renewed() {
+        boolean was = strip.getVisibility() == VISIBLE;
         strip.removeAllViews();
         String found = Renew.found(app);
-        boolean first = !Renew.asked(app) && !lines.isEmpty();
-        strip.setVisibility((first || found != null && !(Renew.ready(app) && Renew.alone(app))) && search.length() == 0 ? VISIBLE : GONE);
+        boolean first = !Renew.asked(app) && !lines.isEmpty(), going = Renew.going();
+        strip.setVisibility((first || found != null && (going || !Renew.busy())) && search.length() == 0 ? VISIBLE : GONE);
         if (strip.getVisibility() == GONE) return;
         LinearLayout card = Look.row(app);
         card.setBackground(Look.round(Look.CARD, 18));
-        Look.pad(card, 14, 0, first ? 4 : 14, 0);
-        ImageView mark = Look.sign(app, Sign.AGAIN, 21, 0xFFFFFFFF);
-        mark.setBackground(Look.round(Look.BLUE, 11));
-        Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
+        card.setMinimumHeight(Look.dp(74));
+        Look.pad(card, 14, 10, first ? 4 : 14, 10);
+        if (first) {
+            ImageView mark = Look.sign(app, Sign.AGAIN, 21, 0xFFFFFFFF);
+            mark.setBackground(Look.round(Look.BLUE, 11));
+            Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
+        } else Look.margins(Look.add(card, new Coming(app), 44, 44), 0, 0, 13, 0);
         LinearLayout words = Look.column(app);
         Look.add(words, Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT), 0, 0);
-        Look.margins(Look.add(words, Look.text(app, first ? "Asks GitHub once a day" : Renew.busy() ? "One moment" : Renew.ready(app) ? "Ready to go in" : "A new version is out", 13, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
+        Look.margins(Look.add(words, Look.text(app, first ? "Asks GitHub once a day" : going ? "Updating. Closes for a moment" : "A new version is out", 13, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
         Look.fill(card, words);
-        TextView yes = Look.button(app, first ? "Turn on" : "Update", true, () -> {
-            if (first) Renew.turn(app, true, () -> app.say(Renew.how(app))); else Renew.now(app);
-            again();
-        });
-        yes.setTextSize(14.5f);
-        Look.pad(yes, 15, 0, 15, 0);
-        yes.setAlpha(Renew.busy() ? .5f : 1);
-        Look.add(card, yes, 0, 38);
+        if (!going) {
+            TextView yes = Look.button(app, first ? "Turn on" : "Update", true, () -> {
+                if (first) Renew.turn(app, true, () -> app.say(Renew.how(app))); else Renew.now(app);
+                again();
+            });
+            yes.setTextSize(14.5f);
+            Look.pad(yes, 15, 0, 15, 0);
+            Look.add(card, yes, 0, 38);
+        }
         if (first) Look.add(card, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 19, Look.QUIET, "Not now", () -> {
             Renew.turn(app, false, null);
             again();
         }), 42, 48);
-        Look.add(strip, card, -1, 70);
+        Look.add(strip, card, -1, 0);
+        if (was || !isLaidOut()) return;
+        // It pushes the codes down, so nobody should press the wrong one just then.
+        came = android.os.SystemClock.uptimeMillis();
+        card.setAlpha(0);
+        card.animate().alpha(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
+    }
+
+    private long came;
+
+    /** The chest, and around it how far the new version is. */
+    private static final class Coming extends FrameLayout {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final boolean going = Renew.going();
+        private float shown = Renew.part();
+        private long last;
+
+        Coming(MainActivity app) {
+            super(app);
+            setWillNotDraw(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (!going) setBackground(Look.round(0xFF0B0C0D, 12));
+            addView(new Look.Chest(app), Look.at(going ? 21 : 28, going ? 19.6f : 26.2f, Gravity.CENTER));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (!going) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            // Android's own part at the end takes a few seconds and says nothing, so the ring slows down there instead of standing still.
+            float to = Renew.part() >= .9f ? .985f : Renew.part(), wait = Renew.part() >= .9f ? 2200 : 160;
+            if (last != 0) shown += (to - shown) * (1 - (float) Math.exp((last - now) / wait));
+            last = now;
+            float half = Look.dp(1.5f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(half * 2);
+            paint.setColor(0x1CFFFFFF);
+            canvas.drawCircle(getWidth() / 2f, getHeight() / 2f, getWidth() / 2f - half, paint);
+            paint.setColor(Look.BLUE);
+            if (shown > .004f) canvas.drawArc(half, half, getWidth() - half, getHeight() - half, -90, 360 * shown, false, paint);
+            if (Renew.going()) postInvalidateOnAnimation();
+        }
     }
 
     private JSONArray rows(boolean logins) {

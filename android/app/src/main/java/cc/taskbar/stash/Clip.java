@@ -24,6 +24,7 @@ public final class Clip extends Service {
     static boolean waits;
     private final Runnable clear = () -> {
         getSystemService(ClipboardManager.class).clearPrimaryClip();
+        Look.settings(this).edit().remove("copied").apply();
         stopSelf();
     };
 
@@ -37,7 +38,24 @@ public final class Clip extends Service {
         clip.getDescription().setExtras(marks);
         context.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         waits = true;
+        // When, and never what. Written down at once, as Android may be about to end Stash.
+        Look.settings(context).edit().putLong("copied", System.currentTimeMillis()).commit();
         context.startForegroundService(new Intent(context, Clip.class));
+    }
+
+    /** Clears it at once, as Android is about to end Stash. The service stays: stopped too soon after it started, it would take Stash down with it. */
+    static void wipe(Context context) {
+        if (!waits) return;
+        context.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        Look.settings(context).edit().remove("copied").commit();
+    }
+
+    /** A new version just went in while something copied was waiting. What waited for it is gone, so this one clears it. */
+    static void left(Context context) {
+        long when = Look.settings(context).getLong("copied", 0);
+        if (when == 0) return;
+        Look.settings(context).edit().remove("copied").apply();
+        if (Math.abs(System.currentTimeMillis() - when) < 10 * 60_000) context.getSystemService(ClipboardManager.class).clearPrimaryClip();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {

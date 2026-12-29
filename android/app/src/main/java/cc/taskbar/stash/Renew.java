@@ -1,5 +1,8 @@
 package cc.taskbar.stash;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -12,6 +15,7 @@ import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -59,6 +63,19 @@ final class Renew {
     static boolean on(Context context) { return Look.settings(context).getBoolean("renew", false); }
     static boolean asked(Context context) { return Look.settings(context).contains("renew"); }
     static boolean busy() { return busy; }
+
+    /** Someone pressed for it, and until when that counts: Android ends Stash once it's in, or says why not. */
+    private static volatile long until;
+    private static volatile float part;
+    static boolean going() { return SystemClock.elapsedRealtime() < until; }
+    /** How far that is, from 0 to 1. The very last bit is Android's own, which doesn't say how far it is. */
+    static float part() { return part; }
+
+    private static void over(Context app) {
+        until = 0;
+        part = 0;
+        Look.settings(app).edit().remove("newTell").apply();
+    }
 
     /** The newer version that was found, or null. */
     static String found(Context context) {
@@ -116,7 +133,7 @@ final class Renew {
                 settings.edit().putInt("newCode", code).putString("newName", name).putLong("newLooked", System.currentTimeMillis()).apply();
                 if (code <= code(app)) Files.deleteIfExists(file(app).toPath());
                 // Not on someone's mobile data without asking.
-                else if (!file(app).exists() && !app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered()) fetch(app, now);
+                else if (!file(app).exists() && !app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered()) fetch(app, now, 0);
             } catch (IOException | JSONException | SecurityException | PackageManager.NameNotFoundException e) {
                 trouble = "GitHub can't be reached just now.";
             } catch (Wrong e) {
@@ -131,43 +148,96 @@ final class Renew {
         });
     }
 
-    /** Pressed: gets it if it isn't here yet, and puts it in. */
+    /** Pressed. Stash can't open itself again afterwards, only a press on a notice can, so the first time Android asks about those. */
     static void now(MainActivity by) {
-        if (busy) return;
+        if (busy || going()) return;
+        String notices = "android.permission.POST_NOTIFICATIONS";
+        if (Build.VERSION.SDK_INT < 33 || Look.settings(by).getBoolean("newAsked", false) || by.checkSelfPermission(notices) == PackageManager.PERMISSION_GRANTED) {
+            pressed(by);
+            return;
+        }
+        Look.settings(by).edit().putBoolean("newAsked", true).apply();
+        by.allow(notices, whatever -> pressed(by));
+    }
+
+    /** Gets it if it isn't here yet, and puts it in. */
+    private static void pressed(MainActivity by) {
+        if (busy || going()) return;
         Context app = by.getApplicationContext();
         busy = true;
+        part = 0;
+        until = SystemClock.elapsedRealtime() + LONG;
         changed.run();
         work.execute(() -> {
-            String why = null;
             try {
-                if (!file(app).exists()) fetch(app, new JSONObject(new String(get(text, 1 << 14), StandardCharsets.UTF_8)));
-                put(app);
-            } catch (IOException | JSONException | SecurityException | PackageManager.NameNotFoundException e) {
-                why = "It couldn't be downloaded. Try again later.";
+                boolean here = file(app).exists();
+                if (!here) fetch(app, new JSONObject(new String(get(text, 1 << 14), StandardCharsets.UTF_8)), .8f);
+                int id = write(app, here ? 0 : .8f);
+                main.post(() -> last(app, id));
+            } catch (IOException | JSONException | RuntimeException | PackageManager.NameNotFoundException e) {
+                failed(app, "It couldn't be downloaded. Try again later.");
             } catch (Wrong e) {
-                why = "The new version isn't right, so it was thrown away.";
-            } finally {
-                busy = false;
-                String say = why;
-                main.post(() -> {
-                    by.say(say);
-                    changed.run();
-                });
+                file(app).delete();
+                failed(app, "The new version isn't right, so it was thrown away.");
             }
         });
+    }
+
+    private static final long LONG = 10 * 60_000;
+
+    private static void failed(Context app, String why) {
+        busy = false;
+        over(app);
+        main.post(() -> {
+            if (front != null) front.say(why);
+            changed.run();
+        });
+    }
+
+    /** From here on Android ends Stash. So not while something is typed, and nothing copied stays behind. */
+    private static void last(Context app, int id) {
+        until = SystemClock.elapsedRealtime() + LONG;
+        if (!MainActivity.idle()) {
+            main.postDelayed(() -> last(app, id), 1000);
+            return;
+        }
+        // What's still being saved for the PC goes first.
+        InStep.work.execute(() -> main.post(() -> {
+            if (!MainActivity.idle()) {
+                last(app, id);
+                return;
+            }
+            Clip.wipe(app);
+            Look.settings(app).edit().putBoolean("newTell", true).commit();
+            until = SystemClock.elapsedRealtime() + 60_000;
+            // If Android says nothing at all, the button comes back.
+            main.postDelayed(() -> {
+                if (until == 0 || going()) return;
+                over(app);
+                changed.run();
+            }, 61_000);
+            work.execute(() -> {
+                try {
+                    commit(app, id);
+                    busy = false;
+                } catch (IOException | RuntimeException e) {
+                    failed(app, "It didn't work. Try again later.");
+                }
+            });
+        }));
     }
 
     /** The last window went, or what was copied is cleared. If nobody is using Stash for anything, this is the moment. */
     static void left(Context context) {
         Context app = context.getApplicationContext();
-        if (!ready(app) || !alone(app)) return;
+        if (!ready(app) || !alone(app) || going()) return;
         // What's still being saved for the PC goes first.
         main.postDelayed(() -> InStep.work.execute(() -> main.post(() -> {
-            if (seen > 0 || Clip.waits || busy || !ready(app) || !alone(app)) return;
+            if (seen > 0 || Clip.waits || busy || going() || !MainActivity.idle() || !ready(app) || !alone(app)) return;
             busy = true;
             work.execute(() -> {
                 try {
-                    put(app);
+                    commit(app, write(app, 0));
                 } catch (IOException | SecurityException | PackageManager.NameNotFoundException | Wrong e) {
                     // The next time it's got anew.
                     file(app).delete();
@@ -212,7 +282,8 @@ final class Renew {
         }
     }
 
-    private static void fetch(Context app, JSONObject now) throws IOException, JSONException, Wrong, PackageManager.NameNotFoundException {
+    /** Much is how far along that is once it's here. */
+    private static void fetch(Context app, JSONObject now, float much) throws IOException, JSONException, Wrong, PackageManager.NameNotFoundException {
         long size = now.getLong("size");
         String name = now.getString("version");
         if (size <= 0 || size > MOST || !name.matches("[0-9.]+")) throw new Wrong();
@@ -228,6 +299,7 @@ final class Renew {
                     if (got > size) throw new Wrong();
                     sum.update(some, 0, n);
                     out.write(some, 0, n);
+                    if (much > 0) Renew.part = much * got / size;
                 }
             } finally {
                 there.disconnect();
@@ -276,7 +348,8 @@ final class Renew {
 
     // ------------------------------------------------------------ putting it in
 
-    private static void put(Context app) throws IOException, Wrong, PackageManager.NameNotFoundException {
+    /** Hands it to Android, which waits with it until it's told to go on. */
+    private static int write(Context app, float from) throws IOException, Wrong, PackageManager.NameNotFoundException {
         File file = file(app);
         right(app, file);
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
@@ -294,10 +367,26 @@ final class Renew {
         if (Build.VERSION.SDK_INT >= 31) how.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         int id = installer.createSession(how);
         try (PackageInstaller.Session session = installer.openSession(id)) {
-            try (OutputStream out = session.openWrite("stash", 0, file.length())) {
-                Files.copy(file.toPath(), out);
+            long size = file.length(), gone = 0;
+            try (InputStream in = Files.newInputStream(file.toPath()); OutputStream out = session.openWrite("stash", 0, size)) {
+                byte[] some = new byte[1 << 16];
+                for (int n; (n = in.read(some)) > 0; ) {
+                    out.write(some, 0, n);
+                    gone += n;
+                    part = from + (.9f - from) * gone / size;
+                }
                 session.fsync(out);
             }
+            return id;
+        } catch (IOException | RuntimeException e) {
+            installer.abandonSession(id);
+            throw e;
+        }
+    }
+
+    private static void commit(Context app, int id) throws IOException {
+        PackageInstaller installer = app.getPackageManager().getPackageInstaller();
+        try (PackageInstaller.Session session = installer.openSession(id)) {
             Intent back = new Intent(app, Answer.class);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             session.commit(PendingIntent.getBroadcast(app, id, back, flags).getIntentSender());
@@ -322,6 +411,9 @@ final class Renew {
             if (!answer.hasExtra(PackageInstaller.EXTRA_STATUS)) return;
             int how = answer.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (how == PackageInstaller.STATUS_SUCCESS) return;
+            until = 0;
+            // After Android's own question it can still go in.
+            if (how != PackageInstaller.STATUS_PENDING_USER_ACTION) over(context);
             // From now on this version waits for a press.
             Look.settings(context).edit().putBoolean("newPress", true).apply();
             if (how == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -337,6 +429,28 @@ final class Renew {
             changed.run();
         }
     }
+
+    /** The new one is in, and this is it. Android has closed Stash for that, so whoever pressed gets a way back. */
+    public static final class Here extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) return;
+            Clip.left(context);
+            SharedPreferences settings = Look.settings(context);
+            boolean tell = settings.getBoolean("newTell", false);
+            settings.edit().remove("newTell").apply();
+            if (!tell || seen > 0) return;
+            NotificationManager notices = context.getSystemService(NotificationManager.class);
+            NotificationChannel channel = new NotificationChannel("new", "Updates", NotificationManager.IMPORTANCE_HIGH);
+            channel.setSound(null, null);
+            channel.setShowBadge(false);
+            notices.createNotificationChannel(channel);
+            Intent open = new Intent(context, MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            notices.notify(NOTICE, new Notification.Builder(context, "new").setSmallIcon(R.drawable.mark).setColor(Look.BLUE).setContentTitle("Stash is updated").setContentText("Press to open")
+                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).setTimeoutAfter(10 * 60_000).build());
+        }
+    }
+
+    static final int NOTICE = 2;
 
     private Renew() {}
 }

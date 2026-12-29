@@ -15,9 +15,9 @@ import java.util.zip.*;
  * so it has no part that goes online. The key is then the one the store knows us by, not the one phones look at.
  */
 public class Build {
-    static final String VERSION = "0.2.3";
+    static final String VERSION = "0.2.4";
     /** Odd ones are the app from GitHub. The store's has the even one after it, so that it goes over the same version from GitHub. */
-    static final int CODE = 7;
+    static final int CODE = 9;
     static int code = CODE;
     static final boolean WINDOWS = File.separatorChar == '\\';
     static Path here = Path.of("").toAbsolutePath(), made = here.resolve("made");
@@ -51,8 +51,8 @@ public class Build {
         run(here, Map.of(), exe(tools, "aapt2"), "compile", "--dir", app.resolve("res").toString(), "-o", made.resolve("res.zip").toString());
         String manifest = Files.readString(app.resolve("AndroidManifest.xml")).replaceFirst("<manifest ", "<manifest package=\"cc.taskbar.stash\" ");
         if (store) {
-            manifest = manifest.replaceFirst("(?s)    <!-- Only for new versions.*?<!-- up to here[^\n]*\n", "").replaceFirst(" *<receiver android:name=\"\\.Renew[^\n]*\n", "");
-            if (manifest.contains("INTERNET") || manifest.contains("PACKAGES") || manifest.contains("NETWORK") || manifest.contains("Renew")) throw new IOException("The one for the store asks for too much");
+            manifest = manifest.replaceFirst("(?s)    <!-- Only for new versions.*?<!-- up to here[^\n]*\n", "").replaceAll(" *<receiver android:name=\"\\.Renew[^\n]*\n", "");
+            if (manifest.contains("INTERNET") || manifest.contains("PACKAGES") || manifest.contains("NETWORK") || manifest.contains("NOTIFICATIONS") || manifest.contains("Renew")) throw new IOException("The one for the store asks for too much");
         }
         // Only the one for trying things out can be looked into and photographed.
         if (ask[2].equals("test")) manifest = manifest.replaceFirst("<application", "<application android:debuggable=\"true\"");

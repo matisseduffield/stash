@@ -981,6 +981,12 @@ public class PretendPhone {
     @After public void offline() {
         if (github != null) github.stop(0);
         newer().delete();
+        if (Renew.going()) RuntimeEnvironment.getApplication().sendBroadcast(new Intent(RuntimeEnvironment.getApplication(), Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
+        shadowOf(Looper.getMainLooper()).idle();
+        // The next test has a phone of its own.
+        Renew.seen = 0;
+        MainActivity.there.clear();
+        Clip.waits = false;
     }
 
     @Test public void nothing_is_asked_until_it_is_switched_on() throws Exception {
@@ -1101,7 +1107,7 @@ public class PretendPhone {
         renewed();
         assertEquals(1, asked.size());
         assertTrue(sees("Stash 9.0.0") && sees("A new version is out"));
-        photo("32 a new version");
+        shadowOf(app).grantPermissions("android.permission.POST_NOTIFICATIONS");
         press("Update");
         renewed();
         assertEquals(1, sessions().size());
@@ -1110,7 +1116,147 @@ public class PretendPhone {
         renewed();
         assertFalse(Renew.alone(app));
         assertEquals("made.up.QUESTION", shadowOf(app).getNextStartedActivity().getAction());
-        assertTrue(sees("Ready to go in"));
+        assertTrue(sees("Update") && !Renew.going());
+    }
+
+    /** One press, a ring to see it by, and a notice afterwards: Android closes an app that's renewed. */
+    @Test public void a_press_puts_the_new_version_in() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertTrue(newer().exists() && sees("Stash 9.0.0") && sees("A new version is out"));
+        assertTrue(sessions().isEmpty());
+        photo("32 a new version");
+        // What was copied can't be cleared once Android has ended Stash.
+        Clip.copy(app, "made-up copied");
+        assertEquals("made-up copied", copied());
+        press("Update");
+        renewed();
+        assertNull(copied());
+        assertEquals(1, sessions().size());
+        assertTrue(Renew.going() && sees("Updating. Closes for a moment") && !sees("Update"));
+        photo("33 updating");
+        // Leaving meanwhile doesn't start it a second time.
+        int id = sessions().get(0).getSessionId();
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        renewed();
+        assertEquals(id, sessions().get(0).getSessionId());
+        // The new one is in.
+        android.app.NotificationManager notices = RuntimeEnvironment.getApplication().getSystemService(android.app.NotificationManager.class);
+        new Renew.Here().onReceive(app, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        android.app.Notification notice = shadowOf(notices).getNotification(Renew.NOTICE);
+        assertEquals("Stash is updated", shadowOf(notice).getContentTitle());
+        assertNull(notices.getNotificationChannel("new").getSound());
+        assertEquals(MainActivity.class.getName(), shadowOf(notice.contentIntent).getSavedIntent().getComponent().getClassName());
+        phone.start().resume();
+        assertNull(shadowOf(notices).getNotification(Renew.NOTICE));
+        // Without a press nobody is told.
+        phone.pause().stop();
+        new Renew.Here().onReceive(app, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertNull(shadowOf(notices).getNotification(Renew.NOTICE));
+        phone.start().resume();
+        app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
+        renewed();
+        assertFalse(Renew.going());
+    }
+
+    /** Android was told to go on with it: only then does it end Stash. */
+    private static boolean handed() { return Look.settings(RuntimeEnvironment.getApplication()).getBoolean("newTell", false); }
+
+    @Test public void a_new_version_waits_for_what_is_typed() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        // Before it's ready someone writes down a new password, and copies it.
+        app.go(new EditPage(app, null, null));
+        assertFalse(MainActivity.idle());
+        Renew.now(app);
+        renewed();
+        renewed();
+        assertTrue(Renew.going() && !handed());
+        Clip.copy(app, "a made-up new one");
+        renewed();
+        assertEquals("a made-up new one", copied());
+        // Also with Stash left for a moment, to put it in somewhere.
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        phone.pause().stop();
+        renewed();
+        renewed();
+        assertTrue(app.pages.get(app.pages.size() - 1) instanceof EditPage && !handed());
+        phone.start().resume();
+        app.close(app.pages.get(app.pages.size() - 1));
+        assertTrue(MainActivity.idle());
+        for (int i = 0; i < 3; i++) renewed();
+        assertTrue(handed());
+        assertNull(copied());
+        // One more in the very last second: the new version clears it.
+        Clip.copy(app, "made-up and late");
+        assertEquals("made-up and late", copied());
+        new Renew.Here().onReceive(app, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertNull(copied());
+        // And never what was copied later, somewhere else.
+        app.getSystemService(ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("", "a shopping list"));
+        new Renew.Here().onReceive(app, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertEquals("a shopping list", copied());
+    }
+
+    @Test public void by_itself_it_waits_for_what_is_typed_too() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        unlock();
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        app.go(new EditPage(app, null, null));
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        renewed();
+        assertTrue(sessions().isEmpty());
+        phone.restart().resume();
+        app.close(app.pages.get(app.pages.size() - 1));
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        renewed();
+        assertEquals(1, sessions().size());
+        phone.restart().resume();
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void a_new_version_with_the_largest_letters() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        photo("34 a new version, largest letters");
+        assertTrue(sees("Stash 9.0.0"));
+        press("Update");
+        renewed();
+        photo("34 updating, largest letters");
+        assertTrue(sees("Updating. Closes for a moment"));
+    }
+
+    /** Android's question about notices comes once, and whatever the answer, the new version goes in. */
+    @Test public void notices_are_asked_for_once() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        press("Update");
+        renewed();
+        assertTrue(sessions().isEmpty() && !Renew.going());
+        app.onRequestPermissionsResult(2, new String[] {"android.permission.POST_NOTIFICATIONS"}, new int[] {-1});
+        renewed();
+        assertEquals(1, sessions().size());
+        app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
+        renewed();
+        assertTrue(!Renew.going() && sees("Update"));
+        press("Update");
+        renewed();
+        assertTrue(Renew.going());
     }
 
     @Test public void without_the_internet_nothing_breaks() throws Exception {

@@ -144,7 +144,7 @@ final class SettingsPage extends Page {
             Look.margins(Look.add(top, Look.text(app, "Version " + version(app), 14.5f, false, Look.QUIET), 0, 0), 0, 7, 0, 28);
             LinearLayout card = card(in);
             String found = Renew.found(app);
-            if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.busy() ? "One moment" : "Update", Renew.busy() ? null : go(), Renew.busy() ? null : () -> Renew.now(app));
+            if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.going() ? "Updating" : Renew.busy() ? "One moment" : "Update", Renew.busy() || Renew.going() ? null : go(), Renew.busy() || Renew.going() ? null : () -> Renew.now(app));
             if (Renew.HERE) toggle(card, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
                 Renew.turn(app, on, () -> app.say(Renew.how(app)));
                 soon(this::again);

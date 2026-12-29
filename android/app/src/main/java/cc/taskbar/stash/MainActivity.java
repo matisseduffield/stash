@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         // Nothing is kept for later: a page could have a password in it.
         super.onCreate(null);
+        there.add(this);
         // No screenshots, no recording, and nothing to see among the recent apps.
         // Only a build made for trying things out, which is never handed on, can be photographed.
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
@@ -61,6 +62,17 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
         registerReceiver(dark, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         start();
+    }
+
+    static final List<MainActivity> there = new ArrayList<>();
+
+    /** Would nothing be lost if Android ended Stash right now? Only on pages where nothing is typed or half done, and never while something is being filled in. */
+    static boolean idle() {
+        for (MainActivity one : there) {
+            if (one.away || one instanceof FillActivity && !one.isFinishing()) return false;
+            for (Page page : one.pages) if (!(page instanceof ListPage || page instanceof EntryPage || page instanceof CheckPage || page instanceof SettingsPage || page instanceof SettingsPage.AboutPage || page instanceof Door)) return false;
+        }
+        return true;
     }
 
     /** The first page, for however things are. */
@@ -216,6 +228,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         Renew.seen++;
+        getSystemService(android.app.NotificationManager.class).cancel(Renew.NOTICE);
         back = true;
         main.removeCallbacks(shut);
         // Android may have put the app to sleep before it could lock itself.
@@ -253,6 +266,7 @@ public class MainActivity extends Activity {
     boolean closes() { return true; }
 
     @Override protected void onDestroy() {
+        there.remove(this);
         unregisterReceiver(dark);
         main.removeCallbacksAndMessages(null);
         if (isFinishing() && closes() && Core.open()) Core.close();
