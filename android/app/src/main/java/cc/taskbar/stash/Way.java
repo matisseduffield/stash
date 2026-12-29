@@ -1,20 +1,22 @@
 package cc.taskbar.stash;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.RectF;
 import android.text.TextPaint;
 import android.view.View;
 
 /** The way to a file in Google Drive, as four little phones that show where to press in Android's own list of files. */
 final class Way extends View {
     private static final float INSIDE = 82, HIGH = 148, GAP = 8;
-    private static final int GOOGLE_BLUE = 0xFF2684FC, GOOGLE_GREEN = 0xFF00AC47, GOOGLE_YELLOW = 0xFFFFBA00;
+    /** Where Google Drive is in logos.txt, counted from 0. */
+    static final int DRIVE = 2478;
 
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final TextPaint letters = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
+    private final RectF spot = new RectF();
     private final String last;
     private final String[] names;
 
@@ -80,6 +82,9 @@ final class Way extends View {
                 line(canvas, 24, wide, 0);
                 line(canvas, 44, wide, 1);
                 here(canvas, 70, wide, 13);
+                // Part of the logo is as blue as what it lies on.
+                paint.setColor(0xFFFFFFFF);
+                canvas.drawRoundRect(7.5f, 61, 25.5f, 79, 5, 5, paint);
                 drive(canvas, 16.5f, 70);
                 write(canvas, "Drive", 29, 70, 11, wide - 36);
                 line(canvas, 98, wide, 0);
@@ -137,20 +142,13 @@ final class Way extends View {
         canvas.drawRoundRect(x - 6, y - 3, x + 6, y + 4.8f, 1.6f, 1.6f, paint);
     }
 
-    /** Google Drive's triangle, in its three colours. */
+    /** Google Drive's own logo, unchanged as Google asks, from the ones Stash has for logins. */
     private void drive(Canvas canvas, float x, float y) {
-        side(canvas, GOOGLE_GREEN, x - 2.2f, y - 5.5f, x, y - 1.7f, x - 4.4f, y + 5.5f, x - 6.5f, y + 1.9f);
-        side(canvas, GOOGLE_YELLOW, x - 2.2f, y - 5.5f, x + 2.2f, y - 5.5f, x + 6.5f, y + 1.9f, x + 2.2f, y + 1.9f);
-        side(canvas, GOOGLE_BLUE, x - 2.2f, y + 1.9f, x + 6.5f, y + 1.9f, x + 4.4f, y + 5.5f, x - 4.4f, y + 5.5f);
-    }
-
-    private void side(Canvas canvas, int colour, float... at) {
-        path.rewind();
-        path.moveTo(at[0], at[1]);
-        for (int i = 2; i < at.length; i += 2) path.lineTo(at[i], at[i + 1]);
-        path.close();
-        paint.setColor(colour);
-        canvas.drawPath(path, paint);
+        Bitmap logo = Core.picture(DRIVE);
+        if (logo == null) return;
+        paint.setColor(0xFFFFFFFF);
+        spot.set(x - 6.5f, y - 6.5f, x + 6.5f, y + 6.5f);
+        canvas.drawBitmap(logo, null, spot, paint);
     }
 
     /** On the line at `y`, and smaller if there's too little room. */

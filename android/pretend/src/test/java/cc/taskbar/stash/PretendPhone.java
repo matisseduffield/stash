@@ -627,6 +627,11 @@ public class PretendPhone {
         assertFalse(Core.open());
     }
 
+    @Test public void the_way_has_the_right_logo() throws Exception {
+        assertTrue(Files.readAllLines(TRIAL.resolveSibling("core").resolve("assets/logos.txt")).get(Way.DRIVE).contains(" googledrive "));
+        assertNotNull(Core.picture(Way.DRIVE));
+    }
+
     @Test public void linked_with_a_pc() throws Exception {
         unlock();
         String code = Files.readString(TRIAL.resolve("pair/code.txt")).strip();
