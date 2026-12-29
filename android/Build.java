@@ -8,13 +8,17 @@ import java.util.zip.*;
 /**
  * Makes Stash for Android, with Google's own tools and nothing else in it.
  * java Build.java <Android SDK> <arm64|x64|both> <key file> <file with its password, or env:NAME> [out.apk]
- * Without a key file ("test") it makes one that's only for trying it out.
+ * Without a key file ("test") it makes one that's only for trying it out. A key that isn't called "stash" in its file is asked for as file#name.
+ * After out.apk: <what the old key signed for the new one, a file of "apksigner rotate"> <new key file#name> <file with its password>.
+ * Then both sign, so it goes over an app with only the old key, and after it one with only the new key does too.
  * With an out.aab and Google's bundletool.jar after it, it's the one for the Play Store: that leaves its renewing to the store,
  * so it has no part that goes online. The key is then the one the store knows us by, not the one phones look at.
  */
 public class Build {
-    static final String VERSION = "0.2.1";
-    static final int CODE = 4;
+    static final String VERSION = "0.2.2";
+    /** Odd ones are the app from GitHub. The store's has the even one after it, so that it goes over the same version from GitHub. */
+    static final int CODE = 5;
+    static int code = CODE;
     static final boolean WINDOWS = File.separatorChar == '\\';
     static Path here = Path.of("").toAbsolutePath(), made = here.resolve("made");
 
@@ -24,6 +28,8 @@ public class Build {
         Path tools = newest(sdk.resolve("build-tools")), jar = newest(sdk.resolve("platforms")).resolve("android.jar"), app = here.resolve("app/src/main");
         boolean store = ask.length > 4 && ask[4].endsWith(".aab");
         if (store && ask.length < 6) throw new IOException("Where is bundletool.jar?");
+        if (!store && ask.length > 5 && ask.length != 8) throw new IOException("To hand over it takes three things: the file from apksigner rotate, the new key and its password");
+        if (store) code++;
         wipe(made);
         Files.createDirectories(made.resolve("classes"));
 
@@ -77,9 +83,13 @@ public class Build {
             for (String lib : files(made.resolve("lib"), ".so")) put(to, made.relativize(Path.of(lib)).toString().replace('\\', '/'), Files.readAllBytes(Path.of(lib)), true);
         }
         run(here, Map.of(), exe(tools, "zipalign"), "-f", "-P", "16", "4", loose.toString(), even.toString());
-        Path key = key(ask);
-        String word = word(ask);
-        run(here, Map.of(), home("java"), "-jar", tools.resolve("lib/apksigner.jar").toString(), "sign", "--ks", key.toString(), "--ks-pass", word, "--ks-key-alias", "stash", "--v1-signing-enabled", "false", "--out", out.toString(), even.toString());
+        List<String> sign = new ArrayList<>(List.of(home("java"), "-jar", tools.resolve("lib/apksigner.jar").toString(), "sign", "--v1-signing-enabled", "false", "--out", out.toString()));
+        // From Android 11 on the new key counts, which is every phone Stash runs on.
+        if (ask.length == 8) sign.addAll(List.of("--lineage", ask[5], "--rotation-min-sdk-version", "30"));
+        sign.addAll(List.of("--ks", key(ask).toString(), "--ks-pass", word(ask), "--ks-key-alias", name(ask[2])));
+        if (ask.length == 8) sign.addAll(List.of("--next-signer", "--ks", file(ask[6]).toString(), "--ks-pass", word(ask[7]), "--ks-key-alias", name(ask[6])));
+        sign.add(even.toString());
+        run(here, Map.of(), sign.toArray(String[]::new));
         run(here, Map.of(), home("java"), "-jar", tools.resolve("lib/apksigner.jar").toString(), "verify", "--print-certs", out.toString());
         run(here, Map.of(), exe(tools, "aapt2"), "dump", "permissions", out.toString());
         System.out.println("Made " + out + ", " + Files.size(out) / 1024 + " KB");
@@ -87,7 +97,7 @@ public class Build {
 
     static void link(Path tools, Path jar, Path app, Path out, String... more) throws Exception {
         List<String> all = new ArrayList<>(List.of(exe(tools, "aapt2"), "link", "-o", out.toString(), "-I", jar.toString(), "--manifest", made.resolve("AndroidManifest.xml").toString(),
-            "--min-sdk-version", "30", "--target-sdk-version", "36", "--version-code", "" + CODE, "--version-name", VERSION, "-A", app.resolve("assets").toString(), "-0", "bin", made.resolve("res.zip").toString()));
+            "--min-sdk-version", "30", "--target-sdk-version", "36", "--version-code", "" + code, "--version-name", VERSION, "-A", app.resolve("assets").toString(), "-0", "bin", made.resolve("res.zip").toString()));
         all.addAll(List.of(more));
         run(here, Map.of(), all.toArray(String[]::new));
     }
@@ -107,14 +117,14 @@ public class Build {
         Files.deleteIfExists(out);
         run(here, Map.of(), home("java"), "-jar", ask[5], "build-bundle", "--modules=" + base, "--config=" + how, "--output=" + out);
         String word = word(ask);
-        run(here, Map.of(), home("jarsigner"), "-keystore", key(ask).toString(), "-storetype", "PKCS12", word.startsWith("env:") ? "-storepass:env" : "-storepass:file", word.substring(word.indexOf(':') + 1), "-digestalg", "SHA-256", out.toString(), "stash");
+        run(here, Map.of(), home("jarsigner"), "-keystore", key(ask).toString(), "-storetype", "PKCS12", word.startsWith("env:") ? "-storepass:env" : "-storepass:file", word.substring(word.indexOf(':') + 1), "-digestalg", "SHA-256", out.toString(), name(ask[2]));
         run(here, Map.of(), home("java"), "-jar", ask[5], "validate", "--bundle=" + out);
         run(here, Map.of(), home("java"), "-jar", ask[5], "dump", "manifest", "--bundle=" + out);
         System.out.println("Made " + out + ", " + Files.size(out) / 1024 + " KB");
     }
 
     static Path key(String[] ask) throws Exception {
-        if (!ask[2].equals("test")) return Path.of(ask[2]);
+        if (!ask[2].equals("test")) return file(ask[2]);
         Path key = here.resolve("test.p12"), only = here.resolve("test.txt");
         if (!Files.exists(key)) {
             Files.writeString(only, "only for trying it out");
@@ -124,8 +134,14 @@ public class Build {
     }
 
     static String word(String[] ask) {
-        return ask[2].equals("test") ? "file:" + here.resolve("test.txt") : ask[3].startsWith("env:") ? ask[3] : "file:" + Path.of(ask[3]).toAbsolutePath();
+        return ask[2].equals("test") ? "file:" + here.resolve("test.txt") : word(ask[3]);
     }
+
+    static String word(String where) { return where.startsWith("env:") ? where : "file:" + Path.of(where).toAbsolutePath(); }
+
+    /** The two halves of file#name. */
+    static Path file(String key) { return Path.of(key.contains("#") ? key.substring(0, key.lastIndexOf('#')) : key); }
+    static String name(String key) { return key.contains("#") ? key.substring(key.lastIndexOf('#') + 1) : "stash"; }
 
     /** Whatever goes in the app says nothing about the PC it was made on. */
     static void quiet(String name, byte[] what) throws IOException {

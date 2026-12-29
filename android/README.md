@@ -40,7 +40,8 @@ With a JDK, Rust with the target `aarch64-linux-android`, and Android's SDK with
 A release is tagged like `android-v0.2.1` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
 downloaded, `newest.json` here gets its version, size and SHA-256, and phones with updates switched on find it (`Renew.java`). They only take an app that
 is newer and signed with the same key, or with a new one that key has signed for. That key isn't in here. Its certificate's SHA-256 is
-`15a97cd77a963d09fd0ccdb80f216f56cf0f248361fb363bdda90d9855d8b004`.
+`15a97cd77a963d09fd0ccdb80f216f56cf0f248361fb363bdda90d9855d8b004`. From 0.2.2 on that key hands over to
+a new one, the kind the Play Store takes: `541905e6bcbd5c1b6e7acd987fdc106524cb8bbba600f3745d49abd08ce968b1`.
 
 ## Licence
 
