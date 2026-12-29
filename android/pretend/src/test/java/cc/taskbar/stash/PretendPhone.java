@@ -363,7 +363,6 @@ public class PretendPhone {
 
     @Test public void searching() throws Exception {
         unlock();
-        press("Look for something");
         type("Search", "net", false);
         // It has no code, so the other tab is offered.
         assertFalse(sees("Netflix"));
@@ -396,7 +395,6 @@ public class PretendPhone {
         assertTrue(app.pages.get(1) instanceof EntryPage);
         app.onBackPressed();
         rest();
-        press("Look for something");
         type("Search", "net", false);
         assertTrue(sees("Netflix, ") && !sees("Discord, "));
         photo("42 list, one found");

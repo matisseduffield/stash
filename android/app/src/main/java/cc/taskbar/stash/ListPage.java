@@ -2,8 +2,16 @@ package cc.taskbar.stash;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
@@ -14,6 +22,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -31,17 +41,17 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The main page, with two tabs: codes to copy on coloured cards, and a tile for every login, or a line with whose it is for
+ * The main page, with two tabs whose names are its title: codes to copy on coloured cards, and a tile for every login, or a line with whose it is for
  * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list.
  */
 final class ListPage extends Page {
     private final EditText search;
     private final ListView list;
     private final LinearLayout empty;
-    private final TextView title;
-    private final LinearLayout top, looking;
-    private final Tab codes, logins;
-    private final ImageView plus, way;
+    private final LinearLayout all;
+    private final Name codes, logins;
+    private final Glass glass;
+    private final ImageView plus, way, clear;
     private final LinearLayout strip;
     /** The groups, to see only one of them. */
     private final HorizontalScrollView groups;
@@ -113,35 +123,24 @@ final class ListPage extends Page {
 
     ListPage(MainActivity app) {
         super(app);
-        LinearLayout all = whole();
+        all = whole();
+        // Or the search would have the cursor from the start.
+        all.setFocusableInTouchMode(true);
+        all.setDefaultFocusHighlightEnabled(false);
+        all.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         onLogins = Look.settings(app).getBoolean("logins", false);
         inLines = Look.settings(app).getBoolean("lines", false);
-        FrameLayout bar = new FrameLayout(app);
-        top = Look.row(app);
-        Look.pad(top, 22, 0, 8, 0);
-        title = Look.text(app, "", 27, true, Look.TEXT);
-        Look.fill(top, title);
+        LinearLayout top = Look.row(app);
+        Look.pad(top, 14, 0, 8, 0);
+        codes = new Name(app, "Codes", () -> turn(false));
+        logins = new Name(app, "Passwords", () -> turn(true));
+        Look.add(top, codes, 0, 48);
+        Look.add(top, logins, 0, 48);
+        top.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
         way = Look.button(app, Sign.LINES, 24, 0xFFB4B8BC, "", this::otherWay);
         Look.add(top, way, 48, 48);
-        Look.add(top, Look.button(app, Sign.SEARCH, 24, 0xFFB4B8BC, "Look for something", () -> look(true)), 48, 48);
         Look.add(top, Look.button(app, Sign.GEAR, 24, 0xFFB4B8BC, "Settings", () -> app.go(new SettingsPage(app))), 48, 48);
-        bar.addView(top, new FrameLayout.LayoutParams(-1, -1));
-        looking = Look.row(app);
-        Look.pad(looking, 14, 0, 14, 0);
-        LinearLayout box = Look.row(app);
-        box.setBackground(Look.round(Look.TILE, 15));
-        Look.pad(box, 15, 0, 3, 0);
-        Look.margins(Look.add(box, Look.sign(app, Sign.SEARCH, 21, Look.QUIET), 21, 21), 0, 0, 12, 0);
-        search = Look.field(app, "Search", false);
-        search.setTextSize(17);
-        search.setImeOptions(search.getImeOptions() & ~android.view.inputmethod.EditorInfo.IME_MASK_ACTION | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        Look.fill(box, search);
-        Look.add(box, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 21, Look.QUIET, "Close", () -> look(false)), 44, 44);
-        box.setOnClickListener(v -> app.showKeys(search));
-        looking.addView(box, new LinearLayout.LayoutParams(0, Look.dp(48), 1));
-        looking.setVisibility(GONE);
-        bar.addView(looking, new FrameLayout.LayoutParams(-1, -1));
-        Look.add(all, bar, -1, 66);
+        Look.add(all, top, -1, 66);
 
         strip = Look.column(app);
         Look.pad(strip, 14, 4, 14, 6);
@@ -159,7 +158,7 @@ final class ListPage extends Page {
         list.setSelector(new android.graphics.drawable.ColorDrawable(0));
         list.setVerticalScrollBarEnabled(false);
         list.setClipToPadding(false);
-        Look.pad(list, 14, 4, 14, 100);
+        Look.pad(list, 14, 4, 14, 84);
         list.setAdapter(adapter);
         middle.addView(list, new FrameLayout.LayoutParams(-1, -1));
         empty = Look.column(app);
@@ -168,25 +167,30 @@ final class ListPage extends Page {
         Look.margins(place, 28, 84, 28, 0);
         middle.addView(empty, place);
 
-        LinearLayout foot = Look.row(app);
-        Look.pad(foot, 14, 26, 14, 14);
-        GradientDrawable fade = new GradientDrawable();
-        fade.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-        // All of it is covered from where the tabs begin.
-        fade.setColors(new int[] {0x0016181A, Look.BACK, Look.BACK}, new float[] {0, 26 / 98f, 1});
-        foot.setBackground(fade);
-        LinearLayout tabs = Look.row(app);
-        tabs.setBackground(Look.round(Look.CARD, 18));
-        Look.pad(tabs, 5, 5, 5, 5);
-        codes = new Tab(app, "Codes", Sign.CLOCK, Look.ORANGE, () -> turn(false));
-        logins = new Tab(app, "Passwords", Sign.KEY, 0xFF5B97F5, () -> turn(true));
-        tabs.addView(codes, new LinearLayout.LayoutParams(0, -1, 1));
-        tabs.addView(logins, new LinearLayout.LayoutParams(0, -1, 1.12f));
-        foot.addView(tabs, new LinearLayout.LayoutParams(0, Look.dp(58), 1));
-        plus = Look.button(app, Sign.PLUS, 26, 0xFFFFFFFF, "New", this::add);
-        plus.setBackground(Look.round(Look.BLUE, 18));
-        Look.margins(Look.add(foot, plus, 58, 58), 10, 0, 0, 0);
-        middle.addView(foot, Look.at(-1, 0, Gravity.BOTTOM));
+        View fade = new View(app);
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x0016181A, 0xE016181A}));
+        middle.addView(fade, Look.at(-1, 76, Gravity.BOTTOM));
+        glass = new Glass(app, list);
+        Look.pad(glass, 17, 0, 1, 0);
+        Look.margins(Look.add(glass, Look.sign(app, Sign.SEARCH, 20, 0xFFC3C7CA), 20, 20), 0, 0, 11, 0);
+        search = Look.field(app, "Search", false);
+        search.setHintTextColor(0xFFC3C7CA);
+        search.setImeOptions(search.getImeOptions() & ~android.view.inputmethod.EditorInfo.IME_MASK_ACTION | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        Look.fill(glass, search);
+        clear = Look.button(app, "M7 7 L17 17 M17 7 L7 17", 20, 0xFFC3C7CA, "Clear", this::enough);
+        Look.add(glass, clear, 42, 48);
+        View line = new View(app);
+        line.setBackgroundColor(0x2AFFFFFF);
+        Look.add(glass, line, 1, 22);
+        plus = Look.button(app, Sign.PLUS, 23, Look.TEXT, "New", this::add);
+        plus.setForeground(new Look.Grow(plus, Look.dp(23)));
+        Look.add(glass, plus, 50, 48);
+        glass.setOnClickListener(v -> app.showKeys(search));
+        middle.addView(glass, place(0));
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int state) {}
+            @Override public void onScroll(AbsListView view, int first, int seen, int all) { glass.invalidate(); }
+        });
         Look.fill(all, middle);
 
         search.addTextChangedListener(new TextWatcher() {
@@ -202,19 +206,18 @@ final class ListPage extends Page {
         again();
     }
 
-    /** The search takes the place of the title, and gives it back. */
-    private void look(boolean on) {
-        if (on == (looking.getVisibility() == VISIBLE)) return;
-        View come = on ? looking : top, go = on ? top : looking;
-        come.setVisibility(VISIBLE);
-        come.setAlpha(0);
-        come.animate().alpha(1).setDuration(Look.QUICK);
-        go.animate().alpha(0).setDuration(Look.QUICK).withEndAction(() -> go.setVisibility(GONE));
-        if (on) app.showKeys(search);
-        else {
-            search.setText("");
-            app.hideKeys();
-        }
+    /** The search has done what it was for. */
+    private void enough() {
+        search.setText("");
+        all.requestFocus();
+        app.hideKeys();
+    }
+
+    /** At the foot, where a thumb is. On a tablet or on its side it would be far too wide. */
+    private FrameLayout.LayoutParams place(int width) {
+        FrameLayout.LayoutParams out = new FrameLayout.LayoutParams(width == 0 ? -1 : Math.min(width - Look.dp(28), Look.dp(480)), Look.dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        out.setMargins(0, 0, 0, Look.dp(12));
+        return out;
     }
 
     private void add() {
@@ -237,13 +240,11 @@ final class ListPage extends Page {
         logins.set(to, true);
         again();
         list.setSelectionFromTop(first[now], down[now]);
-        for (View one : new View[] {list, empty, title}) {
+        for (View one : new View[] {list, empty}) {
             one.animate().cancel();
             one.setAlpha(0);
-            if (one != title) {
-                one.setScaleX(.97f);
-                one.setScaleY(.97f);
-            }
+            one.setScaleX(.97f);
+            one.setScaleY(.97f);
             one.animate().alpha(1).scaleX(1).scaleY(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
         }
     }
@@ -262,13 +263,15 @@ final class ListPage extends Page {
         list.animate().alpha(1).scaleX(1).scaleY(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
     }
 
-    /** Large letters on a small phone leave less room beside the three buttons. */
+    /** Large letters or a small phone leave less room for the two names. */
     private void fit() {
-        float room = getWidth() - Look.dp(22 + 8 + 4) - Look.dp(48) * (way.getVisibility() == VISIBLE ? 3 : 2);
-        title.setTextSize(27);
         if (getWidth() == 0) return;
-        float wide = title.getPaint().measureText(title.getText().toString());
-        if (wide > room) title.setTextSize(27 * room / wide);
+        codes.setTextSize(25);
+        logins.setTextSize(25);
+        float room = getWidth() - Look.dp(14 + 8 + 2 * 48), wide = codes.wide() + logins.wide(), edges = Look.dp(4 * 8);
+        if (wide + edges <= room) return;
+        codes.setTextSize(25 * (room - edges) / wide);
+        logins.setTextSize(25 * (room - edges) / wide);
     }
 
     /** A swipe to the side opens the other tab too. */
@@ -299,7 +302,6 @@ final class ListPage extends Page {
 
     @Override void again() {
         if (list == null) return;
-        title.setText(onLogins ? "Passwords" : "Codes");
         plus.setContentDescription(onLogins ? "New password" : "New code");
         groups();
         JSONArray[] found = {new JSONArray()};
@@ -311,7 +313,8 @@ final class ListPage extends Page {
         way.setVisibility(onLogins && !(lines.isEmpty() && group.isEmpty()) ? VISIBLE : GONE);
         way.setImageDrawable(new Sign(inLines ? Sign.GROUPS : Sign.LINES, 24, 0xFFB4B8BC));
         way.setContentDescription(inLines ? "Show tiles" : "Show a list with usernames");
-        fit();
+        clear.setVisibility(search.length() > 0 ? VISIBLE : GONE);
+        glass.invalidate();
         adapter.notifyDataSetChanged();
         empty.removeAllViews();
         renewed();
@@ -459,6 +462,7 @@ final class ListPage extends Page {
 
     /** Draws the codes that can be seen again. */
     private void touch() {
+        glass.invalidate();
         for (int i = 0; i < list.getChildCount(); i++) {
             if (list.getChildAt(i) instanceof LinearLayout line && line.getChildCount() > 0 && line.getChildAt(0) instanceof Card) for (int j = 0; j < line.getChildCount(); j++) line.getChildAt(j).invalidate();
         }
@@ -494,7 +498,10 @@ final class ListPage extends Page {
 
     @Override protected void onSizeChanged(int width, int height, int before, int was) {
         super.onSizeChanged(width, height, before, was);
-        post(this::fit);
+        post(() -> {
+            fit();
+            glass.setLayoutParams(place(width));
+        });
         // A tablet or a phone on its side has room for more.
         float room = width / Look.density;
         int tiles = Math.max(3, Math.round(room / 137)), cards = Math.max(1, Math.round(room / 410));
@@ -520,8 +527,8 @@ final class ListPage extends Page {
     }
 
     @Override boolean back() {
-        if (looking.getVisibility() != VISIBLE) return false;
-        look(false);
+        if (search.length() == 0) return false;
+        enough();
         return true;
     }
 
@@ -624,7 +631,7 @@ final class ListPage extends Page {
         Slip(Context context) {
             super(context);
             // With the phone's largest letters two lines need more.
-            setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, Math.max(Look.dp(66), Math.round(Look.sp(16.5f) + Look.sp(20.5f)) + Look.dp(28))));
+            setLayoutParams(new AbsListView.LayoutParams(-1, Math.max(Look.dp(66), Math.round(Look.sp(16.5f) + Look.sp(20.5f)) + Look.dp(28))));
             Look.press(this, 18, () -> open(item));
         }
 
@@ -726,34 +733,25 @@ final class ListPage extends Page {
         }
     }
 
-    /** One of the two at the foot. The highlight grows from its middle. */
-    private static final class Tab extends LinearLayout {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextView words;
-        private final ImageView mark;
+    /** One of the two names at the top. The one that's open is white. */
+    private static final class Name extends TextView {
         private float much;
         private ValueAnimator moving;
 
-        Tab(Context context, String name, String sign, int colour, Runnable action) {
+        Name(Context context, String name, Runnable action) {
             super(context);
+            setText(name);
+            setTypeface(Look.bold);
+            setTextSize(25);
+            setIncludeFontPadding(false);
+            setSingleLine();
             setGravity(Gravity.CENTER);
-            setWillNotDraw(false);
-            mark = Look.sign(context, sign, 20, colour);
-            Look.margins(Look.add(this, mark, 20, 20), 0, 0, 9, 0);
-            words = Look.text(context, name, 15, true, Look.QUIET);
-            Look.add(this, words, 0, 0);
-            words.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            Look.pad(this, 8, 0, 8, 0);
             setContentDescription(name + " tab");
-            Look.press(this, 14, action);
+            Look.press(this, 13, action);
         }
 
-        /** With large letters on a small phone the words count more than the drawing. */
-        @Override protected void onMeasure(int width, int height) {
-            float room = MeasureSpec.getSize(width) - Look.dp(12), wide = words.getPaint().measureText(words.getText().toString());
-            mark.setVisibility(wide + Look.dp(29) > room ? GONE : VISIBLE);
-            words.setTextScaleX(Math.min(1, room / wide));
-            super.onMeasure(width, height);
-        }
+        float wide() { return getPaint().measureText(getText().toString()); }
 
         void set(boolean on, boolean moves) {
             setSelected(on);
@@ -762,20 +760,103 @@ final class ListPage extends Page {
             moving.setInterpolator(Look.EASE);
             moving.addUpdateListener(a -> {
                 much = (float) a.getAnimatedValue();
-                words.setTextColor(Look.mix(Look.QUIET, Look.TEXT, much));
-                mark.setAlpha(.7f + .3f * much);
-                invalidate();
+                setTextColor(Look.mix(0xFF70767B, Look.TEXT, much));
             });
             moving.start();
         }
+    }
+
+    /** A row of frosted glass over the list. What's under it is drawn once more, very small, blurred and made large again. */
+    private static final class Glass extends LinearLayout {
+        /** How many of the small picture's dots there are more on every side, for the blur. */
+        private static final int EDGE = 9, FAR = 3;
+        private final View under;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG), tint = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix place = new Matrix();
+        private Bitmap small;
+        private BitmapShader shader;
+        private int[] dots, more;
+
+        Glass(Context context, View under) {
+            super(context);
+            this.under = under;
+            setGravity(Gravity.CENTER_VERTICAL);
+            setWillNotDraw(false);
+            setElevation(Look.dp(6));
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) { outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() / 2f); }
+            });
+            ColorMatrix strong = new ColorMatrix();
+            strong.setSaturation(1.7f);
+            paint.setColorFilter(new ColorMatrixColorFilter(strong));
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(Math.max(1, Look.dp(1)));
+        }
+
+        @Override protected void onSizeChanged(int width, int height, int before, int was) {
+            super.onSizeChanged(width, height, before, was);
+            if (width == 0 || height == 0) return;
+            float step = Look.dp(3);
+            small = Bitmap.createBitmap((int) Math.ceil(width / step) + 2 * EDGE, (int) Math.ceil(height / step) + 2 * EDGE, Bitmap.Config.ARGB_8888);
+            dots = new int[small.getWidth() * small.getHeight()];
+            more = new int[dots.length];
+            shader = new BitmapShader(small, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            place.setScale(step, step);
+            place.postTranslate(-EDGE * step, -EDGE * step);
+            shader.setLocalMatrix(place);
+            tint.setShader(new LinearGradient(0, 0, 0, height, 0xA83A3E41, 0xA82B2F32, Shader.TileMode.CLAMP));
+            rim.setShader(new LinearGradient(0, 0, 0, height, 0x40FFFFFF, 0x1CFFFFFF, Shader.TileMode.CLAMP));
+        }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (much > 0) {
-                float x = getWidth() * (1 - much) * .16f, y = getHeight() * (1 - much) * .16f, round = Look.dp(14);
-                paint.setColor(Look.mix(0x003A3E42, 0xFF3A3E42, much));
-                canvas.drawRoundRect(x, y, getWidth() - x, getHeight() - y, round, round, paint);
+            if (small == null) return;
+            float step = Look.dp(3), round = getHeight() / 2f, line = rim.getStrokeWidth() / 2;
+            small.eraseColor(Look.BACK);
+            if (under.getVisibility() == VISIBLE) {
+                Canvas on = new Canvas(small);
+                on.scale(1 / step, 1 / step);
+                on.translate(EDGE * step - getLeft() + under.getLeft(), EDGE * step - getTop() + under.getTop());
+                under.draw(on);
             }
-            super.onDraw(canvas);
+            blur();
+            // Told anew, or it would keep the picture from before.
+            shader = new BitmapShader(small, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            shader.setLocalMatrix(place);
+            paint.setShader(shader);
+            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), round, round, paint);
+            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), round, round, tint);
+            canvas.drawRoundRect(line, line, getWidth() - line, getHeight() - line, round - line, round - line, rim);
+        }
+
+        /** Three times the middle of what's around looks like real frosted glass. */
+        private void blur() {
+            int wide = small.getWidth(), high = small.getHeight();
+            small.getPixels(dots, 0, wide, 0, 0, wide, high);
+            for (int i = 0; i < 3; i++) {
+                along(dots, more, wide, high, 1, wide);
+                along(more, dots, high, wide, wide, 1);
+            }
+            small.setPixels(dots, 0, wide, 0, 0, wide, high);
+        }
+
+        private static void along(int[] from, int[] to, int length, int lines, int next, int down) {
+            int all = 2 * FAR + 1;
+            for (int line = 0; line < lines; line++) {
+                int start = line * down, red = 0, green = 0, blue = 0;
+                for (int i = -FAR; i <= FAR; i++) {
+                    int one = from[start + Math.max(0, Math.min(length - 1, i)) * next];
+                    red += one >> 16 & 255;
+                    green += one >> 8 & 255;
+                    blue += one & 255;
+                }
+                for (int i = 0; i < length; i++) {
+                    to[start + i * next] = 0xFF000000 | red / all << 16 | green / all << 8 | blue / all;
+                    int come = from[start + Math.min(length - 1, i + FAR + 1) * next], go = from[start + Math.max(0, i - FAR) * next];
+                    red += (come >> 16 & 255) - (go >> 16 & 255);
+                    green += (come >> 8 & 255) - (go >> 8 & 255);
+                    blue += (come & 255) - (go & 255);
+                }
+            }
         }
     }
 }
