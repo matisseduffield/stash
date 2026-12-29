@@ -163,6 +163,12 @@ public class PretendPhone {
         begin(false);
         assertTrue(sees("Open a copy from my PC") && sees("Start fresh"));
         photo("01 new");
+        press("Open a copy from my PC");
+        assertTrue("the way isn't shown", sees("then My Drive, then Kit Backup") && sees("vault.dat"));
+        photo("57 where the copy is");
+        app.onBackPressed();
+        rest();
+        assertTrue(sees("Start fresh"));
         press("Start fresh");
         photo("02 choose a password");
         type("Master password", "short", false);
@@ -621,6 +627,11 @@ public class PretendPhone {
         assertFalse(Core.open());
     }
 
+    @Test public void the_way_has_the_right_logo() throws Exception {
+        assertTrue(Files.readAllLines(TRIAL.resolveSibling("core").resolve("assets/logos.txt")).get(Way.DRIVE).contains(" googledrive "));
+        assertNotNull(Core.picture(Way.DRIVE));
+    }
+
     @Test public void linked_with_a_pc() throws Exception {
         unlock();
         String code = Files.readString(TRIAL.resolve("pair/code.txt")).strip();
@@ -632,11 +643,15 @@ public class PretendPhone {
         app.go(new PcPage(app, null));
         rest();
         photo("17 your pc");
+        assertFalse(sees("three lines"));
         ((PcPage) app.pages.get(1)).scanned(code);
         rest();
+        assertTrue("the way isn't shown", sees("then My Drive, then Stash phone.step"));
+        photo("55 where the file is");
         press("Choose the file");
         shadowOf(app).receiveResult(shadowOf(app).getNextStartedActivityForResult().intent, android.app.Activity.RESULT_OK, new Intent().setData(file));
         rest();
+        assertFalse(sees("three lines"));
         photo("18 pc password");
         type("Master password from your PC", MASTER, true);
         assertFalse("the phone's own password isn't the PC's", sees("In step"));
@@ -855,6 +870,7 @@ public class PretendPhone {
         assertTrue(app.pages.get(0) instanceof ListPage);
         photo("47 fresh");
         press("Bring passwords in");
+        photo("58 bring in");
         press("A copy from my PC");
         chosen(file("vault.dat", Files.readAllBytes(TRIAL.resolve("vault.dat"))));
         photo("48 its password");
@@ -968,6 +984,20 @@ public class PretendPhone {
         shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(LETTER));
         rest();
         assertTrue(!Core.open() && app.pages.size() == 1 && app.pages.get(0) instanceof Door);
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void the_way_to_the_file_with_the_largest_letters() throws Exception {
+        unlock();
+        app.go(new PcPage(app, Files.readString(TRIAL.resolve("pair/code.txt")).strip()));
+        rest();
+        for (View view : all()) if (view instanceof Way) view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true);
+        rest();
+        photo("56 where the file is, largest letters");
+        press("Choose the file");
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, shadowOf(app).getNextStartedActivityForResult().intent.getAction());
+        app.go(new BringPage(app));
+        rest();
+        assertTrue(sees("then My Drive, then Kit Backup"));
     }
 
     @Test public void leaving_right_after_link() throws Exception {

@@ -1,7 +1,5 @@
 package cc.taskbar.stash;
 
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -12,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /** The PC this phone is in step with, or how to link one. */
 final class PcPage extends Page {
@@ -23,6 +22,8 @@ final class PcPage extends Page {
     private EditText field;
     /** It's linked, but the PC has a new code, or someone wants to start over. */
     private boolean anew;
+    /** How it was drawn last. */
+    private int before = -1;
 
     PcPage(MainActivity app, String code) {
         super(app);
@@ -47,9 +48,9 @@ final class PcPage extends Page {
         boolean linked = heard != null, file = InStep.on(app), well = linked && file && InStep.trouble == null && !anew && code == null;
         anew |= linked && (code != null || InStep.newCode());
 
-        Both both = new Both(well);
-        both.setBackground(well ? Look.slope(0xFF2F8F4E, 0xFF1B3D29, 20) : Look.slope(0xFF3A3F44, 0xFF24272A, 20));
-        Look.margins(Look.add(in, both, -1, 170), 0, 0, 0, 12);
+        int mood = well ? Both.WELL : InStep.trouble != null ? Both.TROUBLE : Both.NEW;
+        Look.margins(Look.add(in, new Both(app, mood, before >= 0 && before != mood), -1, 176), 0, 0, 0, 12);
+        before = mood;
 
         if (well) {
             LinearLayout card = card(in);
@@ -71,18 +72,19 @@ final class PcPage extends Page {
         LinearLayout card = card(in);
         if (linked && !anew) {
             // Everything is there but the file, which was moved or thrown away.
-            step(card, 1, false, "Choose the file in Google Drive", "Stash phone.step", () -> app.chooseFile(uri -> app.tried(() -> {
+            find(card, 1, uri -> app.tried(() -> {
                 InStep.choose(app, uri);
                 look();
-            })));
+            }));
             Look.margins(Look.add(in, Look.button(app, "Link it again", false, () -> {
                 anew = true;
                 again();
             }), -1, 52), 0, 0, 0, 8);
         } else {
             step(card, 1, code != null, linked ? "Scan the new code on your PC" : "Scan the code on your PC", "Stash, Settings, Phone", () -> app.go(new ScanPage(app, null)));
-            step(card, 2, letter != null, "Choose the file in Google Drive", "Stash phone.step", code == null ? null : () -> app.chooseFile(this::chosen));
-            step(card, 3, false, "Type your PC's master password", "Only this once", null);
+            if (code != null && letter == null) find(card, 2, this::chosen);
+            else step(card, 2, letter != null, "Choose the file in Google Drive", "Stash phone.step", code == null ? null : () -> app.chooseFile(this::chosen));
+            step(card, 3, false, "Type your PC's master password", "Only this once", code == null || letter == null ? null : () -> app.showKeys(field));
             field = null;
             if (code != null && letter != null) {
                 LinearLayout box = Look.card(app);
@@ -193,6 +195,13 @@ final class PcPage extends Page {
         Look.add(card, line, -1, 74);
     }
 
+    /** The step that's done in Android's own list of files, which opens anywhere but where the file is. So it shows the way first. */
+    private void find(LinearLayout card, int number, Consumer<Uri> then) {
+        step(card, number, false, "Choose the file in Google Drive", "This is where it is", () -> app.chooseFile(then));
+        Look.margins(Look.add(card, new Way(app, "Stash phone.step", "The file"), -1, 0), 16, 2, 16, 12);
+        Look.margins(Look.add(card, Look.button(app, "Choose the file", true, () -> app.chooseFile(then)), -1, 50), 16, 0, 16, 16);
+    }
+
     private void look() {
         busy = true;
         again();
@@ -201,35 +210,5 @@ final class PcPage extends Page {
             app.again();
             app.both();
         });
-    }
-
-    /** The two of them, drawn, with what's between them. */
-    private final class Both extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final boolean well;
-
-        Both(boolean well) {
-            super(PcPage.this.app);
-            this.well = well;
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            float d = Look.density, x = getWidth() / 2f + 12 * d, y = getHeight() / 2f;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3.2f * d);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(0xFFFFFFFF);
-            canvas.drawRoundRect(x - 122 * d, y - 36 * d, x - 38 * d, y + 18 * d, 8 * d, 8 * d, paint);
-            canvas.drawLine(x - 80 * d, y + 18 * d, x - 80 * d, y + 33 * d, paint);
-            canvas.drawLine(x - 94 * d, y + 33 * d, x - 66 * d, y + 33 * d, paint);
-            canvas.drawRoundRect(x + 62 * d, y - 36 * d, x + 98 * d, y + 34 * d, 9 * d, 9 * d, paint);
-            canvas.drawLine(x + 75 * d, y + 24 * d, x + 85 * d, y + 24 * d, paint);
-            paint.setAlpha(130);
-            canvas.drawLine(x - 22 * d, y, x - 10 * d, y, paint);
-            canvas.drawLine(x + 34 * d, y, x + 46 * d, y, paint);
-            Sign mark = new Sign(well ? Sign.CHECK : Sign.PLUS, 26, 0xFFFFFFFF, 2.6f);
-            mark.setBounds((int) (x - 1 * d), (int) (y - 13 * d), (int) (x + 25 * d), (int) (y + 13 * d));
-            mark.draw(canvas);
-        }
     }
 }

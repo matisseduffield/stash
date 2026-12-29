@@ -52,9 +52,7 @@ final class BringPage extends Page {
             Look.press(tile, 20, () -> app.chooseFile(this::read));
             Look.margins(Look.add(in, tile, -1, 164), 0, 0, 0, 12);
         }
-        TextView where = Look.words(app, "Kit keeps copies in Google Drive:\nKit Backup, your PC, Stash, the newest day, vault.dat", 14, Look.FAINT);
-        where.setGravity(Gravity.CENTER);
-        Look.margins(Look.add(in, where, -1, 0), 12, 8, 12, 0);
+        way(in, "Kit keeps copies in Google Drive");
     }
 
     private static String called(MainActivity app, Uri file) {

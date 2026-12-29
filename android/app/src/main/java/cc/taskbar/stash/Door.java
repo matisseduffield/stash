@@ -81,7 +81,7 @@ final class Door extends Page {
     private void welcome() {
         LinearLayout all = middle(96);
         Look.margins(Look.add(all, Look.text(app, "Stash", 30, true, Look.TEXT), 0, 0), 0, 0, 0, 34);
-        big(all, Sign.PC, Look.BLUE, "Open a copy from my PC", "From Google Drive or a file", () -> app.chooseFile(this::fromCopy));
+        big(all, Sign.PC, Look.BLUE, "Open a copy from my PC", "From Google Drive or a file", this::where);
         big(all, Sign.PLUS, Look.GREEN, "Start fresh", "Or link your PC after this", () -> password("Choose a master password", null));
     }
 
@@ -98,6 +98,17 @@ final class Door extends Page {
         Look.fill(tile, words);
         Look.press(tile, 18, action);
         Look.margins(Look.add(to, tile, -1, 84), 0, 0, 0, 12);
+    }
+
+    /** Android's own list of files opens anywhere but where the copies are, so this shows the way first. */
+    private void where() {
+        removeAllViews();
+        column = null;
+        LinearLayout all = whole();
+        head(all, "A copy from my PC");
+        LinearLayout in = scroll(all);
+        way(in, "Kit keeps copies in Google Drive");
+        Look.add(in, Look.button(app, "Choose the file", true, () -> app.chooseFile(this::fromCopy)), -1, 54);
     }
 
     private void fromCopy(Uri file) {
@@ -158,7 +169,7 @@ final class Door extends Page {
         words.setGravity(Gravity.CENTER);
         Look.margins(Look.add(all, words, -1, 0), 0, 0, 0, 24);
         big(all, Sign.CLOCK, Look.GREEN, "Open the last copy", "Kept on this phone", this::last);
-        big(all, Sign.PC, Look.BLUE, "Open a copy from my PC", "From Google Drive or a file", () -> app.chooseFile(this::fromCopy));
+        big(all, Sign.PC, Look.BLUE, "Open a copy from my PC", "From Google Drive or a file", this::where);
     }
 
     private void last() {
@@ -331,7 +342,7 @@ final class Door extends Page {
     }
 
     @Override boolean back() {
-        if (copy == null && second == null && !last || busy) return false;
+        if (copy == null && second == null && !last && column != null || busy) return false;
         copy = null;
         second = null;
         last = false;

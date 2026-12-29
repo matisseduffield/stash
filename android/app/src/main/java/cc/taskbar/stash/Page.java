@@ -73,6 +73,18 @@ abstract class Page extends FrameLayout {
         return inside;
     }
 
+    /** The way to the copies that Kit makes on the PC. */
+    void way(LinearLayout to, String title) {
+        LinearLayout card = Look.card(app);
+        Look.pad(card, 16, 18, 16, 18);
+        TextView name = Look.words(app, title, 15.5f, Look.TEXT);
+        name.setTypeface(Look.bold);
+        Look.margins(Look.add(card, name, -1, 0), 0, 0, 0, 14);
+        Look.add(card, new Way(app, "Kit Backup", "Kit Backup"), -1, 0);
+        Look.margins(Look.add(card, Look.words(app, "In there: your PC, Stash, the newest day, vault.dat", 14, Look.QUIET), -1, 0), 0, 12, 0, 0);
+        Look.margins(Look.add(to, card, -1, 0), 0, 0, 0, 12);
+    }
+
     LinearLayout whole() {
         LinearLayout out = Look.column(app);
         addView(out, new LayoutParams(-1, -1));
