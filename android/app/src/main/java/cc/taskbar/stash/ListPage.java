@@ -42,7 +42,7 @@ import org.json.JSONObject;
 
 /**
  * The main page, with two tabs whose names are its title: codes to copy on coloured cards, and a tile for every login, or a line with whose it is for
- * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list.
+ * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list, or to tell two codes with the same name apart.
  */
 final class ListPage extends Page {
     private final EditText search;
@@ -69,11 +69,15 @@ final class ListPage extends Page {
     private record Cards(List<Item> items) {}
     private record Tiles(List<Item> items, int across) {}
     private record Line(Item item, boolean first, boolean last) {}
-    private record Item(JSONObject row, String name) {
+    /** With what tells it from another with the same name, mostly whose it is. */
+    private record Item(JSONObject row, String name, String apart) {
         String key() { return row.optString("key"); }
         String user() { return row.optString("user"); }
+        /** The line under the name in the list. */
+        String under() { return user().isEmpty() || apart().isEmpty() || apart().equals(user()) ? user() + (user().isEmpty() ? apart() : "") : user() + ", " + apart(); }
         /** Beside whose it is, two with the same name need no number. */
-        String called() { return user().isEmpty() ? name : row.optString("name"); }
+        String called() { return under().isEmpty() ? name : row.optString("name"); }
+        String said() { return apart().isEmpty() ? name : name + ", " + apart(); }
         Integer icon() { return row.isNull("icon") ? null : row.optInt("icon"); }
     }
     private String copied;
@@ -310,7 +314,7 @@ final class ListPage extends Page {
         JSONArray[] found = {new JSONArray()};
         app.tried(() -> found[0] = rows(onLogins));
         lines.clear();
-        List<Item> items = named(found[0]);
+        List<Item> items = named(found[0], !onLogins || inLines);
         if (onLogins && inLines) for (int i = 0; i < items.size(); i++) lines.add(new Line(items.get(i), i == 0, i == items.size() - 1));
         else split(items, onLogins ? tilesAcross : cardsAcross, !onLogins);
         way.setVisibility(onLogins && !(lines.isEmpty() && group.isEmpty()) ? VISIBLE : GONE);
@@ -471,16 +475,16 @@ final class ListPage extends Page {
         }
     }
 
-    /** Two with the same name get a number, as whose they are is only told inside. */
-    private static List<Item> named(JSONArray rows) {
+    /** Two with the same name get a number, if nothing else tells them apart. The tiles don't say whose they are, that's only told inside. */
+    private static List<Item> named(JSONArray rows, boolean tells) {
         Map<String, Integer> many = new HashMap<>(), so = new HashMap<>();
-        for (int i = 0; i < rows.length(); i++) many.merge(rows.optJSONObject(i).optString("name"), 1, Integer::sum);
         List<Item> out = new ArrayList<>();
         for (int i = 0; i < rows.length(); i++) {
-            String name = rows.optJSONObject(i).optString("name");
-            int at = so.merge(name, 1, Integer::sum);
-            out.add(new Item(rows.optJSONObject(i), many.get(name) > 1 ? name + " " + at : name));
+            JSONObject row = rows.optJSONObject(i);
+            out.add(new Item(row, row.optString("name"), tells ? row.optString("apart") : ""));
+            if (out.get(i).apart.isEmpty()) many.merge(out.get(i).name, 1, Integer::sum);
         }
+        out.replaceAll(one -> !one.apart.isEmpty() || many.get(one.name) == 1 ? one : new Item(one.row, one.name + " " + so.merge(one.name, 1, Integer::sum), ""));
         return out;
     }
 
@@ -628,6 +632,14 @@ final class ListPage extends Page {
             letters.setColor(colour);
             canvas.drawText(TextUtils.ellipsize(what, letters, room, TextUtils.TruncateAt.END).toString(), x, y, letters);
         }
+
+        /** Cut in the middle if it's too long, as two of them often begin the same. */
+        void apart(Canvas canvas, float x, float y, float room, float size, int colour) {
+            letters.setTypeface(Look.bold);
+            letters.setTextSize(Look.sp(size));
+            letters.setColor(colour);
+            canvas.drawText(TextUtils.ellipsize(item.apart(), letters, room, TextUtils.TruncateAt.MIDDLE).toString(), x, y, letters);
+        }
     }
 
     /** A code on the colour of whose it is. A press copies it, holding it opens the entry. */
@@ -645,7 +657,7 @@ final class ListPage extends Page {
             item = now;
             logo = Look.logo(now.icon(), now.name, 40);
             setBackground(Look.slope(Look.tint(now.icon(), now.row.optString("name")), 0xFF25282B, 18));
-            setContentDescription("Copy the code for " + now.name);
+            setContentDescription("Copy the code for " + now.said());
             invalidate();
         }
 
@@ -657,7 +669,12 @@ final class ListPage extends Page {
             logo.draw(canvas);
             Look.ring(canvas, paint, getWidth() - Look.dp(33), getHeight() / 2f, Look.dp(11), item.row.optLong("period"), much);
             float most = getWidth() - left - Look.dp(60), first = Look.density * 17.5f + Look.sp(14.5f), second = first + Look.density * 4 + Look.sp(29);
-            if (much < 1) name(canvas, left, first, most, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
+            if (much < 1) {
+                // Whose it is comes beside the name, and the name never takes more than half of the line from it.
+                name(canvas, left, first, item.apart().isEmpty() ? most : most / 2, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
+                float wide = Math.min(letters.measureText(item.name), most / 2) + Look.dp(8);
+                if (!item.apart().isEmpty()) apart(canvas, left + wide, first, most - wide, 14.5f, Look.mix(0xFFFFFFFF, 0x00FFFFFF, much));
+            }
             if (much > 0) {
                 letters.setTypeface(Look.medium);
                 letters.setTextSize(Look.sp(14.5f));
@@ -722,7 +739,7 @@ final class ListPage extends Page {
         @Override void show(Item now) {
             item = now;
             logo = Look.logo(now.icon(), now.name, 38);
-            setContentDescription(now.user().isEmpty() ? now.called() : now.called() + ", " + now.user());
+            setContentDescription(now.under().isEmpty() ? now.called() : now.called() + ", " + now.under());
             invalidate();
         }
 
@@ -749,10 +766,10 @@ final class ListPage extends Page {
             canvas.drawLine(x - Look.dp(5), y - Look.dp(5), x, y, paint);
             canvas.drawLine(x - Look.dp(5), y + Look.dp(5), x, y, paint);
             float room = wide - left - Look.dp(42);
-            boolean alone = item.user().isEmpty();
+            boolean alone = item.under().isEmpty();
             float name = y + (alone ? Look.sp(16.5f) * .36f : -Look.sp(3.5f));
             words(canvas, item.called(), left, name, room, 16.5f, true, Look.TEXT);
-            if (!alone) words(canvas, item.user(), left, name + Look.sp(20.5f), room, 14, false, Look.QUIET);
+            if (!alone) words(canvas, item.under(), left, name + Look.sp(20.5f), room, 14, false, Look.QUIET);
         }
     }
 

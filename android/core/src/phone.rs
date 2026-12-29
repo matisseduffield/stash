@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::Cell, collections::BTreeMap, fs, path::{Path, PathBuf}, sync::Mutex};
+use std::{cell::Cell, collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, sync::Mutex};
 use zeroize::Zeroizing;
 
 mod extra;
@@ -72,6 +72,24 @@ struct Before {
     password: Zeroizing<String>,
     url: String,
     notes: Zeroizing<String>,
+}
+
+/// When something was last written down in the notebook, or heard from another device, in unix seconds.
+fn last_told(book: &Notebook) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Board {
+        marks: BTreeMap<String, Vec<String>>,
+    }
+    #[derive(Deserialize)]
+    struct Told {
+        me: String,
+        heard: u64,
+        board: Board,
+    }
+    let told: Told = serde_json::from_slice(&Zeroizing::new(serde_json::to_vec(book).ok()?)).ok()?;
+    // A mark is the time in thousandths, and then something random.
+    let mark = told.board.marks.get(&told.me).and_then(|marks| marks.iter().filter_map(|mark| mark.split('-').next()?.parse::<u64>().ok()).max());
+    Some(told.heard.max(mark.unwrap_or(0) / 1000))
 }
 
 /// Where the next version of a file that's sealed with another key waits until the store has that key too.
@@ -231,6 +249,11 @@ impl Phone {
         let (folder, file) = (self.folder.clone(), self.book_file());
         let Some(open) = &mut self.open else { return };
         let Some(mut book) = open.book.clone() else { return };
+        // If the store was saved and then nothing was written down any more, the copy is the newer of the two. What it has more is found
+        // by the next look, as a change made here.
+        if last_told(&book).is_none_or(|told| told <= open.contents.saved) {
+            return;
+        }
         let (mut contents, mut passwords) = (open.contents.clone(), open.passwords.clone());
         if book.renew(&mut contents, &mut passwords, clock) == Ok(true) && vault::save(&folder, &mut contents, Some(&passwords), &mut open.lock, clock / 1000).is_ok() {
             (open.contents, open.passwords, open.book) = (contents, passwords, Some(book));
@@ -295,7 +318,19 @@ impl Phone {
                 vault::write(&waiting(file), sealed)?;
             }
         }
-        vault::save(&folder, &mut open.contents, Some(&open.passwords), &mut lock, now)?;
+        // The copy of the last save makes way first. If it stops between the two, nothing with the old password may pass for the latest.
+        let latest = vault::backups(&folder).join("vault latest.dat");
+        let name = |at: u64| vault::backups(&folder).join(format!("vault {} {:02}-{:02}-{:02}.dat", vault::date(at), at / 3600 % 24, at / 60 % 60, at % 60));
+        let aside = (now..).map(name).find(|path| !path.exists()).expect("there's always a later second");
+        let moved = fs::rename(&latest, &aside).is_ok();
+        // Flushed, or after a power cut the file could be the new one and this still the old one. Where a folder can't be, nothing's lost.
+        let _ = fs::File::open(vault::backups(&folder)).and_then(|folder| folder.sync_all());
+        if let Err(why) = vault::save(&folder, &mut open.contents, Some(&open.passwords), &mut lock, now) {
+            if moved {
+                let _ = fs::rename(&aside, &latest);
+            }
+            return Err(why);
+        }
         open.lock = lock;
         for (file, _) in files.iter().filter(|(_, sealed)| sealed.is_some()) {
             let _ = fs::rename(waiting(file), file);
@@ -386,12 +421,22 @@ impl Phone {
                 let only = text("only");
                 let found = rows::search(&open.rows, &text("search"));
                 let group = Some(text("group")).filter(|name| !name.is_empty()).and_then(|name| open.contents.groups.iter().find(|group| group.name == name));
-                let fits = |row: &&&Row| match only.as_str() {
+                let fits = |row: &Row| match only.as_str() {
                     "codes" => row.code.is_some(),
                     "passwords" => row.login.is_some(),
                     _ => true,
                 };
-                Ok(found.iter().filter(fits).filter(|row| group.is_none_or(|group| group.has(row))).map(|row| open.shown(row, now)).collect())
+                // Among all of them, so one that's looked for says the same as it does in the whole list.
+                let mut same: HashMap<String, Vec<&Row>> = HashMap::new();
+                for row in open.rows.iter().filter(|row| fits(row)) {
+                    same.entry(row.name.trim().to_lowercase()).or_default().push(row);
+                }
+                let shown = |row: &&Row| {
+                    let mut out = open.shown(row, now);
+                    out["apart"] = json!(open.apart(row, &same[&row.name.trim().to_lowercase()]));
+                    out
+                };
+                Ok(found.iter().filter(|row| fits(row) && group.is_none_or(|group| group.has(row))).map(shown).collect())
             }
             "entry" => {
                 let row = self.unique(&text("key"))?;
@@ -662,6 +707,20 @@ impl Open {
 
     fn write_apps(&self, file: &Path) -> Result<(), String> {
         self.sealed_apps(&self.lock)?.map_or(Ok(()), |sealed| vault::write(file, &sealed))
+    }
+
+    /// What tells one from the others with the same name: whose it is, or else its site or its group. Nothing if it's the only one.
+    fn apart(&self, row: &Row, same: &[&Row]) -> String {
+        if same.len() < 2 {
+            return String::new();
+        }
+        let tells: [&dyn Fn(&Row) -> String; 4] = [
+            &|row| row.shown.clone(),
+            &|row| row.code.map_or(String::new(), |at| self.contents.accounts[at].subtitle().to_owned()),
+            &|row| row.login.map_or(String::new(), |at| site::short(&self.passwords.logins[at].url)),
+            &|row| self.contents.groups.iter().find(|group| group.has(row)).map_or(String::new(), |group| group.name.clone()),
+        ];
+        tells.iter().map(|tell| (tell(row), tell)).find(|(says, tell)| !says.trim().is_empty() && same.iter().filter(|other| tell(other).eq_ignore_ascii_case(says)).count() == 1).map_or(String::new(), |(says, _)| says)
     }
 
     fn shown(&self, row: &Row, now: u64) -> Value {

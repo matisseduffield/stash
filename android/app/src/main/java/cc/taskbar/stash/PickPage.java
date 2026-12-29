@@ -63,7 +63,7 @@ final class PickPage extends Page {
             if (i > 0) Look.rule(card, 68);
             LinearLayout line = Look.row(app);
             Look.pad(line, 16, 0, 16, 0);
-            String name = row.optString("name"), user = row.optString("user");
+            String name = row.optString("name"), user = row.optString("user").isEmpty() ? row.optString("apart") : row.optString("user");
             ImageView logo = new ImageView(app);
             logo.setImageDrawable(Look.logo(row.isNull("icon") ? null : row.optInt("icon"), name, 36));
             Look.margins(Look.add(line, logo, 36, 36), 0, 0, 16, 0);

@@ -377,6 +377,53 @@ public class PretendPhone {
         assertTrue(sees("Spotify") && app.pages.size() == 1);
     }
 
+    private void more(String title, String user, String url, String secret) {
+        Core.ask("save", "key", "", "title", title, "username", user, "password", title.isEmpty() ? "" : "made up " + user, "url", url, "notes", "", "code", secret);
+    }
+
+    /** A second Discord and a second GitHub, one with a login and one that's only a code, and a long one. */
+    private void two_of_the_same() throws Exception {
+        more("Discord", "alex.work", "discord.com", "GEZDGNBVGY3TQOJQ");
+        more("", "", "", "otpauth://totp/GitHub:alexandra.longname.with.a.lot.more%40mail.example.com?secret=MZXW6YTBOJQWCYLB&issuer=GitHub");
+        app.pages.get(0).again();
+        rest();
+    }
+
+    @Test public void two_with_the_same_name_say_whose_they_are() throws Exception {
+        unlock();
+        for (View view : all()) assertFalse(said(view), said(view).contains("alexplays"));
+        two_of_the_same();
+        photo("49 two of the same");
+        assertTrue(sees("Copy the code for Discord, alexplays") && sees("Copy the code for Discord, alex.work"));
+        assertFalse(sees("Copy the code for Discord 1") || sees("Copy the code for Discord 2"));
+        press("Copy the code for Discord, alex.work");
+        String work = copied();
+        rest();
+        press("Copy the code for Discord, alexplays");
+        assertNotEquals(work, copied());
+        // Looked for, it still says so.
+        type("Search", "work", false);
+        assertTrue(sees("Copy the code for Discord, alex.work") && !sees("alexplays"));
+        app.onBackPressed();
+        rest();
+        press("Passwords tab");
+        // The tiles say it only inside, as always.
+        photo("50 two of the same, tiles");
+        assertTrue(sees("Discord 1") && sees("Discord 2") && !sees("alexplays"));
+        press("Show a list with usernames");
+        photo("51 two of the same, list");
+        assertTrue(sees("Discord, alexplays") && sees("Discord, alex.work") && !sees("Discord 1"));
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2f) public void two_with_the_same_name_in_the_largest_letters() throws Exception {
+        unlock();
+        two_of_the_same();
+        photo("52 two of the same, largest letters");
+        press("Passwords tab");
+        press("Show a list with usernames");
+        photo("53 two of the same, list, largest letters");
+    }
+
     @Test public void passwords_as_a_list_with_usernames() throws Exception {
         unlock();
         // Codes stay as they are.
