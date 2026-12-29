@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /** The PC this phone is in step with, or how to link one. */
 final class PcPage extends Page {
@@ -71,17 +72,18 @@ final class PcPage extends Page {
         LinearLayout card = card(in);
         if (linked && !anew) {
             // Everything is there but the file, which was moved or thrown away.
-            step(card, 1, false, "Choose the file in Google Drive", "Stash phone.step", () -> app.chooseFile(uri -> app.tried(() -> {
+            find(card, 1, uri -> app.tried(() -> {
                 InStep.choose(app, uri);
                 look();
-            })));
+            }));
             Look.margins(Look.add(in, Look.button(app, "Link it again", false, () -> {
                 anew = true;
                 again();
             }), -1, 52), 0, 0, 0, 8);
         } else {
             step(card, 1, code != null, linked ? "Scan the new code on your PC" : "Scan the code on your PC", "Stash, Settings, Phone", () -> app.go(new ScanPage(app, null)));
-            step(card, 2, letter != null, "Choose the file in Google Drive", "Stash phone.step", code == null ? null : () -> app.chooseFile(this::chosen));
+            if (code != null && letter == null) find(card, 2, this::chosen);
+            else step(card, 2, letter != null, "Choose the file in Google Drive", "Stash phone.step", code == null ? null : () -> app.chooseFile(this::chosen));
             step(card, 3, false, "Type your PC's master password", "Only this once", null);
             field = null;
             if (code != null && letter != null) {
@@ -191,6 +193,13 @@ final class PcPage extends Page {
         Look.fill(line, words);
         if (action != null) Look.press(line, 16, action);
         Look.add(card, line, -1, 74);
+    }
+
+    /** The step that's done in Android's own list of files, which opens anywhere but where the file is. So it shows the way first. */
+    private void find(LinearLayout card, int number, Consumer<Uri> then) {
+        step(card, number, false, "Choose the file in Google Drive", "This is where it is", () -> app.chooseFile(then));
+        Look.margins(Look.add(card, new Way(app, "Stash phone.step", "The file"), -1, 0), 16, 2, 16, 12);
+        Look.margins(Look.add(card, Look.button(app, "Choose the file", true, () -> app.chooseFile(then)), -1, 50), 16, 0, 16, 16);
     }
 
     private void look() {
