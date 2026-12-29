@@ -815,7 +815,7 @@ mod java {
     /// When the copy that's in its place now was saved, in seconds, or 0 if the password opens none.
     #[unsafe(no_mangle)]
     extern "system" fn Java_cc_taskbar_stash_Core_rescue(mut env: JNIEnv, _: JClass, password: JByteArray, clock: jlong) -> jlong {
-        run(&mut env, 0, |env, phone| Ok(phone.rescue(&words(env, &password)?, clock as u64)?.unwrap_or(0) as jlong))
+        run(&mut env, 0, |env, phone| Ok(phone.rescue(&words(env, &password)?, clock as u64)?.map_or(0, |saved| saved.max(1)) as jlong))
     }
 
     #[unsafe(no_mangle)]

@@ -1183,6 +1183,54 @@ public class PretendPhone {
         assertFalse("the file was emptied for nothing", opened[0]);
     }
 
+    /** Android's own files: how large they say they are, what's really in them, and which were taken away. */
+    public static final class Files2 extends android.content.ContentProvider {
+        static final java.util.Map<String, Object[]> all = new java.util.HashMap<>();
+        static final List<String> gone = new ArrayList<>();
+        @Override public boolean onCreate() { return true; }
+        @Override public android.database.Cursor query(Uri file, String[] what, String a, String[] b, String c) {
+            var out = new android.database.MatrixCursor(new String[] {android.provider.OpenableColumns.SIZE});
+            out.addRow(new Object[] {all.get(file.getLastPathSegment())[0]});
+            return out;
+        }
+        @Override public android.os.Bundle call(String what, String arg, android.os.Bundle with) {
+            if (what.equals("android:deleteDocument")) gone.add(with.getParcelable("uri", Uri.class).getLastPathSegment());
+            return new android.os.Bundle();
+        }
+        @Override public String getType(Uri file) { return null; }
+        @Override public Uri insert(Uri file, android.content.ContentValues what) { return null; }
+        @Override public int delete(Uri file, String a, String[] b) { return 0; }
+        @Override public int update(Uri file, android.content.ContentValues what, String a, String[] b) { return 0; }
+    }
+
+    @Test public void only_a_file_that_is_surely_empty_is_taken_away() throws Exception {
+        unlock();
+        Robolectric.setupContentProvider(Files2.class, "files.made.up");
+        Files2.gone.clear();
+        byte[] nothing = {}, backup = "an earlier backup".getBytes();
+        Object[][] files = {{"new", 0L, nothing}, {"earlier", (long) backup.length, backup}, {"unknown", null, nothing}, {"wrong size", 0L, backup}, {"away", 0L, null}};
+        press("Settings");
+        press("Backup");
+        for (Object[] one : files) {
+            Files2.all.put((String) one[0], new Object[] {one[1]});
+            Uri file = new Uri.Builder().scheme("content").authority("files.made.up").appendPath("document").appendPath((String) one[0]).build();
+            shadowOf(app.getContentResolver()).registerInputStreamSupplier(file, () -> { if (one[2] == null) throw new IllegalArgumentException(); return new ByteArrayInputStream((byte[]) one[2]); });
+            press("Save a backup");
+            Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+            phone.pause().stop();
+            app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+            rest();
+            phone.restart();
+            shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(file));
+            phone.resume();
+            rest();
+            type("Master password", MASTER, true);
+            press("Settings");
+            press("Backup");
+        }
+        assertEquals(List.of("new"), Files2.gone);
+    }
+
     /** The words at the foot. */
     private String note() {
         for (int i = app.root.getChildCount() - 1; i >= 0; i--) if (app.root.getChildAt(i) instanceof TextView text) return text.getText().toString();

@@ -345,14 +345,8 @@ public class MainActivity extends Activity {
                 return;
             }
             say("Stash was locked meanwhile. Open it and try again.");
-            // Android made an empty file already.
-            if (made) InStep.work.execute(() -> {
-                try {
-                    android.provider.DocumentsContract.deleteDocument(getContentResolver(), file);
-                } catch (java.io.IOException | RuntimeException e) {
-                    // Then it stays, empty.
-                }
-            });
+            // Android made an empty file already. One that was there before, to be written over, stays as it is.
+            if (made) InStep.work.execute(() -> InStep.dropEmpty(getContentResolver(), file));
         };
         away = true;
         try {

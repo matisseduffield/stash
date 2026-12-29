@@ -4,9 +4,12 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -123,6 +126,16 @@ final class InStep {
             out.write(what, from, what.length - from);
         } catch (RuntimeException e) {
             throw new IOException(e);
+        }
+    }
+
+    /** Takes away a file that was only just made, and only if it's surely empty: its size has to be known, and reading it has to agree. */
+    static void dropEmpty(ContentResolver from, Uri file) {
+        try (Cursor about = from.query(file, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            if (about == null || !about.moveToFirst() || about.isNull(0) || about.getLong(0) != 0) return;
+            if (read(from, file).length == 0) DocumentsContract.deleteDocument(from, file);
+        } catch (IOException | RuntimeException e) {
+            // Then it stays.
         }
     }
 
