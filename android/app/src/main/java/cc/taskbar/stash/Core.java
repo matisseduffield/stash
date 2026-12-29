@@ -1,0 +1,163 @@
+package cc.taskbar.stash;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.LruCache;
+import java.io.File;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+/** Stash itself, which is the same Rust code as on the PC. Everything secret stays in there until it's asked for. */
+final class Core {
+    static { System.loadLibrary("stash"); }
+
+    private static native void start(String folder);
+    private static native byte[] call0(String what, byte[] ask, long clock);
+    static native void create(byte[] password, long clock);
+    static native void take(byte[] copy, byte[] password, long clock);
+    static native boolean unlock(byte[] password);
+    static native boolean unlockKeys(byte[] keys);
+    static native byte[] keys();
+    static native boolean change(byte[] old, byte[] password, long clock);
+    private static native void lock();
+    private static native byte[] password(String key);
+    /** With what the PC showed, its master password and the file it left. False if the password isn't the PC's. */
+    static native boolean link(String code, byte[] password, String name, byte[] letter);
+    static native byte[] step(byte[] letter, long clock);
+    private static native byte[] icon(int icon);
+    private static native byte[] qr(byte[] grey, int width, int height);
+
+    static final int SIZE = 52;
+    private static final LruCache<Integer, Bitmap> icons = new LruCache<>(300);
+    /** Goes up with every change, so pages know to look again. */
+    static volatile int changes;
+    /** For tests, which need the time to stand still. */
+    static long pretend;
+
+    static void start(Context context) {
+        // Not in any backup Android makes: see the manifest.
+        assets = context.getAssets();
+        start(new File(context.getNoBackupFilesDir(), "stash").getPath());
+    }
+
+    static long now() { return pretend != 0 ? pretend : System.currentTimeMillis(); }
+
+    /** Asks for something, with pairs of names and values. */
+    @SuppressWarnings("unchecked")
+    static <T> T ask(String what, Object... with) {
+        try {
+            JSONObject ask = new JSONObject();
+            for (int i = 0; i < with.length; i += 2) ask.put((String) with[i], with[i + 1]);
+            byte[] in = ask.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] out;
+            try {
+                out = call0(what, in, now());
+            } finally {
+                Arrays.fill(in, (byte) 0);
+            }
+            Object answer = new JSONTokener(new String(out, StandardCharsets.UTF_8)).nextValue();
+            Arrays.fill(out, (byte) 0);
+            return (T) (answer == JSONObject.NULL ? null : answer);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String state() { return ask("state"); }
+    static boolean open() { return state().equals("open"); }
+
+    static JSONArray rows(String search, String only) { return ask("rows", "search", search, "only", only); }
+
+    static String passwordOf(String key) {
+        byte[] bytes = password(key);
+        String out = new String(bytes, StandardCharsets.UTF_8);
+        Arrays.fill(bytes, (byte) 0);
+        return out;
+    }
+
+    static void close() {
+        lock();
+        // Someone's own logos say something too.
+        icons.evictAll();
+        Look.TINTS.clear();
+        changes++;
+    }
+
+    static Bitmap picture(int icon) {
+        Bitmap known = icons.get(icon);
+        if (known != null) return known;
+        Bitmap sharp = sharp(icon);
+        if (sharp != null) {
+            icons.put(icon, sharp);
+            return sharp;
+        }
+        byte[] pixels = icon(icon);
+        if (pixels == null) return null;
+        Bitmap out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        int[] colours = new int[SIZE * SIZE];
+        for (int i = 0; i < colours.length; i++) {
+            int at = i * 4;
+            colours[i] = (pixels[at + 3] & 255) << 24 | (pixels[at] & 255) << 16 | (pixels[at + 1] & 255) << 8 | pixels[at + 2] & 255;
+        }
+        out.setPixels(colours, 0, SIZE, 0, 0, SIZE, SIZE);
+        icons.put(icon, out);
+        return out;
+    }
+
+    private static AssetManager assets;
+
+    /** The same logos, drawn three times as large for a phone. Not all of them have one. */
+    private static Bitmap sharp(int icon) {
+        if (assets == null) return null;
+        try (DataInputStream in = new DataInputStream(assets.open("logos.bin", AssetManager.ACCESS_RANDOM))) {
+            if (icon >= Integer.reverseBytes(in.readInt())) return null;
+            skip(in, 8L * icon);
+            int at = Integer.reverseBytes(in.readInt()), size = Integer.reverseBytes(in.readInt());
+            if (size == 0) return null;
+            skip(in, at - 12 - 8L * icon);
+            byte[] picture = new byte[size];
+            in.readFully(picture);
+            return BitmapFactory.decodeByteArray(picture, 0, picture.length);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void skip(InputStream in, long many) throws IOException {
+        while (many > 0) {
+            long gone = in.skip(many);
+            if (gone <= 0) throw new IOException();
+            many -= gone;
+        }
+    }
+
+    static String[] codesIn(byte[] grey, int width, int height) {
+        String all = new String(qr(grey, width, height), StandardCharsets.UTF_8);
+        return all.isEmpty() ? new String[0] : all.split("\n");
+    }
+
+    /** What was typed, without ever making it a String, which couldn't be wiped. */
+    static byte[] typed(android.text.Editable text) {
+        char[] letters = new char[text.length()];
+        text.getChars(0, letters.length, letters, 0);
+        ByteBuffer bytes = StandardCharsets.UTF_8.encode(CharBuffer.wrap(letters));
+        byte[] out = new byte[bytes.remaining()];
+        bytes.get(out);
+        Arrays.fill(bytes.array(), (byte) 0);
+        Arrays.fill(letters, '\0');
+        return out;
+    }
+
+    private Core() {}
+}

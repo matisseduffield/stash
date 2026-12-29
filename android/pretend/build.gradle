@@ -1,0 +1,41 @@
+// The real app on Android's own code, without a phone: gradle -p pretend test [-Pphotos=<folder>] [-Plegacy]
+plugins { id 'java' }
+repositories { mavenCentral() }
+def legacy = project.hasProperty('legacy')
+configurations.all {
+    exclude group: 'androidx.test'
+    exclude group: 'androidx.test.espresso'
+    // What draws. Without it everything runs, but there's nothing to see.
+    if (legacy) exclude module: 'nativeruntime-dist-compat'
+}
+dependencies {
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:android-all:16-robolectric-13921718-2'
+}
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+sourceSets.test.java.srcDirs = ['src/test/java', 'src/standin/java', '../app/src/main/java', project.findProperty('r') ?: '../made/r']
+test {
+    maxHeapSize = '3g'
+    outputs.upToDateWhen { false }
+    systemProperty 'trial', file('../trial').path
+    systemProperty 'photos', project.hasProperty('photos') ? file(project.photos).path : ''
+    systemProperty 'java.library.path', project.findProperty('lib') ?: file('../core/target/release').path
+    systemProperty 'robolectric.graphicsMode', legacy ? 'LEGACY' : 'NATIVE'
+    systemProperty 'robolectric.usePreinstrumentedJars', project.hasProperty('jars') ? 'false' : 'true'
+    if (project.hasProperty('jars')) { systemProperty 'robolectric.offline', 'true'; systemProperty 'robolectric.dependency.dir', project.jars }
+    testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = true }
+}
+// Where Android's own code finds the app's pictures and colours. `apk` is the finished app, or only that part of it.
+def at = layout.buildDirectory.dir('where')
+def where = tasks.register('where') {
+    outputs.dir at
+    doLast {
+        def out = new File(at.get().asFile, 'com/android/tools/test_config.properties')
+        out.parentFile.mkdirs()
+        def path = { it.path.replace('\\', '/') }
+        out.text = "android_custom_package=cc.taskbar.stash\nandroid_resource_apk=${path(file(project.findProperty('apk') ?: '../made/bare.apk'))}\nandroid_merged_manifest=${path(file(project.findProperty('manifest') ?: '../made/AndroidManifest.xml'))}\nandroid_merged_assets=${path(file('../app/src/main/assets'))}\n"
+    }
+}
+sourceSets.test.runtimeClasspath += files(at).builtBy(where)
+test.dependsOn where
