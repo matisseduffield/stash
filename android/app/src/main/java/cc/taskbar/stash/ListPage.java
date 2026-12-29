@@ -623,7 +623,8 @@ final class ListPage extends Page {
 
         Slip(Context context) {
             super(context);
-            setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, Look.dp(66)));
+            // With the phone's largest letters two lines need more.
+            setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, Math.max(Look.dp(66), Math.round(Look.sp(16.5f) + Look.sp(20.5f)) + Look.dp(28))));
             Look.press(this, 18, () -> open(item));
         }
 
