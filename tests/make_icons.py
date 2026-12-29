@@ -7,6 +7,7 @@ Each line of logos.txt: where the picture starts, its length, the logo's name, t
 import base64, html, io, json, os, re, sys, unicodedata
 from PIL import Image
 from playwright.sync_api import sync_playwright
+from light_logos import HOW, light, lists as too_dark
 SIZE = 52
 # Brands in the word list whose name may still begin a longer title ("Google work", "Netflix family").
 KNOWN = """adidas adobe alibaba amazon amd apple asus bmw cisco debian dell disney ebay epson expedia ferrari firefox flickr fujitsu garmin gmail
@@ -56,6 +57,7 @@ for line in open(here + "/logo_names.txt"):
     if line.strip() and line[0] != "#":
         key, rest = line.split(":", 1)
         if key in ("apart", "skip", "drop"): lists[key] = set(rest.split())
+        elif key in HOW: continue
         else: hand.setdefault(key, []).extend(rest.split())
 for key in lists["drop"] - set(hand):
     svgs.pop(key, None); names.pop(key, None); others.pop(key, None); spare.pop(key + "|", None)
@@ -144,11 +146,13 @@ for k in names:
     hold = lambda w: w not in mine and (w in words or len(w) < 4)  # a common word only counts when it's the whole title
     own = "~" + k if k in away else "=" + k if k in whole or hold(k) else k
     names[k] = [own] + [w for w in sorted("=" + w if hold(w) else w for w in plain if w != k) + sorted("=" + w for w in whole if w != k)] + sorted(s for s, o in owner.items() if o == k)
+darks = too_dark()
 for k in sorted(names):
     # The version made for dark backgrounds is often plain white, so it's only used where the coloured one is too dark.
     own = drawn.get(k + "|")
     im = fit(own if own and brightness(own) > .1 else drawn[k]) or (own and fit(own)) or (fit(drawn[k], 3.6) if k in extras else None) or next((f for n in range(len(others.get(k, []))) if (f := fit(drawn[f"{k}|{n}"]))), None)
     if im is None: continue
+    if k in darks: im = light(im, darks[k])
     f = io.BytesIO(); im.quantize(64, method=Image.FASTOCTREE).convert("RGBA").save(f, "WEBP", lossless=True, quality=100, method=6)  # a quarter smaller than PNG
     lines.append(f"{len(blob)} {f.tell()} " + " ".join(names[k])); blob += f.getvalue()
 here = os.path.join(here, "..", "assets")
