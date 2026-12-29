@@ -35,7 +35,7 @@ import org.json.JSONObject;
 /**
  * Gets new versions of Stash from its own page on GitHub, and does nothing at all until that's switched on. This is the only
  * part of the app that ever goes online. It asks for one small text a day and for the app itself, and sends nothing: GitHub sees
- * the name Stash and an address, as with any download. What comes back only goes in if it's signed with the very key this app is.
+ * the name Stash and an address, as with any download. What comes back only goes in if it's signed with the very key this app is, or with a new one that key has signed for.
  */
 final class Renew {
     /** Not in the one for the Play Store: there the store renews it, and app/src/store has a Renew that does nothing. */
@@ -245,7 +245,7 @@ final class Renew {
         }
     }
 
-    /** Stash itself, newer than this one, and signed with the same key. Android looks at that again when it goes in. */
+    /** Stash itself, newer than this one, and signed with the same key, or a new one that key has signed for. Android looks at that again when it goes in. */
     private static void right(Context app, File file) throws Wrong, PackageManager.NameNotFoundException {
         PackageManager packages = app.getPackageManager();
         PackageInfo there = packages.getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
