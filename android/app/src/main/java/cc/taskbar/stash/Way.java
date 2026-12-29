@@ -79,7 +79,7 @@ final class Way extends View {
             case 1 -> {
                 line(canvas, 24, wide, 0);
                 line(canvas, 44, wide, 1);
-                here(canvas, 70, wide);
+                here(canvas, 70, wide, 13);
                 drive(canvas, 16.5f, 70);
                 write(canvas, "Drive", 29, 70, 11, wide - 36);
                 line(canvas, 98, wide, 0);
@@ -88,7 +88,7 @@ final class Way extends View {
             case 2 -> {
                 drive(canvas, 16.5f, 20);
                 write(canvas, "Drive", 29, 20, 11, wide - 36);
-                here(canvas, 52, wide);
+                here(canvas, 52, wide, 13);
                 folder(canvas, 16.5f, 52);
                 write(canvas, "My Drive", 28, 52, 11, wide - 36);
                 for (int i = 0; i < 3; i++) line(canvas, 82 + i * 20, wide, i);
@@ -97,18 +97,26 @@ final class Way extends View {
                 folder(canvas, 16.5f, 20);
                 write(canvas, "My Drive", 28, 20, 11, wide - 36);
                 line(canvas, 48, wide, 0);
-                here(canvas, 74, wide);
-                write(canvas, last, 11, 74, 11, wide - 22);
-                line(canvas, 102, wide, 1);
-                line(canvas, 122, wide, 0);
+                // A long name goes on two lines, so it stays readable.
+                letters.setTextSize(11);
+                int cut = letters.measureText(last) > (wide - 22) * 1.1f ? last.indexOf(' ') : -1;
+                float more = cut < 0 ? 0 : 5;
+                here(canvas, 74 + more, wide, 13 + more);
+                if (cut < 0) write(canvas, last, 11, 74, 11, wide - 22);
+                else {
+                    write(canvas, last.substring(0, cut), 11, 72.5f, 11, wide - 22);
+                    write(canvas, last.substring(cut + 1), 11, 85.5f, 11, wide - 22);
+                }
+                line(canvas, 102 + 2 * more, wide, 1);
+                line(canvas, 122 + 2 * more, wide, 0);
             }
         }
     }
 
     /** The one to press. */
-    private void here(Canvas canvas, float y, float wide) {
+    private void here(Canvas canvas, float y, float wide, float half) {
         paint.setColor(Look.BLUE);
-        canvas.drawRoundRect(5, y - 13, wide - 5, y + 13, 8, 8, paint);
+        canvas.drawRoundRect(5, y - half, wide - 5, y + half, 8, 8, paint);
     }
 
     /** Something else in the list. */

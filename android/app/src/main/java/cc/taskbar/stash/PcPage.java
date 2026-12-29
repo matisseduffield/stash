@@ -84,7 +84,7 @@ final class PcPage extends Page {
             step(card, 1, code != null, linked ? "Scan the new code on your PC" : "Scan the code on your PC", "Stash, Settings, Phone", () -> app.go(new ScanPage(app, null)));
             if (code != null && letter == null) find(card, 2, this::chosen);
             else step(card, 2, letter != null, "Choose the file in Google Drive", "Stash phone.step", code == null ? null : () -> app.chooseFile(this::chosen));
-            step(card, 3, false, "Type your PC's master password", "Only this once", null);
+            step(card, 3, false, "Type your PC's master password", "Only this once", code == null || letter == null ? null : () -> app.showKeys(field));
             field = null;
             if (code != null && letter != null) {
                 LinearLayout box = Look.card(app);

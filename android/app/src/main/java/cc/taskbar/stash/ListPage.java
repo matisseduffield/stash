@@ -161,7 +161,7 @@ final class ListPage extends Page {
         list.setSelector(new android.graphics.drawable.ColorDrawable(0));
         list.setVerticalScrollBarEnabled(false);
         list.setClipToPadding(false);
-        Look.pad(list, 14, 4, 14, 94);
+        Look.pad(list, 14, 4, 14, 84);
         list.setAdapter(adapter);
         middle.addView(list, new FrameLayout.LayoutParams(-1, -1));
         empty = Look.column(app);
