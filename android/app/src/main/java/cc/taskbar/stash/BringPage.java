@@ -132,8 +132,7 @@ final class BringPage extends Page {
     private void locked() {
         boolean stash = found.optBoolean("stash");
         LinearLayout in = fresh(stash ? "A copy of Stash" : "Locked file");
-        ImageView lock = Look.sign(app, Sign.LOCK, 38, 0xFFFFFFFF);
-        lock.setBackground(Look.round(Look.BLUE, 22));
+        ImageView lock = Look.tile(app, Sign.LOCK, 38, 22, Look.TEXT);
         LinearLayout middle = Look.column(app);
         middle.setGravity(Gravity.CENTER_HORIZONTAL);
         Look.margins(Look.add(middle, lock, 80, 80), 0, 30, 0, 20);
@@ -188,14 +187,14 @@ final class BringPage extends Page {
             Look.margins(Look.add(in, logos, -1, 28), 0, 6, 0, 18);
         }
         LinearLayout card = Look.card(app);
-        if (same > 0) option(card, Sign.CHECK, Look.GREEN, "Already here", "" + same, null, null);
-        if (fuller > 0) option(card, Sign.PLUS, Look.BLUE, "Get what they lack", "" + fuller, null, null);
-        if (different > 0) toggle(card, Sign.AGAIN, Look.ORANGE, different == 1 ? "Replace 1 that differs" : "Replace " + different + " that differ", replace, on -> {
+        if (same > 0) option(card, Sign.CHECK, "Already here", "" + same, null, null);
+        if (fuller > 0) option(card, Sign.PLUS, "Get what they lack", "" + fuller, null, null);
+        if (different > 0) toggle(card, Sign.AGAIN, different == 1 ? "Replace 1 that differs" : "Replace " + different + " that differ", replace, on -> {
             replace = on;
             turned();
         });
         JSONArray groups = found.optJSONArray("groups");
-        if (groups != null && groups.length() > 0) toggle(card, Sign.GROUPS, Look.PURPLE, "Bring " + groups.length() + (groups.length() == 1 ? " group" : " groups"), group, on -> {
+        if (groups != null && groups.length() > 0) toggle(card, Sign.GROUPS, "Bring " + groups.length() + (groups.length() == 1 ? " group" : " groups"), group, on -> {
             group = on;
             turned();
         });

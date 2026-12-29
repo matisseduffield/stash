@@ -30,7 +30,7 @@ import android.widget.TextView;
 
 /** The colours, letters and pieces every page is made of. */
 final class Look {
-    static final int BACK = 0xFF16181A, CARD = 0xFF202325, TILE = 0xFF2A2D30, LIT = 0xFF5A5E61, LINE = 0xFF2D3134, TEXT = 0xFFF3F4F5, QUIET = 0xFF9CA1A6, FAINT = 0xFF7F858A,
+    static final int INK = 0xFF0B0C0D, BACK = 0xFF16181A, CARD = 0xFF202325, TILE = 0xFF2A2D30, LIT = 0xFF5A5E61, LINE = 0xFF2D3134, TEXT = 0xFFF3F4F5, QUIET = 0xFF9CA1A6, FAINT = 0xFF7F858A,
         BLUE = 0xFF3F82EE, AMBER = 0xFFFFC75C, GREEN = 0xFF34C16B, RED = 0xFFFF8A80, ORANGE = 0xFFF59A22, PURPLE = 0xFF8B7BFF, PINK = 0xFFEB5A8D, GREY = 0xFF6B7280, TEAL = 0xFF12A5B5;
     static final int QUICK = 140, SMOOTH = 220;
     static final PathInterpolator EASE = new PathInterpolator(.2f, .8f, .2f, 1);
@@ -109,6 +109,13 @@ final class Look {
         ImageView out = new ImageView(context);
         out.setScaleType(ImageView.ScaleType.CENTER);
         out.setImageDrawable(new Sign(what, size, colour));
+        return out;
+    }
+
+    /** What every line and page has at its side: a white drawing on black, so only logos and what matters have a colour. */
+    static ImageView tile(Context context, String what, float size, float radius, int colour) {
+        ImageView out = sign(context, what, size, colour);
+        out.setBackground(round(INK, radius));
         return out;
     }
 

@@ -120,7 +120,7 @@ final class MakerPage extends Page {
         });
         Look.add(line, slide, -1, 40);
         Look.add(card, line, -1, 0);
-        toggle(card, Sign.PLUS, Look.PURPLE, "Symbols", symbols(app), on -> keep(app, edit -> edit.putBoolean("symbols", on)));
+        toggle(card, Sign.PLUS, "Symbols", symbols(app), on -> keep(app, edit -> edit.putBoolean("symbols", on)));
         again();
     }
 

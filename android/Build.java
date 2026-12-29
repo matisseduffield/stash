@@ -11,8 +11,8 @@ import java.util.zip.*;
  * Without a key file ("test") it makes one that's only for trying it out.
  */
 public class Build {
-    static final String VERSION = "0.2.0";
-    static final int CODE = 3;
+    static final String VERSION = "0.2.1";
+    static final int CODE = 4;
     static final boolean WINDOWS = File.separatorChar == '\\';
     static Path here = Path.of("").toAbsolutePath(), made = here.resolve("made");
 

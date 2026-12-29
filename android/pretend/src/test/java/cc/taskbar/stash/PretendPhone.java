@@ -445,6 +445,17 @@ public class PretendPhone {
         unlock();
         press("Settings");
         photo("16 settings");
+        assertFalse(sees("Save a backup"));
+        press("Advanced options");
+        assertTrue(sees("Save a backup") && sees("Clear what was copied, 30 s"));
+        press("Clear what was copied");
+        assertTrue(sees("Clear what was copied, 60 s"));
+        // It stays where it was, far enough down to see what was pressed.
+        View line = all().stream().filter(view -> said(view).startsWith("Clear what was copied")).findFirst().get();
+        assertTrue("it jumped to the top", line.getGlobalVisibleRect(new Rect()));
+        photo("29 advanced");
+        press("Advanced options");
+        assertFalse(sees("Save a backup"));
     }
 
     @Test public void linked_with_a_pc() throws Exception {
@@ -577,7 +588,7 @@ public class PretendPhone {
         unlock();
         press("Settings");
         assertTrue(sees("All good"));
-        press("Password check-up");
+        press("Check-up");
         photo("37 all good");
         back();
         back();
@@ -593,7 +604,7 @@ public class PretendPhone {
             back();
         }
         press("Settings");
-        press("Password check-up");
+        press("Check-up");
         assertTrue(sees("Reused: 2") && sees("Short: 1") && sees("Easy to guess: 1"));
         photo("38 check-up");
         assertFalse("a password on it", sees("summer") || sees("abc12"));
@@ -699,6 +710,7 @@ public class PretendPhone {
         ByteArrayOutputStream wrote = new ByteArrayOutputStream();
         Uri file = Uri.parse("content://made.up/backup");
         shadowOf(app.getContentResolver()).registerOutputStream(file, wrote);
+        press("Advanced options");
         press("Save a backup");
         assertTrue(chosen(file).getStringExtra(Intent.EXTRA_TITLE).endsWith(".vault"));
         assertFalse(wrote.toString(StandardCharsets.ISO_8859_1).contains("alex"));
@@ -709,6 +721,7 @@ public class PretendPhone {
     @Test public void how_new_passwords_are_made() throws Exception {
         unlock();
         press("Settings");
+        press("Advanced options");
         press("New passwords");
         photo("50 new passwords");
         press("Symbols, on");

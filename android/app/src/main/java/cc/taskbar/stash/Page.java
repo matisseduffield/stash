@@ -12,6 +12,7 @@ import android.widget.TextView;
 /** One screen of the app. */
 abstract class Page extends FrameLayout {
     final MainActivity app;
+    private ScrollView scroller;
 
     Page(MainActivity app) {
         super(app);
@@ -49,6 +50,15 @@ abstract class Page extends FrameLayout {
         Look.pad(inside, 14, 8, 14, 24);
         scroll.addView(inside);
         Look.fill(to, scroll);
+        // Drawn again, it stays where it was.
+        int before = scroller == null ? 0 : scroller.getScrollY();
+        scroller = scroll;
+        if (before > 0) scroll.addOnLayoutChangeListener(new OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View view, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                view.removeOnLayoutChangeListener(this);
+                view.scrollTo(0, before);
+            }
+        });
         return inside;
     }
 
@@ -58,14 +68,14 @@ abstract class Page extends FrameLayout {
         return out;
     }
 
-    /** A line in the settings: a drawing on a colour, what it is, and something on the right. */
+    /** A line in the settings: a drawing, what it is, and something on the right. */
+    LinearLayout option(LinearLayout card, String sign, String name, String more, View right, Runnable action) { return option(card, sign, Look.TEXT, name, more, right, action); }
+
     LinearLayout option(LinearLayout card, String sign, int colour, String name, String more, View right, Runnable action) {
         if (card.getChildCount() > 0) Look.rule(card, 62);
         LinearLayout line = Look.row(app);
         Look.pad(line, 16, 0, 16, 0);
-        ImageView tile = Look.sign(app, sign, 19, 0xFFFFFFFF);
-        tile.setBackground(Look.round(colour, 8));
-        Look.margins(Look.add(line, tile, 32, 32), 0, 0, 14, 0);
+        Look.margins(Look.add(line, Look.tile(app, sign, 19, 9, colour), 32, 32), 0, 0, 14, 0);
         Look.fill(line, Look.text(app, name, 16, true, Look.TEXT));
         if (more != null) Look.margins(Look.add(line, Look.text(app, more, 14.5f, false, Look.QUIET), 0, 0), 10, 0, 0, 0);
         if (right != null) Look.margins(Look.add(line, right, 0, 0), 12, 0, 0, 0);
@@ -82,6 +92,8 @@ abstract class Page extends FrameLayout {
 
     interface Turned { void turned(boolean on); }
 
+    void toggle(LinearLayout card, String sign, String name, boolean on, Turned then) { toggle(card, sign, Look.TEXT, name, on, then); }
+
     void toggle(LinearLayout card, String sign, int colour, String name, boolean on, Turned then) {
         Look.Toggle toggle = new Look.Toggle(app, on);
         LinearLayout line = option(card, sign, colour, name, null, toggle, null);
@@ -91,6 +103,12 @@ abstract class Page extends FrameLayout {
         });
         line.setContentDescription(name + (on ? ", on" : ", off"));
     }
+
+    /** What the card under it is about. */
+    void caption(LinearLayout to, String what) { Look.margins(Look.add(to, Look.text(app, what, 13.5f, true, Look.QUIET), 0, 0), 6, 6, 0, 9); }
+
+    /** Once a switch has moved. */
+    void soon(Runnable what) { app.main.postDelayed(() -> { if (isAttachedToWindow() && Core.open()) what.run(); }, Look.QUICK); }
 
     LinearLayout card(LinearLayout to) {
         LinearLayout out = Look.card(app);

@@ -43,8 +43,7 @@ final class GroupsPage extends Page {
         if (groups.length() == 0) {
             LinearLayout middle = Look.column(app);
             middle.setGravity(Gravity.CENTER_HORIZONTAL);
-            ImageView mark = Look.sign(app, Sign.GROUPS, 38, 0xFFFFFFFF);
-            mark.setBackground(Look.round(Look.PURPLE, 22));
+            ImageView mark = Look.tile(app, Sign.GROUPS, 38, 22, Look.TEXT);
             Look.margins(Look.add(middle, mark, 80, 80), 0, 60, 0, 20);
             Look.margins(Look.add(middle, Look.text(app, "No groups yet", 19, true, Look.TEXT), 0, 0), 0, 0, 0, 22);
             Look.add(in, middle, -1, 0);
@@ -56,7 +55,7 @@ final class GroupsPage extends Page {
         for (int i = 0; i < groups.length(); i++) {
             JSONObject group = groups.optJSONObject(i);
             String name = group.optString("name");
-            int colour = Look.mix(colour(group.optJSONArray("rgb")), 0xFF16181A, .18f);
+            int colour = colour(group.optJSONArray("rgb"));
             if (of == null) option(card, Sign.GROUPS, colour, name, "" + group.optInt("many"), go(), () -> app.go(new One(app, group, null)));
             else toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> app.tried(() -> {
                 Core.ask("member", "key", of, "name", name, "on", on);
