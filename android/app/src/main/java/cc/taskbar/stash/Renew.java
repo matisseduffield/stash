@@ -250,7 +250,14 @@ final class Renew {
         PackageInfo here = packages.getPackageInfo(app.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
         if (there == null || !app.getPackageName().equals(there.packageName) || there.getLongVersionCode() <= here.getLongVersionCode()) throw new Wrong();
         Set<android.content.pm.Signature> mine = signers(here);
-        if (mine.isEmpty() || !mine.equals(signers(there))) throw new Wrong();
+        if (mine.isEmpty() || !mine.equals(signers(there)) && !handed(mine, there)) throw new Wrong();
+    }
+
+    /** A key can hand over to a new one: then this app's own key signed for that, and Android has checked it. The other way round it never goes. */
+    private static boolean handed(Set<android.content.pm.Signature> mine, PackageInfo there) {
+        if (mine.size() != 1 || there.signingInfo == null || there.signingInfo.hasMultipleSigners() || !there.signingInfo.hasPastSigningCertificates()) return false;
+        android.content.pm.Signature[] keys = there.signingInfo.getSigningCertificateHistory();
+        return keys != null && Arrays.asList(keys).containsAll(mine);
     }
 
     private static Set<android.content.pm.Signature> signers(PackageInfo of) {

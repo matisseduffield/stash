@@ -803,18 +803,27 @@ public class PretendPhone {
         shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED));
     }
 
-    private static android.content.pm.SigningInfo signed(String key) {
+    private static android.content.pm.Signature keyed(String key) { return new android.content.pm.Signature(key.getBytes(StandardCharsets.UTF_8)); }
+
+    /** With one key, or with the newest key first and then the ones that handed over to it, the oldest first. */
+    private static android.content.pm.SigningInfo signed(String key, String... before) {
         android.content.pm.SigningInfo out = org.robolectric.shadow.api.Shadow.newInstanceOf(android.content.pm.SigningInfo.class);
-        shadowOf(out).setSignatures(new android.content.pm.Signature[] {new android.content.pm.Signature(key.getBytes(StandardCharsets.UTF_8))});
+        shadowOf(out).setSignatures(new android.content.pm.Signature[] {keyed(key)});
+        if (before.length > 0) {
+            List<android.content.pm.Signature> all = new java.util.ArrayList<>();
+            for (String one : before) all.add(keyed(one));
+            all.add(keyed(key));
+            shadowOf(out).setPastSigningCertificates(all.toArray(new android.content.pm.Signature[0]));
+        }
         return out;
     }
 
     /** What Android would say about the app that was downloaded. */
-    private static void there(String key, long code, String name) {
+    private static void there(String key, long code, String name, String... before) {
         android.content.pm.PackageInfo out = new android.content.pm.PackageInfo();
         out.packageName = name;
         out.setLongVersionCode(code);
-        out.signingInfo = signed(key);
+        out.signingInfo = signed(key, before);
         for (String file : new String[] {"new.part", "new.apk"}) shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).setPackageArchiveInfo(new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), file).getPath(), out);
     }
 
@@ -905,6 +914,31 @@ public class PretendPhone {
         renewed();
         assertFalse(newer().exists());
         there("made-up key", 99, "cc.taskbar.stash");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertTrue(newer().exists());
+    }
+
+    @Test public void a_key_can_hand_over_to_a_new_one() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        unlock();
+        // Handed over by a key that isn't this app's.
+        there("new key", 99, "cc.taskbar.stash", "another key");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(newer().exists());
+        there("new key", 99, "cc.taskbar.stash", "made-up key");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertTrue(newer().exists());
+        // Once handed over, the old key alone counts for nothing any more.
+        shadowOf(app.getPackageManager()).getInternalMutablePackageInfo("cc.taskbar.stash").signingInfo = signed("new key", "made-up key");
+        there("made-up key", 99, "cc.taskbar.stash");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(newer().exists());
+        // The next one may come with the new key only, as from the Play Store.
+        there("new key", 99, "cc.taskbar.stash");
         Renew.turn(app, true, () -> {});
         renewed();
         assertTrue(newer().exists());
