@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -42,6 +43,10 @@ final class ListPage extends Page {
     private final Tab codes, logins;
     private final ImageView plus;
     private final LinearLayout strip;
+    /** The groups, to see only one of them. */
+    private final HorizontalScrollView groups;
+    private final LinearLayout chips;
+    private String group = "";
     /** The tab that's open, and how far down each one was. */
     private boolean onLogins;
     private final int[] first = new int[2], down = new int[2];
@@ -127,6 +132,13 @@ final class ListPage extends Page {
         strip = Look.column(app);
         Look.pad(strip, 14, 4, 14, 6);
         Look.add(all, strip, -1, 0);
+        groups = new HorizontalScrollView(app);
+        groups.setHorizontalScrollBarEnabled(false);
+        groups.setClipToPadding(false);
+        Look.pad(groups, 14, 2, 14, 8);
+        chips = Look.row(app);
+        groups.addView(chips);
+        Look.add(all, groups, -1, 0);
         FrameLayout middle = new FrameLayout(app);
         list = new ListView(app);
         list.setDivider(null);
@@ -232,7 +244,9 @@ final class ListPage extends Page {
             }
             case MotionEvent.ACTION_MOVE -> {
                 float side = Math.abs(touch.getX() - startX);
-                swiping = side > Look.dp(24) && side > 2 * Math.abs(touch.getY() - startY);
+                // The groups go to the side themselves.
+                boolean onGroups = groups.getVisibility() == VISIBLE && startY >= groups.getTop() && startY < groups.getBottom();
+                swiping = !onGroups && side > Look.dp(24) && side > 2 * Math.abs(touch.getY() - startY);
             }
             default -> {}
         }
@@ -250,6 +264,7 @@ final class ListPage extends Page {
         if (list == null) return;
         title.setText(onLogins ? "Passwords" : "Codes");
         plus.setContentDescription(onLogins ? "New password" : "New code");
+        groups();
         JSONArray[] found = {new JSONArray()};
         app.tried(() -> found[0] = rows(onLogins));
         lines.clear();
@@ -293,7 +308,46 @@ final class ListPage extends Page {
         Look.add(strip, card, -1, 70);
     }
 
-    private JSONArray rows(boolean logins) { return Core.rows(search.getText().toString(), logins ? "passwords" : "codes"); }
+    private JSONArray rows(boolean logins) {
+        String looked = search.getText().toString();
+        return group.isEmpty() ? Core.rows(looked, logins ? "passwords" : "codes") : Core.ask("rows", "search", looked, "only", logins ? "passwords" : "codes", "group", group);
+    }
+
+    /** While something is looked for it's looked for everywhere. */
+    private void groups() {
+        JSONArray[] all = {new JSONArray()};
+        app.tried(() -> all[0] = Core.ask("groups"));
+        List<String> names = new ArrayList<>(List.of(""));
+        List<Integer> colours = new ArrayList<>(List.of(0xFFD5D8DA));
+        for (int i = 0; i < all[0].length(); i++) {
+            JSONObject one = all[0].optJSONObject(i);
+            if (one.optInt("many") == 0) continue;
+            names.add(one.optString("name"));
+            colours.add(GroupsPage.colour(one.optJSONArray("rgb")));
+        }
+        boolean looked = search.length() > 0;
+        if (looked || !names.contains(group)) group = "";
+        groups.setVisibility(looked || names.size() == 1 ? GONE : VISIBLE);
+        boolean same = chips.getChildCount() == names.size();
+        for (int i = 0; same && i < names.size(); i++) same = ((Chip) chips.getChildAt(i)).is(names.get(i), colours.get(i));
+        if (!same) chips.removeAllViews();
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            if (!same) Look.margins(Look.add(chips, new Chip(app, name, colours.get(i), () -> only(name)), 0, 40), i == 0 ? 0 : 8, 0, 0, 0);
+            ((Chip) chips.getChildAt(i)).set(name.equals(group), same);
+        }
+    }
+
+    private void only(String name) {
+        group = name.equals(group) ? "" : name;
+        again();
+        list.setSelection(0);
+        for (View one : new View[] {list, empty}) {
+            one.animate().cancel();
+            one.setAlpha(0);
+            one.animate().alpha(1).setDuration(Look.QUICK);
+        }
+    }
 
     private void split(List<Item> items, int across, boolean cards) {
         for (int i = 0; i < items.size(); i += across) {
@@ -319,6 +373,12 @@ final class ListPage extends Page {
     private void nothing() {
         String name = search.getText().toString().trim();
         boolean looked = !name.isEmpty();
+        if (!group.isEmpty()) {
+            Look.margins(Look.add(empty, Look.text(app, onLogins ? "No passwords in " + group : "No codes in " + group, 19, true, Look.TEXT), 0, 0), 0, 24, 0, 22);
+            offer(onLogins ? "Look in Codes" : "Look in Passwords", true, () -> turn(!onLogins));
+            offer("Show all", false, () -> only(""));
+            return;
+        }
         int[] other = {0};
         app.tried(() -> other[0] = rows(!onLogins).length());
         ImageView mark = Look.sign(app, looked ? Sign.SEARCH : onLogins ? Sign.KEY : Sign.CLOCK, 38, 0xFFFFFFFF);
@@ -328,6 +388,7 @@ final class ListPage extends Page {
         if (looked && other[0] > 0) offer(onLogins ? "Look in Codes" : "Look in Passwords", true, () -> turn(!onLogins));
         else if (onLogins) offer(looked ? "Add \"" + name + "\"" : "Add a password", true, () -> app.go(new EditPage(app, null, name)));
         else offer("Scan a code", true, () -> app.go(new ScanPage(app, null)));
+        if (!looked && other[0] == 0) offer("Bring passwords in", false, () -> app.go(new BringPage(app)));
         if (!looked && other[0] == 0) offer("Link my PC", false, () -> app.go(new PcPage(app, null)));
     }
 
@@ -372,7 +433,7 @@ final class ListPage extends Page {
             second = now;
             // Only the numbers change, and nothing moves under a finger.
             if (turned) app.tried(() -> {
-                JSONArray fresh = Core.rows(search.getText().toString(), "codes");
+                JSONArray fresh = rows(false);
                 Map<String, String> codes = new HashMap<>();
                 for (int i = 0; i < fresh.length(); i++) codes.put(fresh.optJSONObject(i).optString("key"), fresh.optJSONObject(i).optString("code"));
                 for (Object line : lines) if (line instanceof Cards cards) for (Item item : cards.items) {
@@ -506,6 +567,61 @@ final class ListPage extends Page {
             logo.draw(canvas);
             letters.setTextAlign(Paint.Align.CENTER);
             name(canvas, getWidth() / 2f, Look.dp(91), getWidth() - Look.dp(12), 13.5f, true, 0xFFD5D8DA);
+        }
+    }
+
+    /** One group above the list, with a dot in its colour. The highlight grows from the middle. */
+    private static final class Chip extends LinearLayout {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String name;
+        private final int colour;
+        private final TextView words;
+        private float much;
+        private boolean on;
+
+        Chip(Context context, String name, int colour, Runnable action) {
+            super(context);
+            this.name = name;
+            this.colour = colour;
+            setGravity(Gravity.CENTER);
+            setWillNotDraw(false);
+            setBackground(Look.round(Look.CARD, 13));
+            Look.pad(this, name.isEmpty() ? 18 : 14, 0, name.isEmpty() ? 18 : 16, 0);
+            if (!name.isEmpty()) {
+                View dot = new View(context);
+                dot.setBackground(Look.round(colour, 5));
+                Look.margins(Look.add(this, dot, 10, 10), 0, 0, 9, 0);
+            }
+            words = Look.text(context, name.isEmpty() ? "All" : name, 14.5f, true, Look.QUIET);
+            Look.add(this, words, 0, 0);
+            words.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setContentDescription(name.isEmpty() ? "All groups" : name + " group");
+            Look.press(this, 13, action);
+        }
+
+        boolean is(String name, int colour) { return this.name.equals(name) && this.colour == colour; }
+
+        void set(boolean to, boolean moves) {
+            if (to == on && moves) return;
+            on = to;
+            setSelected(to);
+            ValueAnimator moving = ValueAnimator.ofFloat(much, to ? 1 : 0).setDuration(moves ? Look.QUICK : 0);
+            moving.setInterpolator(Look.EASE);
+            moving.addUpdateListener(a -> {
+                much = (float) a.getAnimatedValue();
+                words.setTextColor(Look.mix(Look.QUIET, Look.TEXT, much));
+                invalidate();
+            });
+            moving.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (much > 0) {
+                float x = getWidth() * (1 - much) * .16f, y = getHeight() * (1 - much) * .16f, round = Look.dp(13);
+                paint.setColor(Look.mix(0x003A3E42, 0xFF3A3E42, much));
+                canvas.drawRoundRect(x, y, getWidth() - x, getHeight() - y, round, round, paint);
+            }
+            super.onDraw(canvas);
         }
     }
 

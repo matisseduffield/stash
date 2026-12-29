@@ -35,6 +35,11 @@ final class Core {
     /** With what the PC showed, its master password and the file it left. False if the password isn't the PC's. */
     static native boolean link(String code, byte[] password, String name, byte[] letter);
     static native byte[] step(byte[] letter, long clock);
+    /** The file as it's kept, sealed with the master password, for a copy somewhere else. */
+    static native byte[] backup();
+    private static native byte[] earlier(String key, int at);
+    private static native byte[] read0(String name, byte[] file, byte[] password);
+    static native void logo(String key, byte[] picture, long clock);
     private static native byte[] icon(int icon);
     private static native byte[] qr(byte[] grey, int width, int height);
 
@@ -79,8 +84,21 @@ final class Core {
 
     static JSONArray rows(String search, String only) { return ask("rows", "search", search, "only", only); }
 
-    static String passwordOf(String key) {
-        byte[] bytes = password(key);
+    static String passwordOf(String key) { return secret(password(key)); }
+
+    /** One it had before, the newest first. */
+    static String earlierOf(String key, int at) { return secret(earlier(key, at)); }
+
+    /** What's in a file from elsewhere. Nothing of it is kept before "bring in". */
+    static JSONObject read(String name, byte[] file, byte[] password) {
+        try {
+            return new JSONObject(new String(read0(name, file, password), StandardCharsets.UTF_8));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String secret(byte[] bytes) {
         String out = new String(bytes, StandardCharsets.UTF_8);
         Arrays.fill(bytes, (byte) 0);
         return out;
@@ -89,9 +107,14 @@ final class Core {
     static void close() {
         lock();
         // Someone's own logos say something too.
+        forget();
+        changes++;
+    }
+
+    /** Someone's own logos get other numbers when one comes or goes. */
+    static void forget() {
         icons.evictAll();
         Look.TINTS.clear();
-        changes++;
     }
 
     static Bitmap picture(int icon) {

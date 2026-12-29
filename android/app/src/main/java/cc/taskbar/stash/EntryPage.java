@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** One login: its code, its name and its password, each to copy with one press. */
@@ -76,6 +77,13 @@ final class EntryPage extends Page {
             if (card.getChildCount() > 0) Look.margins(Look.add(in, card, -1, 0), 0, 0, 0, 12);
             strength(in);
         }
+        LinearLayout more = card(in);
+        int before = entry.optInt("earlier");
+        if (before > 0) option(more, Sign.CLOCK, Look.ORANGE, "Earlier passwords", "" + before, go(), () -> app.go(new EarlierPage(app, key)));
+        JSONArray groups = entry.optJSONArray("groups");
+        int many = groups == null ? 0 : groups.length();
+        option(more, Sign.GROUPS, Look.PURPLE, "Groups", many == 0 ? "None" : many == 1 ? groups.optJSONObject(0).optString("name") : "" + many, go(), () -> app.go(new GroupsPage(app, key)));
+        option(more, Sign.PICTURE, Look.TEAL, "Logo", null, go(), () -> app.go(new LogosPage(app, key)));
         turn = -1;
         removeCallbacks(tick);
         if (entry.has("code")) tick();

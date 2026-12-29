@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
     }
 
     void again() {
+        Core.forget();
         if (Core.open()) for (Page page : new ArrayList<>(pages)) page.again();
     }
 
@@ -257,10 +258,18 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ asking Android
 
-    void chooseFile(Consumer<Uri> then) {
+    void chooseFile(Consumer<Uri> then) { choose(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), then); }
+
+    void choosePicture(Consumer<Uri> then) { choose(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), then); }
+
+    /** Asks where to put a new file with that name. */
+    void newFile(String name, Consumer<Uri> then) {
+        choose(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name), then);
+    }
+
+    private void choose(Intent ask, Consumer<Uri> then) {
         chosen = then;
         away = true;
-        Intent ask = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         try {
             startActivityForResult(ask, 1);
         } catch (android.content.ActivityNotFoundException e) {

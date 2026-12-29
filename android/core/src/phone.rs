@@ -12,12 +12,15 @@ use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, fs, path::{Path, PathBuf}, sync::Mutex};
 use zeroize::Zeroizing;
 
+mod extra;
+
 /// What's kept with a key for something beside the store. See `Lock::key_for`.
 const APPS: &[u8] = b"apps";
 
 pub struct Phone {
     folder: PathBuf,
     open: Option<Open>,
+    coming: Option<extra::Coming>,
     /// Counts up whenever the logos of someone's own may have changed.
     logos: u64,
 }
@@ -55,7 +58,7 @@ const CLOSED: &str = "Stash is locked.";
 
 impl Phone {
     pub fn new(folder: &Path) -> Self {
-        Self { folder: folder.to_owned(), open: None, logos: 0 }
+        Self { folder: folder.to_owned(), open: None, coming: None, logos: 0 }
     }
 
     /// "new", "locked", "open", or "missing" if there are only copies.
@@ -159,6 +162,7 @@ impl Phone {
     /// Everything that was open is dropped, and wiped with that.
     pub fn lock(&mut self) {
         self.open = None;
+        self.coming = None;
         self.logos += 1;
         self.shelve();
     }
@@ -263,12 +267,13 @@ impl Phone {
                 let open = self.open()?;
                 let only = text("only");
                 let found = rows::search(&open.rows, &text("search"));
+                let group = Some(text("group")).filter(|name| !name.is_empty()).and_then(|name| open.contents.groups.iter().find(|group| group.name == name));
                 let fits = |row: &&&Row| match only.as_str() {
                     "codes" => row.code.is_some(),
                     "passwords" => row.login.is_some(),
                     _ => true,
                 };
-                Ok(found.iter().filter(fits).map(|row| open.shown(row, now)).collect())
+                Ok(found.iter().filter(fits).filter(|row| group.is_none_or(|group| group.has(row))).map(|row| open.shown(row, now)).collect())
             }
             "entry" => {
                 let row = self.unique(&text("key"))?;
@@ -406,7 +411,7 @@ impl Phone {
                 let open = self.open()?;
                 Ok(json!({"passwords": open.passwords.logins.len(), "codes": open.contents.accounts.len(), "bin": open.passwords.removed.len() + open.contents.removed.len()}))
             }
-            _ => Err(format!("Nobody knows what \"{what}\" is.")),
+            _ => self.more(what, ask, now),
         }
     }
 
@@ -647,6 +652,38 @@ mod java {
             let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
             give(env, phone.password(&key)?.as_bytes())
         })
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_earlier(mut env: JNIEnv, _: JClass, key: JString, at: jint) -> jbyteArray {
+        run(&mut env, NONE, |env, phone| {
+            let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
+            give(env, phone.earlier(&key, at as usize)?.as_bytes())
+        })
+    }
+
+    /// What's in a file, as JSON. See `Phone::read_file`.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_read0(mut env: JNIEnv, _: JClass, name: JString, file: JByteArray, password: JByteArray) -> jbyteArray {
+        run(&mut env, NONE, |env, phone| {
+            let name: String = env.get_string(&name).map_err(|e| e.to_string())?.into();
+            let password = if password.as_raw().is_null() { None } else { Some(words(env, &password)?) };
+            let answer = phone.read_file(&name, &bytes(env, &file)?, password.as_ref().map(|p| p.as_str()))?;
+            give(env, &serde_json::to_vec(&answer).map_err(|e| e.to_string())?)
+        })
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_backup(mut env: JNIEnv, _: JClass) -> jbyteArray {
+        run(&mut env, NONE, |env, phone| give(env, &phone.backup()?))
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_logo(mut env: JNIEnv, _: JClass, key: JString, picture: JByteArray, clock: jlong) {
+        run(&mut env, (), |env, phone| {
+            let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
+            phone.add_logo(&key, &bytes(env, &picture)?, clock as u64 / 1000).map(|_| ())
+        });
     }
 
     #[unsafe(no_mangle)]

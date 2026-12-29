@@ -74,6 +74,24 @@ abstract class Page extends FrameLayout {
         return line;
     }
 
+    View go() {
+        ImageView out = Look.sign(app, "M9.4 5.6 L15.6 12 L9.4 18.4", 18, Look.FAINT);
+        out.setLayoutParams(new LinearLayout.LayoutParams(Look.dp(18), Look.dp(18)));
+        return out;
+    }
+
+    interface Turned { void turned(boolean on); }
+
+    void toggle(LinearLayout card, String sign, int colour, String name, boolean on, Turned then) {
+        Look.Toggle toggle = new Look.Toggle(app, on);
+        LinearLayout line = option(card, sign, colour, name, null, toggle, null);
+        Look.press(line, 16, () -> {
+            toggle.turn(!toggle.on());
+            then.turned(toggle.on());
+        });
+        line.setContentDescription(name + (on ? ", on" : ", off"));
+    }
+
     LinearLayout card(LinearLayout to) {
         LinearLayout out = Look.card(app);
         Look.margins(Look.add(to, out, -1, 0), 0, 0, 0, 12);

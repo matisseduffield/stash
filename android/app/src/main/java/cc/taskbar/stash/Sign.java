@@ -12,6 +12,9 @@ import java.util.List;
 
 /** Small line drawings on a grid of 24 by 24, the same as on the PC. "o" is a circle, "O" a filled one and "r" a rounded box. */
 final class Sign extends Drawable {
+    static final String GROUPS = "r 4 4 6.800 6.800 1.800 r 13.200 4 6.800 6.800 1.800 r 4 13.200 6.800 6.800 1.800 r 13.200 13.200 6.800 6.800 1.800",
+        SHIELD = "M12 3.600 L19 6.200 V11.400 C19 15.800 16.200 18.900 12 20.600 C7.800 18.900 5 15.800 5 11.400 V6.200 Z M8.800 12 L11.200 14.400 L15.400 9.800",
+        PICTURE = "r 3.600 4.600 16.800 14.800 2.600 M4 16.400 L9 11.600 L13.200 15.600 L15.600 13.400 L20 17.200 O 15.400 9 1.500", UP = "M12 15.400 V5 M7.600 9.200 L12 4.800 L16.400 9.200 M5.400 19 H18.600", CLOSE = "M7 7 L17 17 M17 7 L7 17";
     static final String SEARCH = "o 10.6 10.6 6.4 M15.4 15.4 L20 20", PLUS = "M12 5 V19 M5 12 H19", BACK = "M14.6 5.6 L8.4 12 L14.6 18.4",
         CLOCK = "o 12 12 8.4 M12 7.4 V12 L15 13.8", KEY = "o 8 15.6 4.2 M11.2 12.6 L19.2 4.6 M16.2 7.6 L19 10.2",
         COPY = "r 9 9 11.6 11.6 3 M5.8 15 C4.3 14.7 3.4 13.7 3.4 12.2 V6.4 C3.4 4.7 4.7 3.4 6.4 3.4 H12.2 C13.7 3.4 14.9 4.3 15 5.9",
@@ -53,6 +56,7 @@ final class Sign extends Drawable {
     }
 
     private void read(String what) {
+        if (what.isEmpty()) return;
         List<String> words = new ArrayList<>();
         for (String word : what.trim().split("\\s+")) {
             if (word.length() > 1 && Character.isLetter(word.charAt(0))) {

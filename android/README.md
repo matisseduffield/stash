@@ -18,6 +18,10 @@ Leave it off and Stash never goes online. Switched on, it asks GitHub once a day
 ## What it does
 
 - **Codes and passwords in their own tabs.** Press a code to copy it. Open a password to see or copy it.
+- **Bring your passwords in** from a copy of Stash on your PC, or from Bitwarden, 1Password, Chrome, Brave, KeePass and others. You see what's in it before anything is added.
+- **Groups** with a colour, which you make yourself or have sorted for you.
+- **A check-up** that finds passwords you used twice, short ones and ones that are easy to guess, on the phone itself.
+- **Earlier passwords** stay with their entry, and every entry can have another logo or a picture of your own.
 - **Fills in** passwords and codes in apps, Brave and Chrome.
 - **Encrypted** the same way as on Windows, and opens with your master password or a finger.
 - **In step with your PC** through a locked file in your own Google Drive. This needs a version of Stash for Windows that isn't out yet.
@@ -33,7 +37,7 @@ With a JDK, Rust with the target `aarch64-linux-android`, and Android's SDK with
 
 ### Releases
 
-A release is tagged `android-v0.1.1` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
+A release is tagged like `android-v0.2.0` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
 downloaded, `newest.json` here gets its version, size and SHA-256, and phones with updates switched on find it (`Renew.java`). They only take an app that
 is newer and signed with the same key. That key isn't in here. Its certificate's SHA-256 is
 `15a97cd77a963d09fd0ccdb80f216f56cf0f248361fb363bdda90d9855d8b004`.

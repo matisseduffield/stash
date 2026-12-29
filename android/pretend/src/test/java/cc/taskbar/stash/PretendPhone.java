@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -116,6 +117,8 @@ public class PretendPhone {
         if (found == null) for (View view : all()) if (said(view).startsWith(what)) { found = view; break; }
         if (found == null) fail("no " + what + " in " + all().stream().map(PretendPhone::said).filter(said -> !said.isEmpty()).toList());
         while (!found.isClickable()) found = (View) found.getParent();
+        // As far down as someone would scroll for it.
+        found.requestRectangleOnScreen(new Rect(0, 0, found.getWidth(), found.getHeight()), true);
         Rect seen = new Rect();
         assertTrue(what + " isn't on the screen", found.getGlobalVisibleRect(seen));
         found.performClick();
@@ -496,6 +499,227 @@ public class PretendPhone {
         assertTrue(sees("Netflix") && many > 0);
     }
 
+    /** What Android's own page for files answers. */
+    private Intent chosen(Uri file) throws Exception {
+        Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+        shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(file));
+        rest();
+        return ask;
+    }
+
+    private Uri file(String name, byte[] what) {
+        Uri out = Uri.parse("content://made.up/" + Uri.encode(name));
+        shadowOf(app.getContentResolver()).registerInputStreamSupplier(out, () -> new ByteArrayInputStream(what));
+        return out;
+    }
+
+    private void back() throws Exception {
+        app.onBackPressed();
+        rest();
+    }
+
+    private void line(String group, String name, boolean in) { assertTrue(group, sees(name + (in ? ", in it" : ", not in it"))); }
+
+    @Test public void groups() throws Exception {
+        unlock();
+        press("Passwords tab");
+        assertFalse(sees("All groups"));
+        press("Settings");
+        press("Groups");
+        photo("30 no groups");
+        press("Make them for me");
+        photo("31 groups");
+        press("New group");
+        type("Name", "Sam and me", false);
+        press("Colour 5");
+        press("Netflix");
+        press("Spotify");
+        line("a new one", "Netflix", true);
+        line("a new one", "PayPal", false);
+        photo("32 one group");
+        // What's half done isn't gone with one press.
+        back();
+        assertTrue(sees("Colour 5"));
+        press("Save");
+        assertTrue(sees("Sam and me"));
+        back();
+        back();
+        assertTrue(sees("Sam and me group") && sees("Dropbox"));
+        photo("33 chips");
+        press("Sam and me group");
+        assertTrue(sees("Netflix") && sees("Spotify") && !sees("Dropbox"));
+        photo("34 one group shown");
+        press("Codes tab");
+        assertTrue(sees("No codes in Sam and me"));
+        photo("35 none in it");
+        press("Show all");
+        assertTrue(sees("Discord"));
+        press("Passwords tab");
+        press("Dropbox");
+        press("Groups");
+        press("Sam and me");
+        photo("36 groups of one");
+        back();
+        assertTrue(sees("Sam and me") || sees("2"));
+        back();
+        press("Sam and me group");
+        assertTrue(sees("Dropbox"));
+        press("Settings");
+        press("Groups");
+        press("Sam and me");
+        press("Remove the group");
+        back();
+        back();
+        assertTrue(sees("Netflix") && !sees("Sam and me group"));
+    }
+
+    @Test public void the_check_up_and_earlier_passwords() throws Exception {
+        unlock();
+        press("Settings");
+        assertTrue(sees("All good"));
+        press("Password check-up");
+        photo("37 all good");
+        back();
+        back();
+        press("Passwords tab");
+        String[] before = {""};
+        for (String[] one : new String[][] {{"Netflix", "summer-Boat-1984"}, {"Spotify", "summer-Boat-1984"}, {"Reddit", "abc12"}, {"Twitch", "password123"}}) {
+            press(one[0]);
+            press("Copy password");
+            if (before[0].isEmpty()) before[0] = copied();
+            press("Change");
+            type("Password", one[1], false);
+            press("Save");
+            back();
+        }
+        press("Settings");
+        press("Password check-up");
+        assertTrue(sees("Reused: 2") && sees("Short: 1") && sees("Easy to guess: 1"));
+        photo("38 check-up");
+        assertFalse("a password on it", sees("summer") || sees("abc12"));
+        press("Netflix");
+        assertTrue(sees("Used on 2 sites"));
+        press("Earlier passwords");
+        assertFalse(sees(before[0]));
+        press("Show password");
+        assertTrue(sees(before[0]));
+        photo("39 earlier");
+        press("Copy earlier password");
+        assertEquals(before[0], copied());
+        back();
+        photo("40 entry with earlier");
+    }
+
+    @Test public void another_logo() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Corner Bakery");
+        press("Logo");
+        photo("41 logos");
+        assertTrue(sees("discord") && sees("Drawings"));
+        press("Colour 3");
+        type("Search", "stea", false);
+        photo("42 logos searched");
+        press("steam");
+        assertEquals(2, app.pages.size());
+        assertFalse(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        press("Logo");
+        press("Pick it by the name");
+        assertTrue(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        // A picture of one's own, which also gets listed first. The made-up Android reads no pictures, so it goes in where that ends.
+        ByteArrayOutputStream picture = new ByteArrayOutputStream();
+        java.awt.image.BufferedImage drawn = new java.awt.image.BufferedImage(90, 60, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 90; x++) drawn.setRGB(x, y, 0xFFE07A2F);
+        javax.imageio.ImageIO.write(drawn, "png", picture);
+        press("Logo");
+        press("A picture of mine");
+        assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
+        Core.logo(key("Corner Bakery"), picture.toByteArray(), Core.now());
+        app.changed();
+        rest();
+        assertEquals(1, Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length());
+        photo("43 own logo");
+        back();
+        photo("44 entry with own logo");
+    }
+
+    private static String key(String name) { return Core.rows(name, "").optJSONObject(0).optString("key"); }
+
+    @Test public void bringing_in_from_another_app() throws Exception {
+        unlock();
+        press("Settings");
+        press("Bring passwords in");
+        photo("45 bring in");
+        press("Another app");
+        String theirs = "name,url,username,password\nCorner Library,https://library.example,alex,made-up-and-long-1\nNetflix,https://netflix.com,alex@example.com,another-one-9921\nPixel Garden,https://pixelgarden.example,alex,made-up-and-long-2\n";
+        chosen(file("Chrome Passwords.csv", theirs.getBytes(StandardCharsets.UTF_8)));
+        photo("46 what is in it");
+        assertTrue(sees("Add 2 passwords") && sees("Replace 1 that differs"));
+        assertEquals(0, Core.rows("Library", "").length());
+        press("Replace 1 that differs");
+        assertTrue(sees("kept as earlier passwords"));
+        press("Add 2 passwords");
+        assertEquals(2, app.pages.size());
+        assertEquals(1, Core.rows("Library", "").length());
+        assertEquals("another-one-9921", Core.passwordOf(key("Netflix")));
+        press("Bring passwords in");
+        press("Another app");
+        chosen(file("holiday.jpg", new byte[] {(byte) 0xFF, (byte) 0xD8, 1, 2, 3}));
+        assertTrue("something else than passwords", sees("Another app"));
+    }
+
+    @Test public void a_copy_after_starting_fresh() throws Exception {
+        begin(false);
+        press("Start fresh");
+        type("Master password", "another made-up", false);
+        type("Once more", "another made-up", true);
+        assertTrue(app.pages.get(0) instanceof ListPage);
+        photo("47 fresh");
+        press("Bring passwords in");
+        press("A copy from my PC");
+        chosen(file("vault.dat", Files.readAllBytes(TRIAL.resolve("vault.dat"))));
+        photo("48 its password");
+        type("Master password", "not that one", true);
+        assertTrue(sees("Type the master password it had"));
+        type("Master password", MASTER, true);
+        photo("49 a copy");
+        press("Add 18 passwords and 4 codes");
+        assertEquals(1, app.pages.size());
+        press("Passwords tab");
+        assertTrue(sees("Netflix"));
+        // The phone keeps its own master password.
+        Core.close();
+        assertFalse(Core.unlock(MASTER.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(Core.unlock("another made-up".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void a_backup() throws Exception {
+        unlock();
+        press("Settings");
+        ByteArrayOutputStream wrote = new ByteArrayOutputStream();
+        Uri file = Uri.parse("content://made.up/backup");
+        shadowOf(app.getContentResolver()).registerOutputStream(file, wrote);
+        press("Save a backup");
+        assertTrue(chosen(file).getStringExtra(Intent.EXTRA_TITLE).endsWith(".vault"));
+        assertFalse(wrote.toString(StandardCharsets.ISO_8859_1).contains("alex"));
+        assertTrue(Core.read("backup.vault", wrote.toByteArray(), null).optBoolean("locked"));
+        assertEquals(22, Core.read("backup.vault", wrote.toByteArray(), MASTER.getBytes(StandardCharsets.UTF_8)).optInt("same"));
+    }
+
+    @Test public void how_new_passwords_are_made() throws Exception {
+        unlock();
+        press("Settings");
+        press("New passwords");
+        photo("50 new passwords");
+        press("Symbols, on");
+        Look.settings(app).edit().putInt("length", 31).commit();
+        back();
+        back();
+        press("Passwords tab");
+        press("New password");
+        assertTrue(box("Password").getText().toString().matches("[A-Za-z0-9]{31}"));
+    }
+
     // ------------------------------------------------------------ a new version
 
     /** A made-up GitHub on this PC. */
@@ -521,7 +745,7 @@ public class PretendPhone {
         android.content.pm.PackageInfo here = shadowOf(packages).getInternalMutablePackageInfo("cc.taskbar.stash");
         here.setLongVersionCode(2);
         here.signingInfo = signed("made-up key");
-        there("made-up key", 3, "cc.taskbar.stash");
+        there("made-up key", 99, "cc.taskbar.stash");
         shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED));
     }
 
@@ -532,6 +756,11 @@ public class PretendPhone {
     }
 
     /** What Android would say about the app that was downloaded. */
+    /** Which one this is, as Android counts. */
+    private static int mine() throws Exception {
+        return (int) RuntimeEnvironment.getApplication().getPackageManager().getPackageInfo("cc.taskbar.stash", 0).getLongVersionCode();
+    }
+
     private static void there(String key, long code, String name) {
         android.content.pm.PackageInfo out = new android.content.pm.PackageInfo();
         out.packageName = name;
@@ -558,7 +787,7 @@ public class PretendPhone {
     }
 
     @Test public void nothing_is_asked_until_it_is_switched_on() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").commit();
         unlock();
         renewed();
@@ -574,12 +803,12 @@ public class PretendPhone {
     }
 
     @Test public void a_new_version_goes_in_when_stash_is_left() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").commit();
         unlock();
         press("Turn on");
         renewed();
-        assertEquals(List.of("/newest.json Stash", "/android-v0.1.2/Stash.apk Stash"), asked);
+        assertEquals(List.of("/newest.json Stash", "/android-v9.0.0/Stash.apk Stash"), asked);
         assertArrayEquals(NEWER, Files.readAllBytes(newer().toPath()));
         // Not while it's in use, and not again the same day.
         Renew.look(app);
@@ -602,7 +831,7 @@ public class PretendPhone {
     }
 
     @Test public void one_that_is_not_right_is_thrown_away() throws Exception {
-        github(3, "0.1.2", "something else, longer or not".substring(0, NEWER.length).getBytes(StandardCharsets.UTF_8), sum(NEWER));
+        github(99, "9.0.0", "something else, longer or not".substring(0, NEWER.length).getBytes(StandardCharsets.UTF_8), sum(NEWER));
         unlock();
         Renew.turn(app, true, () -> app.say(Renew.how(app)));
         renewed();
@@ -611,28 +840,28 @@ public class PretendPhone {
     }
 
     @Test public void one_from_someone_else_is_thrown_away() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         unlock();
-        there("another key", 3, "cc.taskbar.stash");
+        there("another key", 99, "cc.taskbar.stash");
         Renew.turn(app, true, () -> {});
         renewed();
         assertFalse(newer().exists());
-        there("made-up key", 3, "some.other.app");
+        there("made-up key", 99, "some.other.app");
         Renew.turn(app, true, () -> {});
         renewed();
         assertFalse(newer().exists());
-        there("made-up key", 2, "cc.taskbar.stash");
+        there("made-up key", mine(), "cc.taskbar.stash");
         Renew.turn(app, true, () -> {});
         renewed();
         assertFalse(newer().exists());
-        there("made-up key", 3, "cc.taskbar.stash");
+        there("made-up key", 99, "cc.taskbar.stash");
         Renew.turn(app, true, () -> {});
         renewed();
         assertTrue(newer().exists());
     }
 
     @Test public void the_newest_one_stays() throws Exception {
-        github(2, "0.1.1", NEWER, sum(NEWER));
+        github(mine(), "0.0.9", NEWER, sum(NEWER));
         unlock();
         Renew.turn(app, true, () -> {});
         renewed();
@@ -642,13 +871,13 @@ public class PretendPhone {
     }
 
     @Test public void on_mobile_data_it_waits_for_a_press() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         shadowOf(app == null ? RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class) : null).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_MOBILE, 0, true, android.net.NetworkInfo.State.CONNECTED));
         unlock();
         Renew.turn(app, true, () -> {});
         renewed();
         assertEquals(1, asked.size());
-        assertTrue(sees("Stash 0.1.2") && sees("A new version is out"));
+        assertTrue(sees("Stash 9.0.0") && sees("A new version is out"));
         photo("32 a new version");
         press("Update");
         renewed();
@@ -662,7 +891,7 @@ public class PretendPhone {
     }
 
     @Test public void without_the_internet_nothing_breaks() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         github.stop(0);
         unlock();
         Renew.turn(app, true, () -> {});
@@ -672,7 +901,7 @@ public class PretendPhone {
     }
 
     @Test public void looking_for_a_new_version_leaves_what_is_typed() throws Exception {
-        github(3, "0.1.2", NEWER, sum(NEWER));
+        github(99, "9.0.0", NEWER, sum(NEWER));
         unlock();
         Page[] drawn = {null};
         int[] times = {0};

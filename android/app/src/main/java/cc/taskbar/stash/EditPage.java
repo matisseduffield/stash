@@ -148,7 +148,7 @@ final class EditPage extends Page {
 
     private void make() {
         app.tried(() -> {
-            password.setText(Core.<String>ask("make", "length", 20, "symbols", true));
+            password.setText(MakerPage.make(app));
             see(true);
         });
     }

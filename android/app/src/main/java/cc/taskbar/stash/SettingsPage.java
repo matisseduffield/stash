@@ -58,6 +58,13 @@ final class SettingsPage extends Page {
         });
         if (fills) option(first, Sign.OUT, Look.ORANGE, "In Brave and Chrome", null, go(), () -> app.go(new BrowserPage(app)));
 
+        LinearLayout tidy = card(in);
+        int wrong = counts.optInt("passwords") == 0 ? 0 : CheckPage.many(Core.ask("checkup"));
+        option(tidy, Sign.SHIELD, wrong == 0 ? Look.GREEN : Look.ORANGE, "Password check-up", wrong == 0 ? "All good" : "" + wrong, go(), () -> app.go(new CheckPage(app)));
+        int groups = Core.<org.json.JSONArray>ask("groups").length();
+        option(tidy, Sign.GROUPS, Look.PURPLE, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
+        option(tidy, Sign.AGAIN, Look.TEAL, "New passwords", MakerPage.length(app) + " long", go(), () -> app.go(new MakerPage(app)));
+
         LinearLayout second = card(in);
         if (Finger.possible(app)) toggle(second, Sign.FINGER, Look.PINK, "Unlock with a finger", Finger.on(app), on -> {
             if (!on) Finger.off(app);
@@ -72,6 +79,8 @@ final class SettingsPage extends Page {
 
         int bin = counts.optInt("bin");
         LinearLayout third = card(in);
+        option(third, Sign.DOWN, Look.BLUE, "Bring passwords in", null, go(), () -> app.go(new BringPage(app)));
+        option(third, Sign.UP, Look.TEAL, "Save a backup", null, go(), this::backup);
         option(third, Sign.SCAN, Look.GREEN, "Scan a code", null, go(), () -> app.go(new ScanPage(app, null)));
         option(third, Sign.BIN, Look.GREY, "Recently removed", bin == 0 ? "None" : "" + bin, bin == 0 ? null : go(), bin == 0 ? null : () -> app.go(new BinPage(app)));
 
@@ -88,30 +97,30 @@ final class SettingsPage extends Page {
         Look.margins(Look.add(in, version, -1, 0), 0, 8, 0, 0);
     }
 
+    /** A copy of the sealed file, wherever the phone can put one. It opens with the master password it has now. */
+    private void backup() {
+        app.newFile("Stash backup " + java.time.LocalDate.now() + ".vault", to -> InStep.work.execute(() -> {
+            String said;
+            try (java.io.OutputStream out = app.getContentResolver().openOutputStream(to, "wt")) {
+                if (out == null) throw new java.io.IOException();
+                out.write(Core.backup());
+                said = "Saved. It opens with your master password.";
+            } catch (java.io.IOException | SecurityException e) {
+                said = "It couldn't be saved there.";
+            } catch (IllegalStateException e) {
+                said = e.getMessage();
+            }
+            String what = said;
+            app.main.post(() -> app.say(what));
+        }));
+    }
+
     private String version() {
         try {
             return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
         } catch (android.content.pm.PackageManager.NameNotFoundException never) {
             return "";
         }
-    }
-
-    private View go() {
-        ImageView out = Look.sign(app, "M9.4 5.6 L15.6 12 L9.4 18.4", 18, Look.FAINT);
-        out.setLayoutParams(new LinearLayout.LayoutParams(Look.dp(18), Look.dp(18)));
-        return out;
-    }
-
-    private interface Turned { void turned(boolean on); }
-
-    private void toggle(LinearLayout card, String sign, int colour, String name, boolean on, Turned then) {
-        Look.Toggle toggle = new Look.Toggle(app, on);
-        LinearLayout line = option(card, sign, colour, name, null, toggle, null);
-        Look.press(line, 16, () -> {
-            toggle.turn(!toggle.on());
-            then.turned(toggle.on());
-        });
-        line.setContentDescription(name + (on ? ", on" : ", off"));
     }
 
     /** Goes round what there is to choose from with every press. */

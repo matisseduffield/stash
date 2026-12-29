@@ -140,3 +140,145 @@ fn pages_and_apps_get_only_their_own() {
     // The same name, signed by someone else.
     assert!(fits(&mut phone, "", "com.github.android 2").is_empty());
 }
+
+fn vault_of(password: &str, logins: Vec<Login>, contents: Contents) -> Vec<u8> {
+    vault::seal(&contents, Some(&Passwords { logins, ..Default::default() }), &Lock::new(password).unwrap()).unwrap().bytes
+}
+
+fn login(id: &str, title: &str, user: &str, password: &str, url: &str) -> Login {
+    Login { id: id.into(), title: title.into(), username: user.into(), password: Zeroizing::new(password.into()), url: url.into(), ..Default::default() }
+}
+
+#[test]
+fn a_copy_of_the_pc_comes_in_beside_what_is_here() {
+    let folder = Folder::new("beside");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("on the phone", NOW).unwrap();
+    let mine = ask(&mut phone, "save", json!({"title": "GitHub", "username": "alex", "password": "from the phone", "url": "github.com"}));
+    ask(&mut phone, "save", json!({"title": "Only here", "username": "alex", "password": "stays"}));
+
+    let code = Account::typed("Discord", "alex", "JBSWY3DPEHPK3PXP").unwrap();
+    let mut contents = Contents { accounts: vec![code.clone()], ..Default::default() };
+    contents.links.insert(code.id(), Some("d".into()));
+    contents.groups.push(stash::groups::Group { name: "Games".into(), colour: 1, members: ["d".to_owned(), "g".to_owned()].into() });
+    let copy = vault_of("on the pc", vec![login("g", "GitHub", "alex", "from the pc", "github.com"), login("d", "Discord", "alex", "two", "discord.com")], contents);
+
+    // It asks for the PC's password, and nothing changes before it's told to.
+    assert_eq!(phone.read_file("vault.dat", &copy, None).unwrap()["locked"], true);
+    assert_eq!(phone.read_file("vault.dat", &copy, Some("on the phone")).unwrap()["wrong"], true);
+    let seen = phone.read_file("vault.dat", &copy, Some("on the pc")).unwrap();
+    assert_eq!((&seen["passwords"], &seen["codes"], &seen["different"], &seen["fresh"]), (&json!(1), &json!(1), &json!(1), &json!(1)));
+    assert!(!seen.to_string().contains("from the"));
+    assert_eq!(ask(&mut phone, "rows", json!({})).as_array().unwrap().len(), 2);
+
+    let done = ask(&mut phone, "bring in", json!({"group": true}));
+    assert_eq!((&done["passwords"], &done["codes"], &done["updated"], &done["groups"]), (&json!(1), &json!(1), &json!(0), &json!(1)));
+    assert_eq!(phone.password(mine.as_str().unwrap()).unwrap().as_str(), "from the phone");
+    // The code sits with its login, and the group has both.
+    let rows = ask(&mut phone, "rows", json!({"group": "Games"}));
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert!(rows.as_array().unwrap().iter().any(|row| row["name"] == "Discord" && row["code"].is_string() && row["login"] == true));
+
+    // Once more there's only the other password left to take, and the one here isn't lost.
+    let seen = phone.read_file("vault.dat", &copy, Some("on the pc")).unwrap();
+    assert_eq!((&seen["passwords"], &seen["codes"], &seen["different"]), (&json!(0), &json!(0), &json!(1)));
+    ask(&mut phone, "bring in", json!({"replace": true}));
+    assert_eq!(phone.password(mine.as_str().unwrap()).unwrap().as_str(), "from the pc");
+    assert_eq!(ask(&mut phone, "earlier", json!({"key": mine})).as_array().unwrap().len(), 1);
+    assert_eq!(phone.earlier(mine.as_str().unwrap(), 0).unwrap().as_str(), "from the phone");
+    assert!(phone.earlier(mine.as_str().unwrap(), 1).is_err());
+    // What was read is forgotten when it locks.
+    phone.read_file("vault.dat", &copy, Some("on the pc")).unwrap();
+    phone.lock();
+    assert!(phone.unlock("on the phone").unwrap());
+    assert!(phone.call("bring in", &json!({}), NOW * 1000).is_err());
+}
+
+#[test]
+fn a_file_from_another_app_with_folders() {
+    let folder = Folder::new("table");
+    let mut phone = Phone::new(&folder.0);
+    assert!(phone.read_file("x.csv", b"a", None).is_err());
+    phone.create("made up", NOW).unwrap();
+    let table = b"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,,login,Slack,,,0,slack.com,alex,one,\nHome,,login,Netflix,,,0,netflix.com,alex,two,JBSWY3DPEHPK3PXP\n";
+    let seen = phone.read_file("bitwarden.csv", table, None).unwrap();
+    assert_eq!((&seen["passwords"], &seen["codes"], &seen["groups"]), (&json!(2), &json!(1), &json!(["Work", "Home"])));
+    ask(&mut phone, "bring in", json!({"group": true}));
+    let groups = ask(&mut phone, "groups", json!({}));
+    assert_eq!((&groups[0]["name"], &groups[0]["many"], &groups[1]["many"]), (&json!("Work"), &json!(1), &json!(1)));
+    assert_ne!(groups[0]["colour"], groups[1]["colour"]);
+    assert!(phone.read_file("holiday.txt", b"nothing in here", None).is_err());
+    // A backup is a store like any other, and opens with the master password.
+    let copy = phone.backup().unwrap();
+    assert!(vault::is_vault(&copy) && vault::open(&copy, "made up").unwrap().1.logins.len() == 2 && vault::open(&copy, "else").is_err());
+}
+
+#[test]
+fn groups_come_and_go_and_leave_their_logins() {
+    let folder = Folder::new("groups");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let key = ask(&mut phone, "save", json!({"title": "GitHub", "username": "alex", "password": "one", "url": "github.com"}));
+    ask(&mut phone, "save", json!({"title": "Corner Bakery", "username": "alex", "password": "two"}));
+    ask(&mut phone, "group", json!({"name": "  Side projects "}));
+    assert!(phone.call("group", &json!({"name": "side PROJECTS"}), NOW * 1000).is_err());
+    assert!(phone.call("group", &json!({"name": " "}), NOW * 1000).is_err());
+    ask(&mut phone, "member", json!({"key": key, "name": "Side projects", "on": true}));
+    ask(&mut phone, "group", json!({"was": "Side projects", "name": "Projects", "colour": 5}));
+    let groups = ask(&mut phone, "groups", json!({"key": key}));
+    assert_eq!((&groups[0]["name"], &groups[0]["colour"], &groups[0]["many"], &groups[0]["has"]), (&json!("Projects"), &json!(5), &json!(1), &json!(true)));
+    assert_eq!(ask(&mut phone, "rows", json!({"group": "Projects"})).as_array().unwrap().len(), 1);
+    ask(&mut phone, "member", json!({"key": key, "name": "Projects", "on": false}));
+    ask(&mut phone, "group", json!({"was": "Projects", "name": "Projects", "members": [key]}));
+    assert_eq!(ask(&mut phone, "groups", json!({}))[0]["many"], 1);
+    ask(&mut phone, "group", json!({"was": "Projects", "name": "Projects", "members": []}));
+    assert_eq!(ask(&mut phone, "groups", json!({}))[0]["many"], 0);
+    // The known sites sort themselves, and what nobody knows is left out.
+    assert_eq!(ask(&mut phone, "sort", json!({})), 1);
+    assert_eq!(ask(&mut phone, "sort", json!({})), 0);
+    assert_eq!(ask(&mut phone, "rows", json!({"group": "Work"})).as_array().unwrap().len(), 1);
+    ask(&mut phone, "ungroup", json!({"name": "Work"}));
+    assert_eq!(ask(&mut phone, "rows", json!({})).as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn the_checkup_names_them_but_tells_no_password() {
+    let folder = Folder::new("checkup");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    for (title, password) in [("One", "Rk7#vPq2!xLm9@Tz"), ("Two", "Rk7#vPq2!xLm9@Tz"), ("Three", "abc12"), ("Four", "password123456"), ("Five", "uW4$gHs8^nBc3&Yd")] {
+        ask(&mut phone, "save", json!({"title": title, "username": "alex", "password": password}));
+    }
+    let found = ask(&mut phone, "checkup", json!({}));
+    let names = |all: &Value| all.as_array().unwrap().iter().map(|one| one["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!((names(&found["reused"][0]), names(&found["short"]), names(&found["easy"])), (vec!["One".into(), "Two".into()], vec!["Three".into()], vec!["Four".into()]));
+    assert!(!found.to_string().contains("Rk7#") && !found.to_string().contains("abc12"));
+}
+
+#[test]
+fn a_logo_is_picked_or_ones_own() {
+    let folder = Folder::new("logo");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let key = ask(&mut phone, "save", json!({"title": "Corner Bakery", "username": "alex", "password": "one", "code": "JBSWY3DPEHPK3PXP"}));
+    assert!(ask(&mut phone, "rows", json!({}))[0]["icon"].is_null());
+    let found = ask(&mut phone, "logos", json!({"search": "netflix"}));
+    let icon = found["logos"][0].clone();
+    assert_eq!(ask(&mut phone, "label", json!({"icon": icon})).as_str().unwrap().to_lowercase(), "netflix");
+    ask(&mut phone, "dress", json!({"key": key, "icon": icon}));
+    assert_eq!(ask(&mut phone, "rows", json!({}))[0]["icon"], icon);
+
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(200, 120, |x, _| image::Rgba([x as u8, 90, 40, 255])).write_to(&mut picture, image::ImageFormat::Png).unwrap();
+    phone.add_logo(key.as_str().unwrap(), picture.get_ref(), NOW).unwrap();
+    assert!(phone.add_logo(key.as_str().unwrap(), b"no picture", NOW).is_err());
+    let own = ask(&mut phone, "logos", json!({}))["own"][0].clone();
+    assert_eq!(ask(&mut phone, "rows", json!({}))[0]["icon"], own);
+    assert_eq!(ask(&mut phone, "label", json!({"icon": own})), "Corner Bakery");
+    // It goes by itself with another of that name, and is gone from both once it's thrown away.
+    ask(&mut phone, "save", json!({"title": "Corner Bakery", "username": "sam", "password": "two"}));
+    assert!(ask(&mut phone, "rows", json!({})).as_array().unwrap().iter().all(|row| row["icon"] == own));
+    ask(&mut phone, "drop logo", json!({"icon": own}));
+    assert!(ask(&mut phone, "rows", json!({})).as_array().unwrap().iter().all(|row| row["icon"].is_null()));
+    ask(&mut phone, "dress", json!({"key": key}));
+}
