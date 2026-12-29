@@ -197,7 +197,8 @@ public class PretendPhone {
         unlock();
         for (String tab : new String[] {"Passwords tab", "Codes tab"}) {
             press(tab);
-            for (View view : all()) for (String no : new String[] {"alex@example.com", "alexplays", "@", "••"}) assertFalse(said(view), said(view).contains(no) || view instanceof TextView text && text.getText().toString().contains(no));
+            // The codes do say whose they are.
+            for (View view : all()) for (String no : tab.startsWith("Codes") ? new String[] {"••"} : new String[] {"alex@example.com", "alexplays", "@", "••"}) assertFalse(said(view), said(view).contains(no) || view instanceof TextView text && text.getText().toString().contains(no));
         }
         press("Copy the code for GitHub");
         assertTrue(copied(), copied().matches("\\d{6}"));
@@ -391,7 +392,7 @@ public class PretendPhone {
 
     @Test public void two_with_the_same_name_say_whose_they_are() throws Exception {
         unlock();
-        for (View view : all()) assertFalse(said(view), said(view).contains("alexplays"));
+        assertTrue(sees("Copy the code for Discord, alexplays"));
         two_of_the_same();
         photo("49 two of the same");
         assertTrue(sees("Copy the code for Discord, alexplays") && sees("Copy the code for Discord, alex.work"));
@@ -413,6 +414,29 @@ public class PretendPhone {
         press("Show a list with usernames");
         photo("51 two of the same, list");
         assertTrue(sees("Discord, alexplays") && sees("Discord, alex.work") && !sees("Discord 1"));
+    }
+
+    @Test public void the_seconds_count_down_and_rest_while_stash_is_away() throws Exception {
+        for (long[] one : new long[][] {{0, 30, 30}, {1, 30, 30}, {1000, 30, 29}, {29_000, 30, 1}, {29_999, 30, 1}, {30_000, 30, 30}, {0, 60, 60}, {30_000, 60, 30}, {59_999, 60, 1}}) {
+            Core.pretend = 1_798_500_000_000L + one[0];
+            assertEquals(one[2], Look.seconds(one[1]));
+        }
+        unlock();
+        var second = ListPage.class.getDeclaredField("second");
+        second.setAccessible(true);
+        Core.pretend = 1_798_500_026_500L;
+        rest();
+        photo("54 the last seconds");
+        assertEquals(Core.pretend / 1000, second.getLong(app.pages.get(0)));
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        phone.pause().stop();
+        long before = second.getLong(app.pages.get(0));
+        Core.pretend += 3000;
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertEquals(before, second.getLong(app.pages.get(0)));
+        phone.restart().start().resume();
+        rest();
+        assertEquals(Core.pretend / 1000, second.getLong(app.pages.get(0)));
     }
 
     @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2f) public void two_with_the_same_name_in_the_largest_letters() throws Exception {
@@ -449,7 +473,6 @@ public class PretendPhone {
         rest();
         press("Codes tab");
         assertFalse(sees("Show tiles"));
-        for (View view : all()) assertFalse(said(view), said(view).contains("alexplays"));
         // It's still that way the next time.
         phone.pause().stop().destroy();
         unlock();

@@ -471,6 +471,9 @@ fn two_with_the_same_name_are_told_apart() {
     assert_eq!(told(&mut phone, json!({"only": "codes", "search": "work"})), [pair("Discord", "alex.work")]);
     // Only one of the two is a password, so there it's alone.
     assert_eq!(told(&mut phone, json!({"only": "passwords"})), [pair("Discord", ""), pair("GitHub", "")]);
+    // A login without a username says what its code does.
+    ask(&mut phone, "save", json!({"title": "Slack", "username": "", "password": "x", "url": "slack.com", "code": "otpauth://totp/Slack:sam?secret=KRSXG5CTMVRXEZLU&issuer=Slack"}));
+    assert_eq!(ask(&mut phone, "rows", json!({"only": "codes", "search": "slack"}))[0]["user"], "sam");
     // The same person twice: the site tells, and with that the same too, the group. Without any of them there's nothing to say.
     for url in ["one.example", "two.example", "", ""] {
         ask(&mut phone, "save", json!({"title": "Shop", "username": "alex", "password": url, "url": url}));

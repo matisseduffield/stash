@@ -261,6 +261,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        seen = false;
         Renew.seen--;
         if (isChangingConfigurations()) return;
         if (!away) Renew.left(this);
@@ -272,6 +273,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        seen = true;
+        for (Page page : pages) page.wake();
         Renew.seen++;
         getSystemService(android.app.NotificationManager.class).cancel(Renew.NOTICE);
         back = true;
@@ -283,6 +286,9 @@ public class MainActivity extends Activity {
         else if (left != 0 && Core.open()) step();
         left = 0;
     }
+
+    /** On the screen at all. */
+    boolean seen;
 
     /** In front right now, so a finger can be asked for. */
     boolean here;

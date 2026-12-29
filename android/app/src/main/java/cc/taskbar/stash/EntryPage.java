@@ -154,7 +154,7 @@ final class EntryPage extends Page {
             canvas.drawText(TextUtils.ellipsize(name, letters, getWidth() - Look.dp(40), TextUtils.TruncateAt.END).toString(), middle, Look.dp(119), letters);
             if (!entry.has("code")) return;
             String code = Look.spaced(entry.optString("code"));
-            float room = Look.dp(44);
+            float room = Look.dp(52);
             letters.setTextSize(Look.sp(44));
             letters.setLetterSpacing(.02f);
             float wide = letters.measureText(code), most = getWidth() - Look.dp(40) - room;
@@ -167,7 +167,7 @@ final class EntryPage extends Page {
             float left = middle - (wide + room) / 2, y = Look.dp(194);
             canvas.drawText(code, left, y, letters);
             letters.setLetterSpacing(0);
-            Look.ring(canvas, paint, left + wide + Look.dp(30), y - Look.dp(16), Look.dp(12), entry.optLong("period"), copied);
+            Look.ring(canvas, paint, letters, left + wide + Look.dp(35), y - Look.dp(16), Look.dp(17), entry.optLong("period"), copied);
         }
     }
 
@@ -233,6 +233,8 @@ final class EntryPage extends Page {
     }
 
     private void tick() {
+        // Nothing has to run while nobody can see it.
+        if (!app.seen) return;
         if (Core.slow) {
             if (isAttachedToWindow()) postDelayed(tick, 100);
             return;
@@ -250,9 +252,14 @@ final class EntryPage extends Page {
         if (isAttachedToWindow()) postDelayed(tick, 100);
     }
 
+    @Override void wake() {
+        removeCallbacks(tick);
+        if (entry != null && entry.has("code")) post(tick);
+    }
+
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (entry != null && entry.has("code")) post(tick);
+        wake();
     }
 
     @Override protected void onDetachedFromWindow() {

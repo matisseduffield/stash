@@ -235,20 +235,35 @@ final class Look {
         return code.length() < 6 || code.length() % 2 == 1 ? code : code.substring(0, half) + " " + code.substring(half);
     }
 
-    /** How much time a code has left, as a ring that empties. It turns into a green tick when the code is copied. */
-    static void ring(Canvas canvas, Paint paint, float x, float y, float radius, long period, float copied) {
+    /** The whole seconds a code still counts, so from 30 down to 1. */
+    static long seconds(long period) { return (period * 1000 - Core.now() % (period * 1000) + 999) / 1000; }
+
+    /** How much time a code has left, as a ring that empties around the seconds. It turns into a green tick when the code is copied. */
+    static void ring(Canvas canvas, Paint paint, android.text.TextPaint letters, float x, float y, float radius, long period, float copied) {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         if (copied < 1 && period > 0) {
-            float left = 1 - Core.now() % (period * 1000) / (period * 1000f);
+            long gone = Core.now() % (period * 1000);
+            float left = 1 - gone / (period * 1000f);
+            boolean soon = left * period <= 5;
             int alpha = Math.round(255 * (1 - copied));
-            paint.setStrokeWidth(radius * .34f);
+            paint.setStrokeWidth(radius * .2f);
             paint.setColor(0xFFFFFFFF);
             paint.setAlpha(alpha * 26 / 255);
             canvas.drawCircle(x, y, radius, paint);
-            paint.setColor(left * period <= 5 ? RED : AMBER);
+            paint.setColor(soon ? RED : AMBER);
             paint.setAlpha(alpha);
             canvas.drawArc(x - radius, y - radius, x + radius, y + radius, -90, 360 * left, false, paint);
+            String seconds = "" + seconds(period);
+            Paint.Align before = letters.getTextAlign();
+            letters.setTypeface(bold);
+            letters.setTextAlign(Paint.Align.CENTER);
+            letters.setTextSize(radius * .88f);
+            letters.setTextSize(letters.getTextSize() * Math.min(1, radius * 1.4f / letters.measureText(seconds)));
+            letters.setColor(soon ? 0xFFFF9A92 : TEXT);
+            letters.setAlpha(alpha);
+            canvas.drawText(seconds, x, y + letters.getTextSize() * .364f, letters);
+            letters.setTextAlign(before);
         }
         if (copied > 0) {
             // It grows from the middle.

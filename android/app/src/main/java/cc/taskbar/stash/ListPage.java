@@ -42,7 +42,7 @@ import org.json.JSONObject;
 
 /**
  * The main page, with two tabs whose names are its title: codes to copy on coloured cards, and a tile for every login, or a line with whose it is for
- * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list, or to tell two codes with the same name apart.
+ * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list and on the codes.
  */
 final class ListPage extends Page {
     private final EditText search;
@@ -66,18 +66,17 @@ final class ListPage extends Page {
     private boolean swiping;
     /** What's on the page from top to bottom: a line of cards, a line of tiles or one login. */
     private final List<Object> lines = new ArrayList<>();
-    private record Cards(List<Item> items) {}
+    /** All of them are as tall as the ones with a line for whose they are, if there's any with that. */
+    private record Cards(List<Item> items, boolean tall) {}
     private record Tiles(List<Item> items, int across) {}
     private record Line(Item item, boolean first, boolean last) {}
     /** With what tells it from another with the same name, mostly whose it is. */
     private record Item(JSONObject row, String name, String apart) {
         String key() { return row.optString("key"); }
         String user() { return row.optString("user"); }
-        /** The line under the name in the list. */
+        /** Whose it is, for the line under the name. If that's the same for two, also what does tell them apart. */
         String under() { return user().isEmpty() || apart().isEmpty() || apart().equals(user()) ? user() + (user().isEmpty() ? apart() : "") : user() + ", " + apart(); }
-        /** Beside whose it is, two with the same name need no number. */
-        String called() { return under().isEmpty() ? name : row.optString("name"); }
-        String said() { return apart().isEmpty() ? name : name + ", " + apart(); }
+        String said() { return under().isEmpty() ? name : name + ", " + under(); }
         Integer icon() { return row.isNull("icon") ? null : row.optInt("icon"); }
     }
     private String copied;
@@ -90,8 +89,8 @@ final class ListPage extends Page {
         @Override public int getCount() { return lines.size(); }
         @Override public Object getItem(int at) { return lines.get(at); }
         @Override public long getItemId(int at) { return at; }
-        @Override public int getViewTypeCount() { return 3; }
-        @Override public int getItemViewType(int at) { return lines.get(at) instanceof Cards ? 0 : lines.get(at) instanceof Tiles ? 1 : 2; }
+        @Override public int getViewTypeCount() { return 4; }
+        @Override public int getItemViewType(int at) { return lines.get(at) instanceof Cards cards ? cards.tall ? 3 : 0 : lines.get(at) instanceof Tiles ? 1 : 2; }
         @Override public boolean isEnabled(int at) { return false; }
         @Override public View getView(int at, View old, ViewGroup in) {
             Object line = lines.get(at);
@@ -101,7 +100,7 @@ final class ListPage extends Page {
                 return slip;
             }
             LinearLayout out = old instanceof LinearLayout row ? row : Look.row(app);
-            if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, (Look.sp(14.5f) + Look.sp(29)) / Look.density + 44.5f, () -> new Card(app));
+            if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, (Look.sp(14.5f) + Look.sp(29) + (cards.tall ? Look.sp(14) : 0)) / Look.density + (cards.tall ? 50 : 44.5f), () -> new Card(app));
             else if (line instanceof Tiles tiles) fill(out, tiles.items, tilesAcross, 10, 114, () -> new Tile(app));
             return out;
         }
@@ -469,9 +468,10 @@ final class ListPage extends Page {
     }
 
     private void split(List<Item> items, int across, boolean cards) {
+        boolean tall = cards && items.stream().anyMatch(one -> !one.under().isEmpty());
         for (int i = 0; i < items.size(); i += across) {
             List<Item> some = items.subList(i, Math.min(items.size(), i + across));
-            lines.add(cards ? new Cards(some) : new Tiles(some, across));
+            lines.add(cards ? new Cards(some, tall) : new Tiles(some, across));
         }
     }
 
@@ -551,6 +551,8 @@ final class ListPage extends Page {
     }
 
     private void tick() {
+        // Nothing has to run while nobody can see it.
+        if (!app.seen) return;
         if (Core.slow) {
             postDelayed(tick, 100);
             return;
@@ -597,10 +599,14 @@ final class ListPage extends Page {
         });
     }
 
-    @Override protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
+    @Override void wake() {
         removeCallbacks(tick);
         post(tick);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        wake();
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -624,8 +630,6 @@ final class ListPage extends Page {
 
         abstract void show(Item item);
 
-        void name(Canvas canvas, float x, float y, float room, float size, boolean strong, int colour) { words(canvas, item.name, x, y, room, size, strong, colour); }
-
         void words(Canvas canvas, String what, float x, float y, float room, float size, boolean strong, int colour) {
             letters.setTypeface(strong ? Look.bold : Look.medium);
             letters.setTextSize(Look.sp(size));
@@ -634,11 +638,11 @@ final class ListPage extends Page {
         }
 
         /** Cut in the middle if it's too long, as two of them often begin the same. */
-        void apart(Canvas canvas, float x, float y, float room, float size, int colour) {
-            letters.setTypeface(Look.bold);
-            letters.setTextSize(Look.sp(size));
-            letters.setColor(colour);
-            canvas.drawText(TextUtils.ellipsize(item.apart(), letters, room, TextUtils.TruncateAt.MIDDLE).toString(), x, y, letters);
+        void under(Canvas canvas, float x, float y, float room) {
+            letters.setTypeface(Look.medium);
+            letters.setTextSize(Look.sp(14));
+            letters.setColor(0xFFC3C7CA);
+            canvas.drawText(TextUtils.ellipsize(item.under(), letters, room, TextUtils.TruncateAt.MIDDLE).toString(), x, y, letters);
         }
     }
 
@@ -667,14 +671,11 @@ final class ListPage extends Page {
             int size = Look.dp(40), top = (getHeight() - size) / 2;
             logo.setBounds((int) edge, top, (int) edge + size, top + size);
             logo.draw(canvas);
-            Look.ring(canvas, paint, getWidth() - Look.dp(33), getHeight() / 2f, Look.dp(11), item.row.optLong("period"), much);
-            float most = getWidth() - left - Look.dp(60), first = Look.density * 17.5f + Look.sp(14.5f), second = first + Look.density * 4 + Look.sp(29);
-            if (much < 1) {
-                // Whose it is comes beside the name, and the name never takes more than half of the line from it.
-                name(canvas, left, first, item.apart().isEmpty() ? most : most / 2, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
-                float wide = Math.min(letters.measureText(item.name), most / 2) + Look.dp(8);
-                if (!item.apart().isEmpty()) apart(canvas, left + wide, first, most - wide, 14.5f, Look.mix(0xFFFFFFFF, 0x00FFFFFF, much));
-            }
+            Look.ring(canvas, paint, letters, getWidth() - Look.dp(37), getHeight() / 2f, Look.dp(15), item.row.optLong("period"), much);
+            float whose = item.under().isEmpty() ? 0 : Look.density * 5.5f + Look.sp(14), spare = getHeight() - (Look.density * 44.5f + Look.sp(14.5f) + Look.sp(29) + whose);
+            float most = getWidth() - left - Look.dp(66), first = spare / 2 + Look.density * 17.5f + Look.sp(14.5f), second = first + whose + Look.density * 4 + Look.sp(29);
+            if (much < 1) words(canvas, item.name, left, first, most, 14.5f, true, Look.mix(Look.TEXT, Look.TEXT & 0xFFFFFF, much));
+            if (whose > 0) under(canvas, left, first + whose, most);
             if (much > 0) {
                 letters.setTypeface(Look.medium);
                 letters.setTextSize(Look.sp(14.5f));
@@ -714,7 +715,7 @@ final class ListPage extends Page {
             logo.setBounds(left, top, left + size, top + size);
             logo.draw(canvas);
             letters.setTextAlign(Paint.Align.CENTER);
-            name(canvas, getWidth() / 2f, Look.dp(91), getWidth() - Look.dp(12), 13.5f, true, 0xFFD5D8DA);
+            words(canvas, item.name, getWidth() / 2f, Look.dp(91), getWidth() - Look.dp(12), 13.5f, true, 0xFFD5D8DA);
         }
     }
 
@@ -739,7 +740,7 @@ final class ListPage extends Page {
         @Override void show(Item now) {
             item = now;
             logo = Look.logo(now.icon(), now.name, 38);
-            setContentDescription(now.under().isEmpty() ? now.called() : now.called() + ", " + now.under());
+            setContentDescription(now.said());
             invalidate();
         }
 
@@ -768,7 +769,7 @@ final class ListPage extends Page {
             float room = wide - left - Look.dp(42);
             boolean alone = item.under().isEmpty();
             float name = y + (alone ? Look.sp(16.5f) * .36f : -Look.sp(3.5f));
-            words(canvas, item.called(), left, name, room, 16.5f, true, Look.TEXT);
+            words(canvas, item.name, left, name, room, 16.5f, true, Look.TEXT);
             if (!alone) words(canvas, item.under(), left, name + Look.sp(20.5f), room, 14, false, Look.QUIET);
         }
     }

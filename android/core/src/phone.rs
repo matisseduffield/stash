@@ -433,6 +433,13 @@ impl Phone {
                 }
                 let shown = |row: &&Row| {
                     let mut out = open.shown(row, now);
+                    // A login without a username may have a code that does say whose it is.
+                    if row.shown.is_empty()
+                        && let Some(at) = row.code
+                        && row.login.is_some()
+                    {
+                        out["user"] = json!(open.contents.accounts[at].subtitle());
+                    }
                     out["apart"] = json!(open.apart(row, &same[&row.name.trim().to_lowercase()]));
                     out
                 };

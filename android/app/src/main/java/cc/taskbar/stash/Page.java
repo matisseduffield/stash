@@ -24,6 +24,9 @@ abstract class Page extends FrameLayout {
     /** Something may have changed, here or on the PC. */
     void again() {}
 
+    /** Stash is on the screen again, so what was resting while it was away can go on. */
+    void wake() {}
+
     /** For what comes back later, from Android or from off to the side: only if this page is still there, and Stash still open. */
     void later(Runnable what) { app.main.post(() -> now(what)); }
 
