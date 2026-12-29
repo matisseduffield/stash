@@ -10,7 +10,7 @@
 
 ## Get it
 
-1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.2.3/Stash.apk)** and open it. Android asks once whether your browser may install apps.
+1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.2.4/Stash.apk)** and open it. Android asks once whether your browser may install apps.
 2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer once you leave Stash, or at once when you press **Update**. Android closes Stash for that, and may ask whether it can show a notice when it's done.
 
 Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
@@ -40,7 +40,7 @@ With a JDK, Rust with the target `aarch64-linux-android`, and Android's SDK with
 
 ### Releases
 
-A release is tagged like `android-v0.2.3` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
+A release is tagged like `android-v0.2.4` and never marked as the latest one: Stash for Windows looks there for its own. Once `Stash.apk` can be
 downloaded, `newest.json` here gets its version, size and SHA-256, and phones with updates switched on find it (`Renew.java`). They only take an app that
 is newer and signed with the same key, or with a new one that key has signed for. That key isn't in here. Its certificate's SHA-256 is
 `15a97cd77a963d09fd0ccdb80f216f56cf0f248361fb363bdda90d9855d8b004`. From 0.2.2 on that key hands over to
