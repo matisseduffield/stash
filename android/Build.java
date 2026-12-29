@@ -64,9 +64,7 @@ public class Build {
         run(here, Map.of(), d8.toArray(String[]::new));
 
         // Nobody's folders go along.
-        String mine = System.getProperty("user.home").replace('\\', '/');
-        for (String one : Stream.concat(files(made.resolve("lib"), ".so").stream(), files(made, ".dex").stream()).toList())
-            if (new String(Files.readAllBytes(Path.of(one)), StandardCharsets.ISO_8859_1).replace('\\', '/').contains(mine)) throw new IOException(one + " says where it was made");
+        for (String one : Stream.concat(files(made.resolve("lib"), ".so").stream(), files(made, ".dex").stream()).toList()) quiet(one, Files.readAllBytes(Path.of(one)));
 
         if (store) {
             bundle(ask, tools, jar, app);
@@ -97,7 +95,8 @@ public class Build {
     /** What the Play Store takes: the parts of the app in Google's own order. The store makes the apps for the phones from it. */
     static void bundle(String[] ask, Path tools, Path jar, Path app) throws Exception {
         Path parts = made.resolve("parts.apk"), base = made.resolve("base.zip"), how = made.resolve("how.json"), out = Path.of(ask[4]).toAbsolutePath();
-        link(tools, jar, app, parts, "--proto-format");
+        // Without the last word it notes from which folder on this PC every colour and picture came.
+        link(tools, jar, app, parts, "--proto-format", "--exclude-sources");
         try (ZipFile in = new ZipFile(parts.toFile()); ZipOutputStream to = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(base)))) {
             for (ZipEntry one : Collections.list(in.entries())) put(to, one.getName().equals("AndroidManifest.xml") ? "manifest/AndroidManifest.xml" : one.getName(), in.getInputStream(one).readAllBytes(), false);
             put(to, "dex/classes.dex", Files.readAllBytes(made.resolve("classes.dex")), false);
@@ -128,9 +127,16 @@ public class Build {
         return ask[2].equals("test") ? "file:" + here.resolve("test.txt") : ask[3].startsWith("env:") ? ask[3] : "file:" + Path.of(ask[3]).toAbsolutePath();
     }
 
+    /** Whatever goes in the app says nothing about the PC it was made on. */
+    static void quiet(String name, byte[] what) throws IOException {
+        String said = new String(what, StandardCharsets.ISO_8859_1).replace('\\', '/');
+        for (String mine : List.of(System.getProperty("user.home"), here.toString())) if (said.contains(mine.replace('\\', '/'))) throw new IOException(name + " says where it was made");
+    }
+
     static void put(ZipOutputStream to, String name, byte[] what, boolean stored) throws IOException {
         ZipEntry entry = new ZipEntry(name);
         entry.setTime(315619200000L);
+        quiet(name, what);
         if (stored) {
             CRC32 sum = new CRC32();
             sum.update(what);
