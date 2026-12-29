@@ -55,6 +55,13 @@ final class Renew {
     static int seen;
     /** Whoever shows how it stands. */
     static Runnable changed = () -> {};
+    /** Goes up with every change, so a window that wasn't in front then knows it has something to draw again. */
+    static int changes;
+
+    private static void tell() {
+        changes++;
+        changed.run();
+    }
     private static volatile boolean busy;
     /** Android wants a press for it, and this shows what to press. */
     private static Intent ask;
@@ -142,7 +149,7 @@ final class Renew {
                 busy = false;
                 main.post(() -> {
                     then.run();
-                    changed.run();
+                    tell();
                 });
             }
         });
@@ -167,7 +174,7 @@ final class Renew {
         busy = true;
         part = 0;
         until = SystemClock.elapsedRealtime() + LONG;
-        changed.run();
+        tell();
         work.execute(() -> {
             try {
                 boolean here = file(app).exists();
@@ -190,7 +197,7 @@ final class Renew {
         over(app);
         main.post(() -> {
             if (front != null) front.say(why);
-            changed.run();
+            tell();
         });
     }
 
@@ -201,8 +208,16 @@ final class Renew {
             main.postDelayed(() -> last(app, id), 1000);
             return;
         }
-        // What's still being saved for the PC goes first.
+        // What's still being saved for the PC goes first. If its file doesn't answer, this ends here, and can be pressed again later.
+        boolean[] over = {false};
+        main.postDelayed(() -> {
+            if (over[0]) return;
+            over[0] = true;
+            failed(app, "The file for your PC doesn't answer. Try again later.");
+        }, 30_000);
         InStep.work.execute(() -> main.post(() -> {
+            if (over[0]) return;
+            over[0] = true;
             if (!MainActivity.idle()) {
                 last(app, id);
                 return;
@@ -214,7 +229,7 @@ final class Renew {
             main.postDelayed(() -> {
                 if (until == 0 || going()) return;
                 over(app);
-                changed.run();
+                tell();
             }, 61_000);
             work.execute(() -> {
                 try {
@@ -233,20 +248,37 @@ final class Renew {
         if (!ready(app) || !alone(app) || going()) return;
         // What's still being saved for the PC goes first.
         main.postDelayed(() -> InStep.work.execute(() -> main.post(() -> {
-            if (seen > 0 || Clip.waits || busy || going() || !MainActivity.idle() || !ready(app) || !alone(app)) return;
+            if (used() || busy || going() || !ready(app) || !alone(app)) return;
             busy = true;
             work.execute(() -> {
                 try {
-                    commit(app, write(app, 0));
-                } catch (IOException | SecurityException | PackageManager.NameNotFoundException | Wrong e) {
+                    int id = write(app, 0);
+                    // Someone may have come back meanwhile. Then it's for the next time.
+                    main.post(() -> {
+                        if (used()) {
+                            busy = false;
+                            tell();
+                        } else work.execute(() -> {
+                            try {
+                                commit(app, id);
+                            } catch (IOException | RuntimeException e) {
+                                file(app).delete();
+                            } finally {
+                                busy = false;
+                            }
+                        });
+                    });
+                } catch (IOException | RuntimeException | PackageManager.NameNotFoundException | Wrong e) {
                     // The next time it's got anew.
                     file(app).delete();
-                } finally {
                     busy = false;
                 }
             });
         })), 1500);
     }
+
+    /** Someone sees it, something copied waits to be cleared, or something is half done. */
+    private static boolean used() { return seen > 0 || Clip.waits || !MainActivity.idle(); }
 
     // ------------------------------------------------------------ getting it
 
@@ -387,6 +419,7 @@ final class Renew {
     private static void commit(Context app, int id) throws IOException {
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
         try (PackageInstaller.Session session = installer.openSession(id)) {
+            mine = id;
             Intent back = new Intent(app, Answer.class);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             session.commit(PendingIntent.getBroadcast(app, id, back, flags).getIntentSender());
@@ -404,11 +437,15 @@ final class Renew {
     }
 
     static MainActivity front;
+    /** The one Android was last told to go on with. */
+    private static volatile int mine = -1;
 
     /** What Android says about it. When all went well there's nobody left here to hear it. */
     public static final class Answer extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent answer) {
             if (!answer.hasExtra(PackageInstaller.EXTRA_STATUS)) return;
+            // One that was given up for a newer one still says so, and that means nothing.
+            if (mine != -1 && answer.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, mine) != mine) return;
             int how = answer.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (how == PackageInstaller.STATUS_SUCCESS) return;
             until = 0;
@@ -418,15 +455,14 @@ final class Renew {
             Look.settings(context).edit().putBoolean("newPress", true).apply();
             if (how == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 @SuppressWarnings("deprecation") Intent question = answer.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (question != null && front != null) {
-                    ask = question;
-                    show(front);
-                }
+                // Pressed for, it's asked as soon as Stash is in front again. By itself it only waits for a press.
+                if (question != null && (front != null || Look.settings(context).getBoolean("newTell", false))) ask = question;
+                if (front != null) show(front);
             } else if (how != PackageInstaller.STATUS_FAILURE_ABORTED) {
                 file(context).delete();
                 if (front != null) front.say("Android didn't take the new version.");
             }
-            changed.run();
+            tell();
         }
     }
 

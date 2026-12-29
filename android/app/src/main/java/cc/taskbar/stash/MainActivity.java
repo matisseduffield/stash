@@ -116,7 +116,10 @@ public class MainActivity extends Activity {
     }
 
     /** Only the pages that show a new version. On the others something may be half typed. */
+    private int shown = Renew.changes;
+
     private void renewed() {
+        shown = Renew.changes;
         if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof ListPage || page instanceof SettingsPage || page instanceof SettingsPage.AboutPage) page.again();
     }
 
@@ -247,6 +250,9 @@ public class MainActivity extends Activity {
         here = true;
         Renew.front = this;
         Renew.changed = this::renewed;
+        // It may have changed while Android's own question was in front, or Stash was left.
+        if (shown != Renew.changes) renewed();
+        Renew.show(this);
         // Android was just asked about it, perhaps.
         if (Core.open() && !pages.isEmpty() && pages.get(pages.size() - 1) instanceof SettingsPage.FillPage page) page.again();
         if (back && !pages.isEmpty() && pages.get(0) instanceof Door door) door.finger();

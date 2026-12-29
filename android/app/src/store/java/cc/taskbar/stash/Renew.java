@@ -8,6 +8,7 @@ final class Renew {
     static final int NOTICE = 2;
     static int seen;
     static MainActivity front;
+    static int changes;
     static Runnable changed = () -> {};
 
     static boolean on(Context context) { return false; }
@@ -22,6 +23,7 @@ final class Renew {
     static void turn(Context context, boolean on, Runnable then) {}
     static void look(Context context) {}
     static void now(MainActivity by) {}
+    static void show(MainActivity by) {}
     static void left(Context context) {}
 
     private Renew() {}

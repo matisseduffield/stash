@@ -280,10 +280,10 @@ final class ListPage extends Page {
     @Override public boolean onInterceptTouchEvent(MotionEvent touch) {
         switch (touch.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
-                if (android.os.SystemClock.uptimeMillis() - came < 400) return true;
                 startX = touch.getX();
                 startY = touch.getY();
                 swiping = false;
+                if (android.os.SystemClock.uptimeMillis() - came < 400) return true;
             }
             case MotionEvent.ACTION_MOVE -> {
                 float side = Math.abs(touch.getX() - startX);
@@ -343,28 +343,48 @@ final class ListPage extends Page {
             Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
         } else Look.margins(Look.add(card, new Coming(app), 44, 44), 0, 0, 13, 0);
         LinearLayout words = Look.column(app);
-        Look.add(words, Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT), 0, 0);
-        Look.margins(Look.add(words, Look.text(app, first ? "Asks GitHub once a day" : going ? "Updating. Closes for a moment" : "A new version is out", 13, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
+        TextView name = Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT);
+        TextView more = Look.words(app, first ? "Asks GitHub once a day" : going ? "Updating. Closes for a moment" : "A new version is out", 13, Look.QUIET);
+        Look.add(words, name, 0, 0);
+        Look.margins(Look.add(words, more, 0, 0), 0, 4, 0, 0);
         Look.fill(card, words);
+        View no = !first ? null : Look.button(app, "M7 7 L17 17 M17 7 L7 17", 19, Look.QUIET, "Not now", () -> {
+            Renew.turn(app, false, null);
+            again();
+        });
         if (!going) {
             TextView yes = Look.button(app, first ? "Turn on" : "Update", true, () -> {
                 if (first) Renew.turn(app, true, () -> app.say(Renew.how(app))); else Renew.now(app);
                 again();
             });
+            if (!first) {
+                yes.setBackground(Look.round(Look.BLUE, 12));
+                yes.setTextColor(0xFFFFFFFF);
+            }
             yes.setTextSize(14.5f);
             Look.pad(yes, 15, 0, 15, 0);
-            Look.add(card, yes, 0, 38);
+            // With very large letters the button has a line of its own.
+            float left = getResources().getDisplayMetrics().widthPixels - Look.dp(28 + 28 + 57 + 10 + 30 + (first ? 32 : 0)) - yes.getPaint().measureText(yes.getText().toString());
+            float high = Math.max(38, Look.sp(14.5f) / Look.density * 1.9f);
+            if (Math.max(name.getPaint().measureText(name.getText().toString()), more.getPaint().measureText(more.getText().toString())) <= left) Look.margins(Look.add(card, yes, 0, high), 10, 0, 0, 0);
+            else {
+                if (no != null) Look.add(card, no, 42, 48);
+                LinearLayout both = Look.column(app);
+                both.setBackground(card.getBackground());
+                card.setBackground(null);
+                Look.add(both, card, -1, 0);
+                Look.margins(Look.add(both, yes, -1, high), 14, 0, 14, 14);
+                no = null;
+                card = both;
+            }
         }
-        if (first) Look.add(card, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 19, Look.QUIET, "Not now", () -> {
-            Renew.turn(app, false, null);
-            again();
-        }), 42, 48);
+        if (no != null) Look.add(card, no, 42, 48);
         Look.add(strip, card, -1, 0);
         if (was || !isLaidOut()) return;
         // It pushes the codes down, so nobody should press the wrong one just then.
         came = android.os.SystemClock.uptimeMillis();
-        card.setAlpha(0);
-        card.animate().alpha(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
+        strip.setAlpha(0);
+        strip.animate().alpha(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
     }
 
     private long came;

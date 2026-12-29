@@ -1205,6 +1205,71 @@ public class PretendPhone {
         assertEquals("a shopping list", copied());
     }
 
+    private void says(int status, Intent question) throws Exception {
+        app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, status).putExtra(Intent.EXTRA_INTENT, question));
+        renewed();
+    }
+
+    @Test public void what_android_says_while_stash_is_left_is_seen_later() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        press("Update");
+        renewed();
+        phone.pause().stop();
+        says(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED, null);
+        phone.restart().resume();
+        rest();
+        assertTrue(sees("Update") && !sees("Updating. Closes for a moment"));
+        // Its question waits until Stash is in front again.
+        press("Update");
+        renewed();
+        phone.pause().stop();
+        says(android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION, new Intent("made.up.QUESTION"));
+        assertNull(shadowOf(app).getNextStartedActivity());
+        phone.restart().resume();
+        rest();
+        assertEquals("made.up.QUESTION", shadowOf(app).getNextStartedActivity().getAction());
+        assertTrue(sees("Update"));
+        // One that was given up long ago changes nothing.
+        press("Update");
+        renewed();
+        app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED).putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 123456));
+        renewed();
+        assertTrue(Renew.going());
+    }
+
+    @Test public void a_file_that_does_not_answer_stops_nothing_for_good() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        java.util.concurrent.CountDownLatch hangs = new java.util.concurrent.CountDownLatch(1);
+        try {
+            InStep.work.execute(() -> { try { hangs.await(); } catch (InterruptedException e) { } });
+            Renew.now(app);
+            for (int i = 0; i < 3; i++) {
+                Renew.work.submit(() -> {}).get();
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            }
+            assertTrue(Renew.going() && Renew.busy());
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+            assertTrue(!Renew.going() && !Renew.busy());
+        } finally {
+            hangs.countDown();
+        }
+        renewed();
+        assertFalse(handed());
+        assertTrue(sees("Update"));
+        press("Update");
+        renewed();
+        assertTrue(handed());
+    }
+
     @Test public void by_itself_it_waits_for_what_is_typed_too() throws Exception {
         github(99, "9.0.0", NEWER, sum(NEWER));
         unlock();
@@ -1248,7 +1313,11 @@ public class PretendPhone {
         press("Update");
         renewed();
         assertTrue(sessions().isEmpty() && !Renew.going());
+        // Android says so while Stash is still behind the question.
+        phone.pause();
         app.onRequestPermissionsResult(2, new String[] {"android.permission.POST_NOTIFICATIONS"}, new int[] {-1});
+        phone.resume();
+        assertTrue(sees("Updating. Closes for a moment") && !sees("Update"));
         renewed();
         assertEquals(1, sessions().size());
         app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
