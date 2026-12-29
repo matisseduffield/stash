@@ -1,4 +1,4 @@
-// The real app on Android's own code, without a phone: gradle -p pretend test [-Pphotos=<folder>] [-Plegacy]
+// The real app on Android's own code, without a phone: gradle -p pretend test [-Pphotos=<folder>] [-Plegacy] [-Pstore]
 plugins { id 'java' }
 repositories { mavenCentral() }
 def legacy = project.hasProperty('legacy')
@@ -15,6 +15,19 @@ dependencies {
 }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 sourceSets.test.java.srcDirs = ['src/test/java', 'src/standin/java', '../app/src/main/java', project.findProperty('r') ?: '../made/r']
+// The one for the Play Store has its own Renew, which does nothing. So the tests stop where a new version from GitHub begins.
+if (project.hasProperty('store')) {
+    def shorter = tasks.register('shorter', Sync) {
+        from 'src/test/java'
+        into layout.buildDirectory.dir('shorter')
+        filteringCharset = 'UTF-8'
+        def on = true
+        filter { line -> if (line.contains('---- a new version')) on = false; on ? line : null }
+        doLast { new File(destinationDir, 'cc/taskbar/stash/PretendPhone.java') << '}\n' }
+    }
+    sourceSets.test.java.srcDirs = [shorter, 'src/standin/java', '../app/src/main/java', '../app/src/store/java', project.findProperty('r') ?: '../made/r']
+    sourceSets.test.java.exclude { it.file.name == 'Renew.java' && !it.file.path.replace('\\', '/').contains('/app/src/store/') }
+}
 test {
     maxHeapSize = '3g'
     outputs.upToDateWhen { false }

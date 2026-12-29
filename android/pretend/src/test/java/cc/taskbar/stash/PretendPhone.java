@@ -481,9 +481,7 @@ public class PretendPhone {
         back();
         press("About");
         photo("29 about");
-        assertTrue(sees("Version ") && sees("Update by itself, off"));
-        press("GitHub page");
-        assertEquals("github.com", shadowOf(app).getNextStartedActivity().getData().getHost());
+        assertTrue(sees("Version ") && sees("Update by itself, off") == Renew.HERE);
         back();
         press("Security");
         press("Lock now");
@@ -769,6 +767,84 @@ public class PretendPhone {
         press("Passwords tab");
         press("New password");
         assertTrue(box("Password").getText().toString().matches("[A-Za-z0-9]{31}"));
+    }
+
+    /** The pictures for the Play Store, where other people's logos have no place: every name and logo in them is made up. */
+    @Test public void pictures_for_the_store() throws Exception {
+        begin(false);
+        press("Start fresh");
+        type("Master password", MASTER, false);
+        type("Once more", MASTER, true);
+        String[] names = {"Aster Bank", "Brickle", "Emberfall", "Farorbit", "Fogbell", "Hollowpine", "Kestrel", "Lowtide", "Moonmoth", "Northwind Mail", "Oakside Bakery", "Paperboat", "Plumdrop", "Snailpost", "Tinwhistle"};
+        List<String> two = List.of("Aster Bank", "Farorbit", "Kestrel", "Moonmoth", "Northwind Mail");
+        StringBuilder table = new StringBuilder("name,url,username,password,totp\n");
+        for (int i = 0; i < names.length; i++) {
+            String word = names[i].toLowerCase(java.util.Locale.ROOT).replace(" ", "");
+            // Two share a password and one is short, so that the check-up has something to say.
+            String password = names[i].equals("Fogbell") ? "fog12" : names[i].equals("Snailpost") || names[i].equals("Paperboat") ? "Quiet-Harbour-58" : "Tq7#" + word + "-Vm" + (31 + i) + "xk";
+            table.append(names[i]).append(",https://").append(word).append(".example,alex@").append(word).append(".example,").append(password).append(',').append(two.contains(names[i]) ? "JBSWY3DPEHPK3PX" + "ABCDEFGHIJKLMNO".charAt(i) : "").append('\n');
+        }
+        press("Bring passwords in");
+        press("Another app");
+        chosen(file("Passwords.csv", table.toString().getBytes(StandardCharsets.UTF_8)));
+        press("Add ");
+        assertEquals(1, app.pages.size());
+        for (String name : names) for (String only : List.of("passwords", "codes")) {
+            org.json.JSONArray rows = Core.rows(name, only);
+            if (rows.length() > 0) Core.logo(rows.optJSONObject(0).optString("key"), Files.readAllBytes(TRIAL.resolve("shop/" + name + ".png")), Core.now());
+        }
+        for (String[] group : new String[][] {{"Home", "Aster Bank", "Oakside Bakery", "Plumdrop", "Snailpost"}, {"Fun", "Emberfall", "Farorbit", "Moonmoth", "Tinwhistle"}, {"Work", "Brickle", "Northwind Mail", "Kestrel", "Paperboat"}, {"Outside", "Hollowpine", "Fogbell", "Lowtide"}}) {
+            org.json.JSONArray in = new org.json.JSONArray();
+            for (int i = 1; i < group.length; i++) in.put(key(group[i]));
+            Core.ask("group", "was", "", "name", group[0], "members", in);
+        }
+        app.changed();
+        press("Codes tab");
+        // Until what it said about them is gone.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6));
+        rest();
+        photo("60 store codes");
+        assertTrue(sees("Kestrel") && !sees("Brickle"));
+        press("Passwords tab");
+        photo("61 store passwords");
+        press("Moonmoth");
+        photo("62 store entry");
+        assertTrue(sees("alex@moonmoth.example"));
+        back();
+        press("Settings");
+        photo("63 store settings");
+        press("Security");
+        press("Reused: 2");
+        photo("64 store check-up");
+        back();
+        back();
+        press("Backup");
+        press("Bring passwords in");
+        photo("65 store bring in");
+        back();
+        back();
+        press("Your PC");
+        photo("66 store pc");
+    }
+
+    /** What Android is asked for. The one for the Play Store can't go online, and says nothing of GitHub. */
+    @Test public void the_one_for_the_store_stays_offline() throws Exception {
+        List<String> asks = List.of(RuntimeEnvironment.getApplication().getPackageManager().getPackageInfo("cc.taskbar.stash", android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions);
+        assertEquals(Renew.HERE, asks.contains("android.permission.INTERNET"));
+        assertEquals(Renew.HERE, asks.contains("android.permission.REQUEST_INSTALL_PACKAGES"));
+        unlock();
+        assertFalse(sees("Update by itself?"));
+        press("Settings");
+        press("About");
+        photo("51 about" + (Renew.HERE ? "" : " in the store"));
+        assertEquals(Renew.HERE, sees("Update by itself"));
+        assertEquals(Renew.HERE, sees("GitHub page"));
+        if (Renew.HERE) {
+            press("GitHub page");
+            assertEquals("github.com", shadowOf(app).getNextStartedActivity().getData().getHost());
+        }
+        press("Privacy");
+        assertEquals("https://taskbar.cc/stash/privacy/", shadowOf(app).getNextStartedActivity().getDataString());
     }
 
     // ------------------------------------------------------------ a new version
