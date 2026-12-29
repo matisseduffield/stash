@@ -4,7 +4,7 @@ use super::{
     look::{self, FAINT, Sign},
     popup::due,
     tiles::{CodePress, Press},
-    settings::{CARD, glyph, hair, pill, ring, tone},
+    settings::{CARD, glyph, hair, pill, pill_width, ring, tone},
     *,
 };
 use egui::Id;
@@ -569,18 +569,20 @@ impl App {
         let codes = self.section == Section::Codes;
         let (title, about) = if codes { ("No codes yet", "The six numbers a site asks for after your password") } else { ("No passwords yet", "Bring them over from another app, or save your first one") };
         let y = emblem(ui, whole, if codes { Glyph::Clock } else { Glyph::Key }, title, about);
-        let spot = Rect::from_min_size(pos2(whole.center().x - 130.0, y), vec2(260.0, 40.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
-            ui.vertical_centered(|ui| {
-                if codes {
-                    if pill(ui, "Add a code", true).clicked() {
-                        self.new_code(None);
-                    }
-                } else if pill(ui, "Import passwords", true).clicked() {
-                    self.section = Section::Import;
-                    self.go(Page::Settings);
+        let wide = if codes { pill_width(ui, "Add a code") } else { pill_width(ui, "Import passwords") + 8.0 + pill_width(ui, "Add a password") };
+        let spot = Rect::from_min_size(pos2((whole.center().x - wide / 2.0).round(), y), vec2(wide + 1.0, 40.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(spot).layout(egui::Layout::left_to_right(egui::Align::Min)), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if codes {
+                if pill(ui, "Add a code", true).clicked() {
+                    self.new_code(None);
                 }
-            });
+            } else if pill(ui, "Import passwords", true).clicked() {
+                self.section = Section::Import;
+                self.go(Page::Settings);
+            } else if pill(ui, "Add a password", false).clicked() {
+                self.new_entry();
+            }
         });
     }
 

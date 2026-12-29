@@ -2671,3 +2671,49 @@ fn a_new_version_waits_and_finds_it_locked() {
     s.app.lend();
     assert!(!s.app.lent && s.app.lock.is_none(), "it stays locked");
 }
+
+#[test]
+fn an_empty_one_says_how_to_begin() {
+    let empty = || {
+        let mut s = Screen::with(Vec::new(), Vec::new(), Vec::new());
+        s.wait(1);
+        s
+    };
+    let mut s = empty();
+    s.click("Add a password");
+    assert!(s.app.in_settings && matches!(s.app.page, Page::Entry(_)));
+    s.fill("Name", "Tennis club");
+    s.click("Save");
+    s.event(Event::Opened);
+    assert!(s.sees("Tennis club") && !s.sees("Two-step sign-in"));
+    let mut s = empty();
+    s.click("Import");
+    assert!(s.app.in_settings && s.app.section == Section::Import);
+    let mut s = empty();
+    s.click("Add a code");
+    assert!(s.app.in_settings && s.app.section == Section::Codes && !matches!(s.app.page, Page::Settings));
+    // The settings have both ways too.
+    let mut s = empty();
+    s.settings(Section::Passwords);
+    assert!(s.sees("Import passwords"));
+    s.click("Add a password");
+    assert!(matches!(s.app.page, Page::Entry(_)));
+    // Not while something's looked for.
+    let mut s = empty();
+    s.write("zeb");
+    assert!(!s.sees("Two-step sign-in") && s.sees("Nothing matches."));
+}
+
+#[test]
+fn started_quietly_the_first_page_waits_for_the_icon() {
+    let mut s = Screen::with(Vec::new(), Vec::new(), Vec::new());
+    let begin = |s: &Screen, name: &str, quietly| App::start(&s.ctx, s.app.window, s.app.folder.join(name), quietly);
+    assert!(!begin(&s, "a", false).waiting);
+    s.app = begin(&s, "b", true);
+    let (tell, events) = mpsc::channel();
+    (s.app.events, s.tell) = (events, tell);
+    s.wait(2);
+    assert!(s.app.waiting && matches!(s.app.page, Page::Setup) && s.sees("Choose a master password"));
+    s.event(Event::Opened);
+    assert!(!s.app.waiting && matches!(s.app.page, Page::Setup) && s.sees("Choose a master password"));
+}

@@ -23,6 +23,7 @@ mod settings;
 mod sound;
 mod tags;
 mod tiles;
+mod welcome;
 #[cfg(test)]
 mod pictures;
 #[cfg(test)]
@@ -462,7 +463,7 @@ pub struct App {
     last_touch: Instant,
     had_focus: bool,
     quitting: bool,
-    /// Started with Windows and not opened yet, so it stays off to the side.
+    /// Started with Windows or by Kit and not opened yet, so it stays off to the side.
     waiting: bool,
     size: Vec2,
 }
@@ -616,10 +617,13 @@ impl App {
                 // No password will open it, so there's no use in asking for one first.
                 app.damaged();
             }
-            if quietly {
-                app.waiting = true;
-                app.window.hide_once_drawn();
-            }
+        } else if app.spares || !app.problem.is_empty() {
+            // Someone's passwords aren't where they were. That can't wait until the icon is pressed.
+            return app;
+        }
+        if quietly {
+            app.waiting = true;
+            app.window.hide_once_drawn();
         }
         app
     }
@@ -2193,7 +2197,9 @@ impl App {
         } else if self.query.is_empty() && self.group.is_none() && self.wants_code().is_none() {
             // Until there's something to show. Someone who had KeePass connected before still has to bring those in.
             let (no_codes, no_passwords) = (self.contents.accounts.is_empty(), !self.has_passwords());
-            if no_passwords && (no_codes || self.settings.shared) && item(ui, "Import passwords", None) {
+            if no_passwords && no_codes {
+                self.welcome(ui);
+            } else if no_passwords && self.settings.shared && item(ui, "Import passwords", None) {
                 self.open_settings(Section::Import);
             } else if no_codes && item(ui, "Add codes", None) {
                 self.open_settings(Section::Codes);
