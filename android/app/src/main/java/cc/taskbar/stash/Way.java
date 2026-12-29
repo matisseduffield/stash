@@ -84,9 +84,9 @@ final class Way extends View {
                 here(canvas, 70, wide, 13);
                 // Part of the logo is as blue as what it lies on.
                 paint.setColor(0xFFFFFFFF);
-                canvas.drawRoundRect(7.5f, 61, 25.5f, 79, 5, 5, paint);
-                drive(canvas, 16.5f, 70);
-                write(canvas, "Drive", 29, 70, 11, wide - 36);
+                canvas.drawRoundRect(9, 61, 27, 79, 5, 5, paint);
+                drive(canvas, 18, 70);
+                write(canvas, "Drive", 31.5f, 70, 11, wide - 36);
                 line(canvas, 98, wide, 0);
                 line(canvas, 118, wide, 1);
             }
@@ -146,6 +146,8 @@ final class Way extends View {
     private void drive(Canvas canvas, float x, float y) {
         Bitmap logo = Core.picture(DRIVE);
         if (logo == null) return;
+        // It's drawn at a fifth of its size, which is rough without this.
+        logo.setHasMipMap(true);
         paint.setColor(0xFFFFFFFF);
         spot.set(x - 6.5f, y - 6.5f, x + 6.5f, y + 6.5f);
         canvas.drawBitmap(logo, null, spot, paint);
