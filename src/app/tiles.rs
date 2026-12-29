@@ -252,7 +252,7 @@ pub fn pressable(ui: &egui::Ui, painter: &Painter, rect: Rect, id: &str, said: &
 }
 
 /// A password that isn't shown. Always as many, so its length isn't given away.
-fn dots(painter: &Painter, at: Pos2, seen: f32) {
+pub fn dots(painter: &Painter, at: Pos2, seen: f32) {
     for i in 0..8 {
         painter.circle_filled(at + vec2(3.0 + 11.5 * i as f32, 0.0), 2.7, look().text.gamma_multiply(seen));
     }

@@ -16,5 +16,6 @@ pub mod rows;
 pub mod signs;
 pub mod site;
 pub mod sounds;
+pub mod step;
 pub mod strength;
 pub mod vault;

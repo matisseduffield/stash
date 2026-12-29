@@ -9,9 +9,9 @@ use egui::Response;
 
 /// Between the tiles.
 const GAP: f32 = 8.0;
-const WIDE: f32 = 64.0;
+pub const WIDE: f32 = 64.0;
 const SMALL: f32 = 92.0;
-const BLUE: Color32 = Color32::from_rgb(71, 142, 247);
+pub const BLUE: Color32 = Color32::from_rgb(71, 142, 247);
 const TEAL: Color32 = Color32::from_rgb(14, 165, 181);
 const ORANGE: Color32 = Color32::from_rgb(243, 156, 18);
 
@@ -21,7 +21,7 @@ fn arrow(ui: &egui::Ui, rect: Rect, answer: &Response) {
 }
 
 /// Its icon beside its two lines.
-fn wide(ui: &egui::Ui, rect: Rect, icon: Glyph, colour: Color32, title: &str, about: &str) -> bool {
+pub fn wide(ui: &egui::Ui, rect: Rect, icon: Glyph, colour: Color32, title: &str, about: &str) -> bool {
     let answer = pressable(ui, ui.painter(), rect, title, title, true);
     badge(ui.painter(), pos2(rect.min.x + 31.0, rect.center().y), 34.0, icon, colour);
     let left = rect.min.x + 60.0;
@@ -43,26 +43,39 @@ fn small(ui: &egui::Ui, rect: Rect, icon: Glyph, colour: Color32, title: &str, a
 
 impl App {
     pub fn welcome(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
         let half = (ui.available_width() - GAP) / 2.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), WIDE + GAP + SMALL), Sense::hover());
         let below = |n: f32| Rect::from_min_size(rect.min + vec2(n * (half + GAP), WIDE + GAP), vec2(half, SMALL));
         let password = wide(ui, rect.with_max_y(rect.min.y + WIDE), Glyph::Key, BLUE, "Add a password", "Type one, or have one made");
         let import = small(ui, below(0.0), Glyph::Save, TEAL, "Import", "From another app");
         let code = small(ui, below(1.0), Glyph::Clock, ORANGE, "Add a code", "Two-step sign-in");
-        ui.add_space(2.0);
-        if password {
-            self.open_settings(Section::Passwords);
-            if matches!(self.page, Page::Settings) {
-                self.new_entry();
-            }
+        if password || code {
+            self.add_one(code);
         } else if import {
             self.open_settings(Section::Import);
-        } else if code {
-            self.open_settings(Section::Codes);
-            if matches!(self.page, Page::Settings) {
-                self.new_code(None);
+        }
+    }
+
+    /// What there is to press on a page of the popup with nothing in it.
+    pub fn offers(&mut self, ui: &mut egui::Ui, codes: bool) {
+        if !self.has_passwords() && self.contents.accounts.is_empty() {
+            return self.welcome(ui);
+        }
+        let tall = if codes { WIDE } else { 2.0 * WIDE + GAP };
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
+        let one = rect.with_max_y(rect.min.y + WIDE);
+        if codes {
+            if wide(ui, one, Glyph::Clock, ORANGE, "Add a code", "Two-step sign-in") {
+                self.add_one(true);
             }
+            return;
+        }
+        let password = wide(ui, one, Glyph::Key, BLUE, "Add a password", "Type one, or have one made");
+        let import = wide(ui, one.translate(vec2(0.0, WIDE + GAP)), Glyph::Save, TEAL, "Import passwords", "From another app");
+        if password {
+            self.add_one(false);
+        } else if import {
+            self.open_settings(Section::Import);
         }
     }
 }

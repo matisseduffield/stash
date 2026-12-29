@@ -210,8 +210,14 @@ impl App {
             card(ui, |ui| {
                 const TABS: [Tab; 3] = [Tab::All, Tab::Codes, Tab::Passwords];
                 let at = TABS.iter().position(|t| *t == app.settings.opens_on).unwrap_or(0);
-                if let Some(to) = setting(ui, Glyph::Window, ROSE, "Opens with", End::Choice(&["Everything", "Codes", "Passwords"], at)).chosen {
+                if let Some(to) = setting(ui, Glyph::Window, ROSE, "Opens with", End::Choice(&["Automatic", "Codes", "Passwords"], at)).chosen {
                     app.settings.opens_on = TABS[to];
+                    app.save_settings();
+                }
+                rule(ui);
+                let at = usize::from(app.settings.tiles);
+                if let Some(to) = setting(ui, Glyph::Windows, SUN, "Passwords as", End::Choice(&["A list", "Tiles"], at)).chosen {
+                    app.settings.tiles = to == 1;
                     app.save_settings();
                 }
                 rule(ui);
@@ -436,8 +442,8 @@ impl App {
                 (Glyph::Key, SKY, "Copy the password", &["Enter"]),
                 (Glyph::Clock, SUN, "Copy the code", &["Shift", "Enter"]),
                 (Glyph::Person, GRAPE, "Copy the username", &["Ctrl", "Enter"]),
-                (Glyph::Sliders, SLATE, "Everything else, or right-click", &["→"]),
-                (Glyph::Rows, ROSE, "Codes, passwords, everything", &["Tab"]),
+                (Glyph::Sliders, SLATE, "Open it, or right-click", &["Ctrl", "→"]),
+                (Glyph::Rows, ROSE, "Codes or passwords", &["Tab"]),
                 (Glyph::Door, GRASS, "Close", &["Esc"]),
             ];
             for (at, (picture, colour, text, keys)) in all.into_iter().enumerate() {

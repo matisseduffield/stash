@@ -8,8 +8,9 @@
 - **Easy to move to.** Brings in logins from Chrome, Bitwarden, 1Password, KeePass and many others.
 - **6,900 logos, and your own.** Add a picture for anything that isn't there.
 - **Backed up.** Keeps daily copies, and can put one on a USB stick or in a synced folder.
+- **On your phone too.** Link [Stash for Android](android/README.md) and a change on one is on the other, through one encrypted file in your own Google Drive.
 
-<p align="center"><img src="docs/moving.webp" width="100%" align="top" alt="Stash moving: type a few letters, copy a password, then its code"><img src="docs/encrypted.webp" width="100%" align="top" alt="Encrypted: Your passwords stay locked"><img src="docs/logos.webp" width="100%" align="top" alt="Your own logos: A picture for anything that isn't there yet"><img src="docs/backup.webp" width="100%" align="top" alt="Backed up: Copies every day, and imports from the app you use now"></p>
+<p align="center"><img src="docs/moving.webp" width="100%" align="top" alt="Stash moving: type a few letters, copy a password, then its code"><img src="docs/encrypted.webp" width="100%" align="top" alt="Encrypted: Your passwords stay locked"><img src="docs/logos.webp" width="100%" align="top" alt="Your own logos: A picture for anything that isn't there yet"><img src="docs/backup.webp" width="100%" align="top" alt="Backed up: Copies every day, and imports from the app you use now"><img src="docs/phone.webp" width="100%" align="top" alt="On your phone too: Through one locked file in your own Google Drive"></p>
 
 > [!IMPORTANT]
 > Only your master password opens your passwords, and nobody can reset it, so keep it safe. We tested it: wrong passwords and changed files are refused. [How it works](docs/notes.md#where-things-are-kept)

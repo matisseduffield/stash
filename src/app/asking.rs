@@ -11,6 +11,8 @@ pub enum For {
     Key,
     /// A folder for a copy a day.
     Copies,
+    /// The folder that goes to the phone.
+    Phone,
     SaveBackup,
     SaveTable,
     /// A picture for a logo of someone's own.
@@ -92,6 +94,7 @@ impl App {
             For::Import => self.import_file(&self.ctx.clone(), path),
             For::Key => self.take_key(path),
             For::Copies => self.keep_copies_in(path),
+            For::Phone => self.phone_folder(path),
             For::SaveBackup => self.save_backup_as(path),
             For::SaveTable => self.save_table_as(&path),
             For::Logo => self.logo_from_file(path),

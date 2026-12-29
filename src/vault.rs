@@ -145,6 +145,16 @@ impl Lock {
         self.passwords.is_some()
     }
 
+    /// Both keys, for a phone to have its own hardware lock them away. Nothing else may keep them.
+    pub fn keys(&self) -> Option<(Key, Key)> {
+        Some((self.codes.clone(), self.passwords.clone()?))
+    }
+
+    /// A key for something beside the store that also needs the master password. It says nothing about the others.
+    pub fn key_for(&self, what: &[u8]) -> Option<Key> {
+        self.passwords.as_ref().map(|key| part_key(key, what))
+    }
+
     /// For locking the passwords while the codes stay open.
     pub fn forget_passwords_key(&mut self) {
         self.passwords = None;
@@ -182,6 +192,12 @@ fn derive(password: &str, salt: &[u8], cost: Cost) -> Option<Key> {
     let mut key = Zeroizing::new([0; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into(password.as_bytes(), salt, &mut *key).ok()?;
     Some(key)
+}
+
+/// A key that takes both a master password and a secret to make. As slow to guess for as the store itself, for whoever has the secret.
+pub fn key_from_both(password: &str, secret: &[u8; 32]) -> Option<Key> {
+    let salt = Sha256::digest(secret);
+    derive(password, &salt[..SALT], COST).map(|key| part_key(&key, secret))
 }
 
 fn part_key(master: &Key, part: &[u8]) -> Key {
@@ -369,6 +385,14 @@ pub fn open_codes(bytes: &[u8], key: Key) -> Result<(Contents, Lock), OpenError>
         (open_part(bytes, &key)?, Kept::Sealed(split(bytes).ok_or(OpenError::Unreadable)?.1.to_vec()))
     };
     Ok((contents, Lock { codes: key, passwords: None, salt, cost, kept, seen: Some(digest(bytes)) }))
+}
+
+/// With what `Lock::keys` gave. They only fit the master password they were made from.
+pub fn open_with(bytes: &[u8], codes: Key, passwords: Key) -> Result<(Contents, Passwords, Lock), OpenError> {
+    let (contents, mut lock) = open_codes(bytes, codes)?;
+    let open = open_passwords(bytes, &passwords)?;
+    lock.passwords = Some(passwords);
+    Ok((contents, open, lock))
 }
 
 /// From this app, whichever version. Whether it opens is another matter.

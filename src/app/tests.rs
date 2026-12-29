@@ -1,7 +1,7 @@
 //! The whole app without a window: frames are run by hand, and what's drawn is read back.
 //! Two widgets with the same id fail any of these.
 
-use super::{pictures::Paper, *};
+use super::{pictures::Paper, popup::SIDE, *};
 use eframe::egui::{Event as E, PointerButton, RawInput};
 use std::sync::{Mutex, OnceLock};
 
@@ -33,6 +33,24 @@ fn code(issuer: &str, name: &str, key: &str) -> Account {
 
 fn group(name: &str, members: &[&str]) -> Group {
     Group { name: name.into(), colour: 0, members: members.iter().map(|m| (*m).to_owned()).collect() }
+}
+
+/// Made up, and about as much as someone has. Two of them are for the same site.
+pub fn some() -> Screen {
+    let logins = [("Discord", "alexplays"), ("Discord", "studio.alex"), ("GitHub", "alex@example.com"), ("Gmail", "alex.r@example.com"), ("Twitch", "alexplays"), ("Amazon", "alex@example.com"), ("Corner Bakery", "alex"), ("Dropbox", "alex@example.com"), ("eBay", "alex_sells"), ("Figma", "alex@example.com"), ("LinkedIn", "alex@example.com"), ("Netflix", "alex@example.com"), ("PayPal", "alex@example.com"), ("Reddit", "quietfox"), ("Slack", "alex@example.com"), ("Spotify", "alexplays")];
+    let made = |(title, user): (&str, &str)| Login { url: format!("https://{}.com", title.to_lowercase().replace(' ', "")), ..login(title, user, "Quiet7-Harbor-Lamp") };
+    let codes = vec![code("Discord", "alexplays", KEYS[0]), code("Discord", "studio.alex", KEYS[1]), code("GitHub", "alex@example.com", "JBSWY3DPEHPK3PXP"), code("Gmail", "alex.r@example.com", "NB2HI4DTHIXS653X"), code("Twitch", "alexplays", "KRSXG5CTMVRXEZLU")];
+    let mut s = Screen::with(logins.into_iter().map(made).collect(), codes, Vec::new());
+    for (at, (title, user)) in logins.into_iter().enumerate() {
+        s.app.contents.uses.insert(format!("id {title} {user}"), 40 - at as u32);
+    }
+    s.app.rebuild();
+    s.wait(2);
+    s
+}
+
+pub fn empty() -> Screen {
+    Screen::with(Vec::new(), Vec::new(), Vec::new())
 }
 
 impl Screen {
@@ -116,8 +134,17 @@ impl Screen {
         self.focused = true;
     }
 
-    fn sees(&self, text: &str) -> bool {
+    pub fn sees(&self, text: &str) -> bool {
         self.texts.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn right_click(&mut self, name: &str) {
+        let at = self.parts.iter().find(|(n, _)| n == name).unwrap().1.center();
+        let button = |pressed| E::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        for event in [E::PointerMoved(at), button(true), button(false)] {
+            self.frame(vec![event]);
+        }
+        self.wait(1);
     }
 
     fn click_at(&mut self, at: egui::Pos2) {
@@ -134,6 +161,12 @@ impl Screen {
             panic!("no {name} in {:?}", self.parts.iter().map(|(n, _)| n).collect::<Vec<_>>());
         };
         self.click_at(spot.center());
+    }
+
+    /// Into the box for the master password.
+    pub fn click_box(&mut self) {
+        let there = self.ctx.read_response(egui::Id::unique("door box")).expect("a box for the password");
+        self.click_at(there.rect.center());
     }
 
     /// Types into the box beside a label, after what's there.
@@ -317,7 +350,7 @@ fn backspace_is_for_the_password() {
     s.app.lock_up(false);
     s.wait(1);
     s.app.group = Some(0);
-    s.keys(&[Key::Tab, Key::Tab]);
+    s.wait(1);
     assert!(s.app.unlocking());
     s.write("abc");
     s.keys(&[Key::Backspace]);
@@ -378,7 +411,7 @@ fn an_unfinished_login_isnt_dropped() {
     s.click("New password");
     s.fill("Name", "Half");
     s.event(Event::Opened);
-    s.click("Add codes");
+    s.click("Add a password");
     assert!(matches!(s.app.page, Page::Entry(_)) && s.sees("Half"));
 }
 
@@ -539,35 +572,156 @@ fn mixed() -> Screen {
 }
 
 #[test]
-fn a_filter_goes_on_and_off_with_the_same_button() {
+fn each_title_shows_its_own() {
     let mut s = mixed();
     let shown = |s: &Screen| ["GitHub", "Netflix", "Zebra"].map(|name| s.app.shown().iter().any(|r| r.name == name));
-    assert_eq!(shown(&s), [true; 3]);
-    let tall = s.app.size.y;
-    s.click("Only codes");
-    assert_eq!(shown(&s), [true, false, true]);
-    // The button is still under the mouse, so a second click is all it takes.
-    assert_eq!(s.app.size.y, tall);
-    s.click("Only codes");
-    assert_eq!(shown(&s), [true; 3]);
-    s.click("Only codes");
-    s.click("Only passwords");
+    let title = |s: &Screen| s.parts.iter().find(|(name, _)| name == "Codes").unwrap().1;
+    // The passwords come first, as they're open.
     assert_eq!(shown(&s), [true, true, false]);
-    assert_eq!(s.app.size.y, tall);
-    s.event(Event::Opened);
-    assert_eq!(shown(&s), [true; 3]);
+    let (tall, there) = (s.app.size.y, title(&s));
+    s.click("Codes");
+    assert_eq!(shown(&s), [true, false, true]);
+    // The titles are still under the mouse.
+    assert_eq!((s.app.size.y, title(&s)), (tall, there));
+    s.click("Codes");
+    assert_eq!(shown(&s), [true, false, true]);
+    s.click("Passwords");
+    assert_eq!(shown(&s), [true, true, false]);
     s.keys(&[Key::Tab]);
     assert_eq!(shown(&s), [true, false, true]);
-    s.keys(&[Key::Tab, Key::Tab]);
-    assert_eq!(shown(&s), [true; 3]);
+    s.event(Event::Opened);
+    assert_eq!(shown(&s), [true, true, false]);
+    // While they're locked it's the codes that can be used.
+    s.app.lock_up(false);
+    s.event(Event::Opened);
+    assert_eq!(shown(&s), [true, false, true]);
+}
+
+#[test]
+fn what_is_only_on_the_other_page_is_found_too() {
+    let mut s = mixed();
+    s.write("zeb");
+    assert!(s.app.tab() == Tab::Passwords && s.app.seen() == Tab::Codes && s.sees("Zebra"));
+    s.keys(&[Key::Escape]);
+    assert!(s.app.seen() == Tab::Passwords && !s.sees("Zebra"));
+    s.click("Codes");
+    s.write("netf");
+    assert!(s.app.seen() == Tab::Passwords && s.sees("Netflix"));
+}
+
+#[test]
+fn one_that_is_found_is_never_under_the_bar() {
+    let mut s = some();
+    let tall = s.app.size.y;
+    for (typed, many) in [("netf", 1), ("disc", 2), ("e", 5)] {
+        s.write(typed);
+        s.wait(1);
+        let bar = s.parts.iter().find(|(name, _)| name == "Add a password").unwrap().1;
+        let rows: Vec<Rect> = s.parts.iter().filter(|(name, _)| name.starts_with("Open ")).map(|(_, spot)| *spot).collect();
+        assert!(rows.len() >= many && rows.iter().take(many).all(|spot| spot.max.y + 9.0 <= bar.min.y), "{typed}: {rows:?} and {bar:?}");
+        assert!(s.app.size.y <= tall && (many > 4) == (s.app.size.y == tall));
+        s.keys(&[Key::Escape]);
+    }
+}
+
+#[test]
+fn two_with_the_same_name_can_be_told_apart() {
+    let mut s = some();
+    s.app.settings.tiles = true;
+    s.wait(1);
+    assert!(s.sees("alexplays") && s.sees("studio.alex") && !s.sees("alex@example.com"), "on tiles the others say enough");
+    s.app.settings.tiles = false;
+    s.wait(1);
+    assert!(s.sees("studio.alex") && s.sees("alex@example.com"), "in the list they all say it");
+    s.click("Codes");
+    s.wait(1);
+    assert!(s.sees("studio.alex") && s.sees("alex@example.com"), "and so does every code");
+    s.app.settings.few_names = true;
+    s.wait(1);
+    assert!(s.sees("alexplays") && s.sees("studio.alex") && !s.sees("alex@example.com"), "unless that's not wanted");
+}
+
+#[test]
+fn codes_are_all_as_high() {
+    let codes = |names: [&str; 2]| {
+        let mut s = Screen::with(Vec::new(), vec![code("Discord", names[0], KEYS[0]), code("GitHub", names[1], KEYS[1])], Vec::new());
+        s.wait(1);
+        let high: Vec<f32> = s.parts.iter().filter(|(name, _)| name.starts_with("Copy the ")).map(|(_, spot)| spot.height()).collect();
+        assert!(high.len() == 2 && high[0] == high[1], "{high:?}");
+        high[0]
+    };
+    assert!(codes(["", ""]) < codes(["alexplays", ""]));
+    assert_eq!(codes(["alexplays", ""]), codes(["alexplays", "alex"]));
+}
+
+#[test]
+fn the_ring_counts_the_seconds() {
+    let mut s = some();
+    s.click("Codes");
+    s.wait(1);
+    let left = s.app.contents.accounts.iter().filter_map(popup::left).next().unwrap();
+    assert!((1..=30).contains(&left) && s.texts.iter().any(|(t, _)| *t == left.to_string()), "{left}: {:?}", s.texts);
+    // Whose it is stands under the name, and the code under that.
+    let down = |text: &str| s.texts.iter().find(|(t, _)| t == text).unwrap().1.center().y;
+    assert!(down("Discord") + 10.0 < down("alexplays"));
+    // Nothing is counted while it can't be seen, or on a page without codes.
+    s.click("Passwords");
+    s.wait(2);
+let why = s.ctx.repaint_causes();
+    assert!(why.iter().all(|cause| cause.file.contains("text_selection")), "{why:?}");
+}
+
+#[test]
+fn tiles_instead_of_a_list() {
+    let mut s = some();
+    s.click("Show as tiles");
+    assert!(saved(&s).tiles && s.sees("Amazon"));
+    // Side by side with one key, and down with another.
+    s.keys(&[Key::ArrowRight, Key::ArrowDown]);
+    assert_eq!(s.app.selected, 4);
+    s.keys(&[Key::ArrowDown; 9]);
+    assert_eq!(s.app.selected, 15, "the last line has only one");
+    s.keys(&[Key::ArrowLeft, Key::ArrowUp]);
+    assert_eq!(s.app.selected, 11);
+    // While something's looked for it's a list, with who each is for.
+    s.write("netf");
+    assert!(s.sees("alex@example.com"));
+    s.keys(&[Key::ArrowRight]);
+    assert!(matches!(s.app.page, Page::Login(_)));
+    s.keys(&[Key::Escape, Key::Escape]);
+    s.click("Show as a list");
+    assert!(!saved(&s).tiles);
+}
+
+#[test]
+fn the_end_of_a_row_opens_it() {
+    let mut s = some();
+    s.click("Open GitHub");
+    assert!(matches!(s.app.page, Page::Login(_)) && s.sees("Username") && s.sees("github.com") && s.app.copied.is_none());
+    s.click("Back from GitHub");
+    assert!(matches!(s.app.page, Page::List));
+    s.click("Codes");
+    s.right_click("Copy the GitHub code");
+    assert!(matches!(s.app.page, Page::Login(_)) && s.sees("Password") && s.sees("Code"));
+}
+
+#[test]
+fn plus_adds_what_the_page_is_about() {
+    let mut s = some();
+    s.click("Add a password");
+    assert!(s.app.in_settings && matches!(s.app.page, Page::Entry(_)));
+    let mut s = some();
+    s.click("Codes");
+    s.click("Add a code");
+    assert!(s.app.in_settings && matches!(s.app.page, Page::TypeKey { .. }));
 }
 
 #[test]
 fn a_filter_decides_what_a_click_copies() {
-    for (filter, code_next) in [("Only codes", false), ("Only passwords", true)] {
+    for (filter, code_next) in [("Codes", false), ("Passwords", true)] {
         let mut s = mixed();
         s.click(filter);
-        s.click("GitHub sam");
+        s.click(if code_next { "GitHub sam" } else { "Copy the GitHub code" });
         // Without a clipboard to copy to there's nothing to see.
         if s.app.copied.is_none() {
             return;
@@ -583,16 +737,14 @@ fn it_moves_and_then_rests() {
     s.app.settings.still = false;
     s.event(Event::Opened);
     // A press counts at once, however far along things are.
-    s.click("Only codes");
-    s.click("Only codes");
-    s.click("Only passwords");
+    s.click("Codes");
+    s.click("Passwords");
     assert!(s.app.tab() == Tab::Passwords && s.app.shown().len() == 2);
     std::thread::sleep(Duration::from_millis(400));
     s.time += 1.0;
     s.wait(3);
     s.time += 1.0;
     s.wait(2);
-    assert!(s.app.glide.is_none());
     // Only the cursor in the search box still blinks.
     let why = s.ctx.repaint_causes();
     assert!(why.iter().all(|cause| cause.file.contains("text_selection")), "{why:?}");
@@ -766,7 +918,6 @@ fn locked_as_soon_as_its_closed() {
 fn it_opens_with_what_was_chosen() {
     let mut s = mixed();
     s.app.settings.opens_on = Tab::Codes;
-    s.app.held = 0.0;
     s.event(Event::Opened);
     let names = |s: &Screen| s.app.shown().iter().map(|r| r.name.clone()).collect::<Vec<_>>();
     assert!(names(&s).contains(&"Zebra".to_owned()) && !names(&s).contains(&"Netflix".to_owned()));
@@ -1216,7 +1367,7 @@ fn the_settings_fit_on_a_low_screen() {
     for high in [566.0, 492.0] {
         let mut s = made_up();
         (s.app.settings.advanced, s.high) = (true, high);
-        for section in [Section::Passwords, Section::Codes, Section::Groups, Section::General, Section::Popup, Section::Security, Section::Import, Section::About] {
+        for section in [Section::Passwords, Section::Codes, Section::Groups, Section::General, Section::Popup, Section::Security, Section::Import, Section::Phone, Section::About] {
             s.settings(section);
             s.wait(2);
             let room = Rect::from_min_size(pos2(0.0, 0.0), s.size());
@@ -1443,7 +1594,6 @@ fn on_a_small_screen_there_are_fewer_rows_and_all_of_it_is_in_view() {
     for (free, size, rows) in [(None, Size::Larger, 8), (Some(1400), Size::Larger, 8), (Some(560), Size::Larger, 4), (Some(646), Size::Larger, 5), (Some(557), Size::Large, 5), (Some(300), Size::Normal, 2), (Some(100), Size::Normal, 1)] {
         platform::FREE.set(free);
         s.app.settings.size = size;
-        // It opens with a filter on, which goes by how tall it was before.
         s.app.settings.opens_on = Tab::Passwords;
         s.event(Event::Opened);
         assert_eq!(s.app.room(), rows, "{free:?}");
@@ -1468,11 +1618,9 @@ fn unlocked_where_it_opened_it_is_as_high_as_ever() {
     s.event(Event::Opened);
     let open = s.app.size.y;
     s.app.remember = true;
-    // As after a start, when nobody has seen the list yet, and then once they have.
-    for held in [0.0, open] {
+    for _ in 0..2 {
         s.app.leave();
         s.app.lock_up(false);
-        s.app.held = held.min(s.app.held);
         s.event(Event::Opened);
         assert!(s.app.unlocking());
         s.write("correct horse");
@@ -1729,7 +1877,7 @@ fn gmail_goes_without_saying_everywhere() {
     let row = s.app.rows[0].clone();
     s.app.go(Page::Login(Box::new(row)));
     s.wait(2);
-    assert!(s.sees("Copy username") && s.sees("sam") && !s.sees("@gmail.com"));
+    assert!(s.sees("Username") && s.sees("sam") && !s.sees("@gmail.com"));
     s.settings(Section::Groups);
     s.click("Work,");
     assert!(s.sees("sam") && !s.sees("@gmail.com"));
@@ -1753,13 +1901,15 @@ fn a_click_beside_the_box_keeps_the_typing() {
 }
 
 #[test]
-fn a_long_group_name_isnt_cut_below_the_list() {
+fn a_long_group_name_leaves_room_to_type() {
     let mut s = Screen::with(github(), Vec::new(), vec![group("Streaming and television", &["id GitHub sam"]), group("Work", &["id GitHub sam"])]);
     s.write("work");
-    assert!(s.sees("1 login in Work"));
+    assert!(s.sees("GitHub") && s.sees("Backspace leaves") && s.sees("Work"));
     s.keys(&[Key::Backspace]);
     s.write("streaming and television");
-    assert!(s.texts.iter().any(|(t, _)| t == "1 login"));
+    // There's still room to type, and for the plus.
+    let spot = |name: &str| s.parts.iter().find(|(n, _)| n == name).unwrap().1;
+    assert!(spot("Leave Streaming and television").max.x < WIDTH - 110.0 && spot("Add a password").max.x < WIDTH - SIDE);
 }
 
 #[test]
@@ -1807,11 +1957,11 @@ fn a_damaged_file_leads_to_an_earlier_copy() {
 
 #[test]
 fn what_tells_them_apart_stays_in_sight() {
-    let mut s = Screen::with(vec![login("Epic Games (main)", "sam@gmail.com", "x"), login("Epic Games (old)", "", "y")], Vec::new(), Vec::new());
+    let mut s = Screen::with(vec![login("Epic Games Launcher (main)", "sam@gmail.com", "x"), login("Epic Games Launcher (older)", "", "y")], Vec::new(), Vec::new());
     s.wait(1);
-    assert!(s.sees("main · sam") && s.texts.iter().any(|(t, _)| t == "old"), "{:?}", s.texts);
+    assert!(s.sees("main · sam") && s.texts.iter().any(|(t, _)| t == "older"), "{:?}", s.texts);
     s.settings(Section::Passwords);
-    assert!(s.sees("Epic Games (main)") && !s.sees("@gmail.com"));
+    assert!(s.sees("Epic Games Launcher") && !s.sees("@gmail.com"));
 }
 
 /// The icon at the top of a form: a place for one, then the logo of what's typed, then whatever is picked.
@@ -2156,7 +2306,7 @@ fn a_rows_page_by_keys() {
     s.write("git");
     s.keys(&[Key::ArrowRight]);
     // At the end of what's typed there's nowhere else for it to go.
-    assert!(matches!(s.app.page, Page::Login(_)) && s.sees("Copy username") && s.sees("Copy password"));
+    assert!(matches!(s.app.page, Page::Login(_)) && s.sees("Username") && s.sees("Password"));
     s.click("Groups");
     s.click("B");
     assert_eq!(s.groups(), [("A", 0), ("B", 1)]);
@@ -2357,7 +2507,8 @@ fn no_taller_than_what_is_left() {
     s.event(Event::Opened);
     s.wait(2);
     assert_eq!(s.app.rows.len(), 3);
-    assert!(s.app.size.y <= before - 2.0 * ROW + 1.0, "{} after {before}", s.app.size.y);
+    // What's left are a password and two codes that share a name, which are the higher of the two pages.
+    assert!(s.app.size.y <= before - ROW, "{} after {before}", s.app.size.y);
 }
 
 // ------------------------------------------------------------ what a fourth look found
@@ -2674,11 +2825,6 @@ fn a_new_version_waits_and_finds_it_locked() {
 
 #[test]
 fn an_empty_one_says_how_to_begin() {
-    let empty = || {
-        let mut s = Screen::with(Vec::new(), Vec::new(), Vec::new());
-        s.wait(1);
-        s
-    };
     let mut s = empty();
     s.click("Add a password");
     assert!(s.app.in_settings && matches!(s.app.page, Page::Entry(_)));
@@ -2698,10 +2844,10 @@ fn an_empty_one_says_how_to_begin() {
     assert!(s.sees("Import passwords"));
     s.click("Add a password");
     assert!(matches!(s.app.page, Page::Entry(_)));
-    // Not while something's looked for.
-    let mut s = empty();
-    s.write("zeb");
-    assert!(!s.sees("Two-step sign-in") && s.sees("Nothing matches."));
+    // One page can be empty while the other isn't.
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.click("Codes");
+    assert!(s.sees("Two-step sign-in") && s.sees("Search"));
 }
 
 #[test]

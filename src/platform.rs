@@ -133,7 +133,7 @@ pub use windows::*;
 mod windows {
     use image::GrayImage;
     use std::{
-        path::Path,
+        path::{Path, PathBuf},
         ptr,
         sync::{
             Mutex, OnceLock,
@@ -151,6 +151,7 @@ mod windows {
         Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, GlobalFree, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, WAIT_OBJECT_0, WPARAM},
         Graphics::{Dwm::*, Gdi::*},
         Security::Cryptography::*,
+        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
         System::{
             DataExchange::*, Diagnostics::Debug::*, ErrorReporting::*, LibraryLoader::*, Memory::*, Ole::CF_UNICODETEXT, Registry::*, RemoteDesktop::*,
             SystemInformation::GetTickCount64, Threading::*, Time::*,
@@ -209,7 +210,7 @@ mod windows {
     /// Windows draws the popup's shadow, outside of it.
     const ROOM: f32 = 0.0;
 
-    /// Where the popup belongs: x of its icon, and the y its nearest edge keeps.
+    /// Where the popup belongs: the middle of its icon, and the y its nearest edge keeps.
     static ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
     static HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
     /// The settings are open: an ordinary window rather than the popup.
@@ -732,7 +733,8 @@ mod windows {
         unsafe {
             let mut at = POINT { x: 0, y: 0 };
             if GetCursorPos(&mut at) != 0 {
-                set_anchor(Some(Screen::at(at.x, at.y, ROOM).icon_at(at.x, at.y)));
+                let (x, y) = taskbar::middle(tray_window(), 1, (at.x, at.y));
+                set_anchor(Some(Screen::at(x, y, ROOM).icon_at(x, y)));
             }
         }
     }
@@ -1353,6 +1355,40 @@ mod windows {
         }
     }
 
+    /// Which computer this is, as Windows itself knows it, and what it's called.
+    pub fn this_pc() -> (String, String) {
+        let (mut text, mut size) = ([0u16; 128], 256);
+        let (key, name) = (wide("SOFTWARE\\Microsoft\\Cryptography"), wide("MachineGuid"));
+        let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, ptr::null_mut(), text.as_mut_ptr().cast(), &mut size) };
+        let id = if result == 0 { String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]) } else { String::new() };
+        (id, std::env::var("COMPUTERNAME").unwrap_or_default())
+    }
+
+    /// What Google's program shows of someone's files: a drive of its own with that folder in it, or a folder beside their others.
+    pub fn google_drive() -> Option<PathBuf> {
+        // A card reader without a card is no reason for Windows to put up a message.
+        unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, ptr::null_mut()) };
+        let there = unsafe { GetLogicalDrives() };
+        let own = (0..26u8).filter(|at| there >> at & 1 == 1).map(|at| format!("{}:\\", (b'A' + at) as char)).find(|root| {
+            let mut name = [0u16; 256];
+            let root = wide(root);
+            // Not over a network, where it may take long to find that nobody's there. 2 is a stick, 3 a disk.
+            let near = matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3);
+            near && unsafe { GetVolumeInformationW(root.as_ptr(), name.as_mut_ptr(), 256, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0) } != 0 && String::from_utf16_lossy(&name).starts_with("Google Drive")
+        });
+        let inside = |root: String| {
+            let usual = Path::new(&root).join("My Drive");
+            if usual.is_dir() {
+                return Some(usual);
+            }
+            // It has another name in another language. The other folders there are only for some.
+            let hidden = |path: &Path| path.file_name().is_none_or(|name| name.to_string_lossy().starts_with(['.', '$']));
+            let mut all: Vec<PathBuf> = std::fs::read_dir(&root).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.is_dir() && !hidden(path)).collect();
+            if all.len() == 1 { all.pop() } else { None }
+        };
+        own.and_then(inside).or_else(|| std::env::var_os("USERPROFILE").map(|home| Path::new(&home).join("My Drive")).filter(|path| path.is_dir()))
+    }
+
     /// Encrypts with a key tied to this person's Windows sign-in.
     pub fn protect(secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         dpapi(secret, PURPOSE, true)
@@ -1769,7 +1805,7 @@ mod elsewhere {
     use super::Shortcut;
     use std::{
         cell::Cell,
-        path::Path,
+        path::{Path, PathBuf},
         sync::Mutex,
         time::{Duration, Instant},
     };
@@ -1922,6 +1958,12 @@ mod elsewhere {
     }
     pub fn forget_at_last() {
         forget_copied();
+    }
+    pub fn this_pc() -> (String, String) {
+        ("here".into(), "This PC".into())
+    }
+    pub fn google_drive() -> Option<PathBuf> {
+        None
     }
     /// The tests stand in for Windows here, without protecting anything.
     pub fn protect(secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {

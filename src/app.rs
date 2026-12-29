@@ -1,4 +1,4 @@
-//! The popup: one search box, and a short list of logins under it.
+//! The popup: a short list of logins or codes, and one search box under it.
 
 mod adding;
 mod asking;
@@ -11,8 +11,11 @@ mod imports;
 mod look;
 mod mine;
 mod motion;
+mod opened;
 pub(crate) mod notice;
 mod paint;
+mod pair;
+mod phone;
 mod pairs;
 mod picker;
 mod popup;
@@ -26,6 +29,8 @@ mod tiles;
 mod welcome;
 #[cfg(test)]
 mod pictures;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod safety;
 #[cfg(test)]
@@ -68,7 +73,6 @@ const ROW: f32 = 52.0;
 const BESIDE_ROWS: f32 = 190.0;
 /// How far the wheel has to turn to move the list by a row.
 const PER_ROW: f32 = 20.0;
-const ICON: f32 = 26.0;
 /// How many logos stay loaded while the popup is away. They're drawn again in no time.
 const KEPT_LOGOS: usize = 32;
 const AMBER: Color32 = Color32::from_rgb(0xFF, 0xC7, 0x5C);
@@ -122,6 +126,8 @@ struct Settings {
     opens_on: Tab,
     /// Usernames are only in the popup where two logins have the same name.
     few_names: bool,
+    /// The passwords are tiles in the popup, without usernames, and not a list.
+    tiles: bool,
     #[serde(deserialize_with = "known")]
     size: Size,
     /// Seconds. After a password is copied, the same login's code is what's needed next.
@@ -136,6 +142,9 @@ struct Settings {
     make_lookalikes: bool,
     /// How many copies stay in the folder picked for them.
     second_kept: usize,
+    /// The folder that goes to the phone, when there's one linked. And whether writing the file in it was begun but never finished.
+    phone: Option<PathBuf>,
+    phone_half: bool,
 }
 
 /// How large everything is drawn.
@@ -208,6 +217,7 @@ impl Default for Settings {
             icon_settings: false,
             opens_on: Tab::All,
             few_names: false,
+            tiles: false,
             size: Size::Normal,
             code_ready: 90,
             lock_closed: false,
@@ -216,6 +226,8 @@ impl Default for Settings {
             make_symbols: true,
             make_lookalikes: false,
             second_kept: vault::SECOND_KEPT,
+            phone: None,
+            phone_half: false,
         }
     }
 }
@@ -256,9 +268,10 @@ impl Settings {
     }
 }
 
-/// Which part of the list is showing.
+/// Which page of the popup is showing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 enum Tab {
+    /// The passwords, unless they're locked and there are codes to show meanwhile.
     #[default]
     All,
     Codes,
@@ -298,6 +311,8 @@ enum Page {
     Recover(Box<recover::Step>),
     ShowQr { at: usize, size: usize, cells: Vec<bool> },
     ChangePassword,
+    /// Linking a phone, or letting go of it.
+    Phone(phone::Step),
     /// What new passwords are like, with one of them to look at.
     Making(Zeroizing<String>),
     /// The keys that work in the popup.
@@ -385,11 +400,10 @@ pub struct App {
     easy: Option<Vec<usize>>,
     /// What the settings say when the popup opens.
     tab: Tab,
-    /// The rows as they were drawn last, and how far down each was.
-    places: Vec<(Row, f32)>,
-    glide: Option<popup::Glide>,
-    /// How tall the popup is with everything in it, which a filter doesn't change: its button has to stay under the mouse.
-    held: f32,
+    /// Which side the list comes in from.
+    side: f32,
+    /// The page has had room for the note, so it isn't needed under it.
+    noted: bool,
     /// How high the popup can be on its screen, in the screen's own dots, as it was when it opened. Nothing if that isn't known.
     free: Option<i32>,
 
@@ -438,6 +452,7 @@ pub struct App {
     /// A copy that's being written to the folder picked for them, and whether the last one failed.
     aside: Option<mpsc::Receiver<Result<(), String>>>,
     second_problem: bool,
+    phone: phone::Phone,
     /// Where the chest was, and how big: it opens there.
     door_at: Option<(egui::Pos2, f32)>,
     /// What locking closed, to be said once this is opened again.
@@ -474,7 +489,7 @@ impl App {
         let mut app = Self::start(&cc.egui_ctx, Window::of(cc), platform::data_folder(), quietly);
         // Not the key for this PC: that never gets a second place.
         if !cfg!(test) {
-            app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat"]);
+            app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat", phone::BOOK]);
         }
         app
     }
@@ -535,9 +550,8 @@ impl App {
             alone: Cell::default(),
             easy: None,
             tab: Tab::All,
-            places: Vec::new(),
-            glide: None,
-            held: 0.0,
+            side: 0.0,
+            noted: false,
             free: platform::free(),
             page: Page::Setup,
             trail: Vec::new(),
@@ -567,6 +581,7 @@ impl App {
             coming: None,
             aside: None,
             second_problem: false,
+            phone: Default::default(),
             door_at: None,
             cut_short: None,
             backup: None,
@@ -696,8 +711,14 @@ impl App {
         self.last_touch = Instant::now();
         self.why_locked.clear();
         self.logos_from_folder();
+        self.open_book();
         if self.lock.as_ref().is_some_and(|lock| vault::is_behind(&self.folder, &self.contents, lock)) {
-            self.warn("This file is older than your last save. The newer one is under Settings, Backup, Earlier copies.");
+            let renewed = self.renew_from_book();
+            self.warn(if renewed {
+                "An older file was in the place of your last save. What you saved since is back. To go back on purpose: Settings, Backup, Earlier copies."
+            } else {
+                "This file is older than your last save. The newer one is under Settings, Backup, Earlier copies."
+            });
         }
     }
 
@@ -731,6 +752,7 @@ impl App {
     }
 
     fn forget_passwords(&mut self) {
+        self.phone.forget();
         (self.passwords, self.unfinished, self.lost_group, self.code_next) = (None, None, None, None);
         if let Some(lock) = &mut self.lock {
             lock.forget_passwords_key();
@@ -855,6 +877,7 @@ impl App {
         let saved = vault::save(&self.folder, &mut self.contents, self.passwords.as_ref(), lock, clock())?;
         self.noticed(&saved);
         self.copy_aside();
+        self.tell_phone();
         Ok(())
     }
 
@@ -875,8 +898,6 @@ impl App {
         self.code_next.take_if(|(key, _)| !self.rows.iter().any(|row| row.code.is_some() && row.key() == *key));
         self.alone.take();
         self.easy = None;
-        self.places.clear();
-        self.glide = None;
     }
 
     /// Are there any, locked or not?
@@ -989,6 +1010,8 @@ impl App {
             self.pictures.clear();
         }
         self.window.hide();
+        // Something from the phone may have waited for this.
+        self.ctx.request_repaint();
         // The codes stay if they may on this PC, as they always do.
         if self.settings.lock_closed && (self.passwords.is_some() || matches!(self.page, Page::Recover(_)) || (!self.remember && self.lock.is_some())) {
             self.lock_and_say("Locked when it was closed.".into());
@@ -1223,6 +1246,9 @@ impl App {
     fn carry_on(&mut self) {
         self.forget_row();
         if self.waits_for_code() {
+            if matches!(self.page, Page::Login(_)) {
+                self.go(Page::List);
+            }
             self.query.clear();
             self.group = None;
             (self.selected, self.scrolled) = (0, 0);
@@ -1234,41 +1260,58 @@ impl App {
         let group = self.group.and_then(|at| self.contents.groups.get(at));
         if self.query.trim().is_empty() && group.is_none() {
             // Not while it still says "Copied": the list only makes way once the popup has gone.
-            let just = self.copied.as_ref().zip(self.code_next.as_ref()).is_some_and(|((_, when), (_, since))| since >= when);
-            if let Some(key) = self.wants_code().filter(|_| !just) {
+            if let Some(key) = self.wants_code().filter(|_| !self.just_copied()) {
                 return self.rows.iter().filter(|row| row.key() == key).take(1).cloned().collect();
             }
         }
-        let tab = self.tab();
-        rows::search(&self.rows, &self.query)
+        let tab = self.seen();
+        self.hits(tab)
             .into_iter()
-            .filter(|row| group.is_none_or(|g| g.has(row)))
-            .filter(|row| match tab {
-                Tab::All => true,
-                Tab::Codes => row.code.is_some(),
-                Tab::Passwords => row.login.is_some(),
-            })
             .cloned()
-            // Each section is only about its own half of a login.
+            // Each page is only about its own half of a login.
             .map(|mut row| {
-                match tab {
-                    Tab::All => {}
-                    Tab::Codes => row.login = None,
-                    Tab::Passwords => row.code = None,
-                }
+                if tab == Tab::Codes { row.login = None } else { row.code = None }
                 row
             })
             .collect()
     }
 
-    /// There's nothing to split up until there are passwords.
+    /// What there is on one page of what's looked for.
+    fn hits(&self, tab: Tab) -> Vec<&Row> {
+        let group = self.group.and_then(|at| self.contents.groups.get(at));
+        let there = |row: &Row| if tab == Tab::Codes { row.code.is_some() } else { row.login.is_some() };
+        rows::search(&self.rows, &self.query).into_iter().filter(|row| there(row) && group.is_none_or(|g| g.has(row))).collect()
+    }
+
+    /// The page that was chosen: the codes or the passwords.
     fn tab(&self) -> Tab {
-        if self.has_passwords() { self.tab } else { Tab::All }
+        match self.tab {
+            Tab::All if self.passwords.is_none() || self.logins().is_empty() => {
+                if self.contents.accounts.is_empty() { Tab::Passwords } else { Tab::Codes }
+            }
+            Tab::All => Tab::Passwords,
+            chosen => chosen,
+        }
+    }
+
+    /// The page that's there. If what's looked for is only on the other one, it's that one.
+    fn seen(&self) -> Tab {
+        let tab = self.tab();
+        if self.group.is_none() && self.query.trim().is_empty() {
+            return if self.wants_code().is_some() && !self.just_copied() { Tab::Codes } else { tab };
+        }
+        let other = if tab == Tab::Codes { Tab::Passwords } else { Tab::Codes };
+        if self.hits(tab).is_empty() && !self.hits(other).is_empty() { other } else { tab }
+    }
+
+    /// The row still says "Copied" about the password whose code is next.
+    fn just_copied(&self) -> bool {
+        self.copied.as_ref().zip(self.code_next.as_ref()).is_some_and(|((_, when), (_, since))| since >= when)
     }
 
     /// The passwords section while they're locked: it asks for the password right there.
     fn unlocking(&self) -> bool {
-        matches!(self.page, Page::List) && self.tab() == Tab::Passwords && self.passwords.is_none()
+        matches!(self.page, Page::List) && self.tab() == Tab::Passwords && self.passwords.is_none() && self.has_passwords() && self.wants_code().is_none()
     }
 
     /// How many rows are in view.
@@ -1284,10 +1327,12 @@ impl App {
 
     fn take_events(&mut self) {
         self.copied_aside();
+        self.tend_phone();
         self.hear_logos();
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Opened => {
+                    self.tell_phone();
                     self.stop_asking();
                     self.waiting = false;
                     if matches!(self.page, Page::Setup) && self.lock.is_none() && self.vault_path().exists() {
@@ -1318,12 +1363,9 @@ impl App {
                         self.go(Page::List);
                     }
                     (self.opened, self.had_focus) = (Instant::now(), false);
-                    let free = platform::free();
-                    if free != self.free {
-                        (self.free, self.held) = (free, 0.0);
-                    }
+                    self.free = platform::free();
                     self.settle();
-                    (self.tab, self.glide) = (self.settings.opens_on, None);
+                    self.tab = self.settings.opens_on;
                     self.last_touch = self.idle_check();
                     self.forget_row();
                     self.rebuild();
@@ -1547,6 +1589,7 @@ impl App {
         notice::drawn(&ctx);
         self.take_input(&ctx);
         self.cover_again(&ctx);
+        self.unseen_code(&ctx);
         let look = look();
         if self.in_settings {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel)).show(ui, |ui| self.settings_window(ui));
@@ -1570,8 +1613,11 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(MARGIN)).show(ui, |ui| {
             let body = ui.scope(|ui| {
                 ui.set_width(WIDTH - 2.0 * MARGIN);
+                self.noted = false;
                 self.page(ui);
-                self.draw_note(ui);
+                if !self.noted {
+                    self.draw_note(ui);
+                }
             });
             height = body.response.rect.height() + 2.0 * MARGIN;
             if let Some(group) = self.group.and_then(|at| self.contents.groups.get(at)) {
@@ -1681,6 +1727,7 @@ impl App {
             Page::Recover(step) => self.recover_page(ui, step),
             Page::ShowQr { at, size, cells } => self.qr_page(ui, *at, *size, cells),
             Page::ChangePassword => self.change_page(ui),
+            Page::Phone(step) => self.phone_page(ui, step),
             Page::Making(sample) => self.making_page(ui, sample),
             Page::Keys => self.keys_page(ui),
             Page::News => self.news_page(ui),
@@ -1970,8 +2017,8 @@ impl App {
 
     fn change_password(&mut self) {
         // Asked for again, so someone who finds this open can't lock its owner out.
-        let passwords = match vault::read(&self.vault_path()).and_then(|bytes| vault::open(&bytes, &self.third)) {
-            Ok((_, passwords, _)) => passwords,
+        let (passwords, was) = match vault::read(&self.vault_path()).and_then(|bytes| vault::open(&bytes, &self.third)) {
+            Ok((_, passwords, lock)) => (passwords, lock),
             Err(why) => {
                 self.problem = if why == vault::OpenError::WrongPassword { "The current password isn't right.".into() } else { why.to_string() };
                 self.third.zeroize();
@@ -1980,24 +2027,39 @@ impl App {
             }
         };
         let Some(lock) = self.new_lock() else { return };
+        let new = self.first.clone();
         let lock = match &self.lock {
             Some(old) => lock.replacing(old),
             None => lock,
         };
+        let book = self.book_with(&was);
+        // Nothing may go to the phone, or into the notebook, with the old key and under the new password.
+        let kept = self.phone.put_away();
         // The passwords have to be sealed again too, so if they were locked they're open from here on.
         let before = (self.lock.replace(lock), self.passwords.clone());
         self.passwords.get_or_insert(passwords);
         if let Err(why) = self.save() {
             (self.lock, self.passwords) = before;
+            self.phone.take_back(kept);
             self.problem = why;
             return;
         }
         if std::mem::take(&mut self.settings.shared) {
             self.save_settings();
         }
+        let linked = book.is_some();
+        let code = self.cut_off_phone(book, &new);
         self.rebuild();
         self.back();
-        self.say("Password changed. Older backups keep the old one.");
+        if let Some(code) = code {
+            self.go(Page::Settings);
+            self.go(code);
+            self.say("Password changed. Scan this new code with your phone.");
+        } else if linked {
+            self.warn("Password changed. Your phone has to be linked again, under Settings, Phone.");
+        } else {
+            self.say("Password changed. Older backups keep the old one.");
+        }
         if self.remember && let Err(why) = self.set_remembered(true) {
             self.complain(why);
         }
@@ -2029,205 +2091,6 @@ impl App {
         None
     }
 
-    fn list_page(&mut self, ui: &mut egui::Ui) {
-        let (before, within) = (self.query.clone(), self.group);
-        let search = egui::Id::unique("search");
-        let mut shown = self.shown();
-        let unlocking = self.unlocking();
-        let enter = self.keys(ui, &shown);
-        if self.moved || self.in_settings {
-            return;
-        }
-
-        let start = ui.cursor().min.y;
-        // The settings' button, and beside it the badge of a new version.
-        let buttons = 30.0 + notice::room(ui.ctx(), &self.updates);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(10.0);
-            let group = self.group.and_then(|at| self.contents.groups.get(at)).map(|g| (g.name.clone(), settings::tone(g.rgb())));
-            if let Some((name, tone)) = &group {
-                let ink = tone.lerp_to_gamma(Color32::WHITE, 0.55);
-                // However long it is, there has to be room for the box and the buttons.
-                let text = cut(ui.painter(), ui.available_width() - buttons - 80.0, name, bold(13.0), ink);
-                let (rect, tag) = ui.allocate_exact_size(vec2(text.size().x + 34.0, 30.0), Sense::click());
-                tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Leave {name}")));
-                let tag_rect = rect.shrink2(vec2(0.0, 2.5)).translate(vec2(-3.0, 0.0));
-                ui.painter().rect_filled(tag_rect, CornerRadius::same(8), look().panel.lerp_to_gamma(*tone, 0.30));
-                settings::glyph(ui.painter(), Glyph::Folder, Rect::from_center_size(pos2(tag_rect.min.x + 14.0, rect.center().y), Vec2::splat(13.0)), ink);
-                ui.painter().galley(pos2(tag_rect.min.x + 25.0, rect.center().y - text.size().y / 2.0), text, ink);
-                if tag.clicked() {
-                    self.leave_group();
-                }
-                ui.add_space(6.0);
-            } else {
-                let (rect, _) = ui.allocate_exact_size(vec2(23.0, 30.0), Sense::hover());
-                settings::glyph(ui.painter(), Glyph::Find, Rect::from_center_size(rect.center() - vec2(4.0, 0.0), Vec2::splat(14.0)), look().quiet);
-            }
-            let width = (ui.available_width() - buttons).max(20.0);
-            // Before the box, so that it gets even what was typed while this was opening.
-            if !unlocking && (std::mem::take(&mut self.fresh) || ui.ctx().memory(|m| m.focused().is_none())) {
-                ui.ctx().memory_mut(|m| m.request_focus(search));
-            }
-            ui.add_sized(
-                [width, 30.0],
-                egui::TextEdit::singleline(&mut self.query)
-                    .id(search)
-                    .frame(egui::Frame::NONE)
-                    .hint_text(RichText::new(if group.is_some() { "" } else { "Search" }).color(look().quiet))
-                    .align(Align2::LEFT_CENTER),
-            );
-            self.cog(ui);
-        });
-        if self.in_settings {
-            return;
-        }
-        if self.has_passwords() {
-            ui.add_space(1.0);
-            self.filters(ui);
-            ui.add_space(5.0);
-            if self.moved {
-                return;
-            }
-        }
-        if self.query != before && self.group.is_none() && self.query.trim() != self.declined {
-            self.declined.clear();
-            // A whole group name is all it takes.
-            if let Some(at) = groups::typed(&self.contents.groups, &self.query) {
-                self.group = Some(at);
-                self.query.clear();
-                self.fresh = true;
-            }
-        }
-        if self.query != before || self.group != within {
-            (self.selected, self.scrolled, self.code_next) = (0, 0, None);
-            shown = self.shown();
-        }
-        // Only now, as what was typed may have come together with the Enter after it.
-        if let Some(take) = enter {
-            self.take_row(&shown, take);
-            if self.moved {
-                return;
-            }
-        }
-        ui.add_space(1.0);
-        if unlocking {
-            // Once that's open the list comes, and until it's drawn nobody knows how tall that is.
-            if !self.unlock_box(ui) || self.held > 0.0 {
-                self.hold(ui, start);
-            }
-            return;
-        }
-
-        let room = self.room();
-        let furthest = shown.len().saturating_sub(room);
-        let turned = ui.input(|i| i.smooth_scroll_delta().y + self.wheel);
-        self.wheel = turned % PER_ROW;
-        self.scrolled = self.scrolled.saturating_add_signed(-(turned / PER_ROW) as isize).min(furthest);
-        // Enter only ever takes something that can be seen.
-        self.selected = self.selected.clamp(self.scrolled, self.scrolled + room - 1).min(shown.len().saturating_sub(1));
-        let above = ui.cursor().min;
-        ui.scope(|ui| self.rows(ui, &shown, room));
-        if furthest > 0 {
-            // A sliver at the edge says there's more, and where this is in it.
-            let height = ui.cursor().min.y - above.y - 4.0;
-            let size = (height * room as f32 / shown.len() as f32).max(14.0);
-            let down = (height - size) * self.scrolled as f32 / furthest as f32;
-            let scale = ui.ctx().pixels_per_point();
-            let near = |v: f32| (v * scale).round() / scale;
-            let bar = Rect::from_min_size(pos2(near(ui.max_rect().max.x + 2.5), near(above.y + down)), vec2(near(2.5), near(size)));
-            ui.painter().rect_filled(bar, CornerRadius::ZERO, look().text.gamma_multiply(0.22));
-        }
-        if shown.is_empty() && !self.query.trim().is_empty() && (self.group.is_some() || groups::hints(&self.contents.groups, &self.query).is_empty()) {
-            quiet(ui, "Nothing matches.");
-            if self.group.is_none() && self.passwords.is_some() && self.tab() != Tab::Codes && item(ui, &format!("Save a password for {}", self.query.trim()), None) {
-                let name = self.query.trim().to_owned();
-                self.open_settings(Section::Passwords);
-                // Something there may not be saved yet, and that comes first.
-                if matches!(self.page, Page::Settings) {
-                    self.new_entry_for(name);
-                }
-                return;
-            }
-        }
-        // Below the row, so whose password it was stays in sight.
-        if self.group.is_none() && self.copied.is_none() && self.query.is_empty() && self.wants_code().is_some() {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-            ui.painter().text(pos2(rect.min.x + 10.0, rect.center().y), Align2::LEFT_CENTER, "Enter copies its code", medium(12.0), AMBER);
-            ui.painter().text(pos2(rect.max.x - 10.0, rect.center().y), Align2::RIGHT_CENTER, "Type for others", medium(12.0), look().quiet);
-        }
-        if let Some(group) = self.group.and_then(|at| self.contents.groups.get(at)) {
-            let many = shown.len();
-            if many == 0 && self.query.trim().is_empty() {
-                let locked = self.has_passwords() && self.passwords.is_none();
-                quiet(ui, if locked { "Unlock your passwords to see what's in it." } else { "Nothing here yet. Add logins to it in Settings, under Groups." });
-            }
-            let (name, tone) = (group.name.clone(), settings::tone(group.rgb()).lerp_to_gamma(Color32::WHITE, 0.35));
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-            let leaves = ui.painter().text(pos2(rect.max.x - 10.0, rect.center().y), Align2::RIGHT_CENTER, "Backspace leaves", medium(12.0), look().quiet);
-            let count = format!("{many} login{}", if many == 1 { "" } else { "s" });
-            let whole = ui.painter().layout_no_wrap(format!("{count} in {name}"), medium(12.0), tone);
-            // A long name is in full beside the search box anyway.
-            let fits = whole.size().x < leaves.min.x - rect.min.x - 20.0;
-            let text = if fits { whole } else { ui.painter().layout_no_wrap(count, medium(12.0), tone) };
-            ui.painter().galley(pos2(rect.min.x + 10.0, rect.center().y - text.size().y / 2.0), text, tone);
-        } else {
-            // Groups this could become. Clicking works too, but typing on is enough.
-            for at in groups::hints(&self.contents.groups, &self.query) {
-                let (name, tone) = (self.contents.groups[at].name.clone(), settings::tone(self.contents.groups[at].rgb()));
-                let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
-                answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open the group {name}")));
-                if answer.hovered() {
-                    ui.painter().rect_filled(rect, CornerRadius::same(7), look().raised);
-                }
-                settings::glyph(ui.painter(), Glyph::Folder, Rect::from_center_size(pos2(rect.min.x + 23.0, rect.center().y), Vec2::splat(15.0)), tone);
-                line(ui.painter(), pos2(rect.min.x + 48.0, rect.center().y - 8.5), 220.0, &format!("{name} group"), medium(13.0), look().quiet);
-                if answer.clicked() {
-                    self.group = Some(at);
-                    self.query.clear();
-                    (self.selected, self.scrolled, self.fresh) = (0, 0, true);
-                }
-            }
-        }
-        if self.has_passwords() && self.passwords.is_none() {
-            if self.tab() != Tab::Codes && item(ui, "Unlock passwords", None) {
-                self.note = None;
-                self.go(Page::Unlock);
-            }
-        } else if self.query.is_empty() && self.group.is_none() && self.wants_code().is_none() {
-            // Until there's something to show. Someone who had KeePass connected before still has to bring those in.
-            let (no_codes, no_passwords) = (self.contents.accounts.is_empty(), !self.has_passwords());
-            if no_passwords && no_codes {
-                self.welcome(ui);
-            } else if no_passwords && self.settings.shared && item(ui, "Import passwords", None) {
-                self.open_settings(Section::Import);
-            } else if no_codes && item(ui, "Add codes", None) {
-                self.open_settings(Section::Codes);
-                if matches!(self.page, Page::Settings) {
-                    self.new_code(None);
-                }
-            }
-        }
-        self.hold(ui, start);
-    }
-
-    /// Keeps the popup as tall as it is with everything in it while a filter is on.
-    fn hold(&mut self, ui: &mut egui::Ui, start: f32) {
-        if !self.query.trim().is_empty() || self.group.is_some() || self.wants_code().is_some() {
-            return;
-        }
-        if self.tab() == Tab::All {
-            self.held = ui.min_rect().max.y - start;
-        } else {
-            if self.held == 0.0 && !self.unlocking() {
-                // It opened with a filter on, so nobody has seen it with everything in it yet.
-                let missing = self.rows.len().min(self.room()).saturating_sub(self.places.len());
-                self.held = ui.min_rect().max.y - start + missing as f32 * ROW;
-            }
-            ui.expand_to_include_y(start + self.held);
-        }
-    }
-
     fn leave_group(&mut self) {
         if let Some(group) = self.group.take().and_then(|at| self.contents.groups.get(at)) {
             // Otherwise its name would be taken straight back in.
@@ -2242,17 +2105,26 @@ impl App {
         let last = shown.len().saturating_sub(1);
         self.selected = self.selected.min(last);
         let before = self.selected;
-        if pressed(Modifiers::NONE, Key::ArrowDown) {
+        let plan = self.plan(self.seen(), shown);
+        let line = plan.across();
+        if pressed(Modifiers::NONE, Key::ArrowDown) && self.selected / line < last / line {
+            self.selected = (self.selected + line).min(last);
+        }
+        if pressed(Modifiers::NONE, Key::ArrowUp) && self.selected >= line {
+            self.selected -= line;
+        }
+        // Among tiles there are some beside it too.
+        if line > 1 && pressed(Modifiers::NONE, Key::ArrowRight) {
             self.selected = (self.selected + 1).min(last);
         }
-        if pressed(Modifiers::NONE, Key::ArrowUp) {
+        if line > 1 && pressed(Modifiers::NONE, Key::ArrowLeft) {
             self.selected = self.selected.saturating_sub(1);
         }
         if self.selected != before {
-            self.scrolled = self.scrolled.clamp((self.selected + 1).saturating_sub(self.room()), self.selected);
+            self.scrolled = plan.reach(self.scrolled, self.selected);
         }
-        if self.has_passwords() && pressed(Modifiers::NONE, Key::Tab) {
-            self.next_filter();
+        if (self.has_passwords() || !self.contents.accounts.is_empty()) && pressed(Modifiers::NONE, Key::Tab) {
+            self.next_tab();
             self.moved = true;
             return None;
         }
@@ -2276,10 +2148,9 @@ impl App {
             // In the middle of what's typed, it still moves the cursor.
             let id = egui::Id::unique("search");
             let last = self.query.is_empty() || egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range()).is_some_and(|range| range.primary == range.secondary && range.primary.index.0 >= self.query.chars().count());
-            if last && pressed(Modifiers::NONE, Key::ArrowRight) {
-                let whole = self.rows.iter().find(|r| r.key() == row.key()).unwrap_or(&row).clone();
+            if pressed(Modifiers::CTRL, Key::ArrowRight) || (last && pressed(Modifiers::NONE, Key::ArrowRight)) {
                 self.by_key = true;
-                self.go(Page::Login(Box::new(whole)));
+                self.open_row(&row);
                 return None;
             }
         }
@@ -2316,57 +2187,6 @@ impl App {
         self.pictures.get(&icon).cloned()
     }
 
-    /// Right-click: everything else that can be done with one login.
-    fn login_page(&mut self, ui: &mut egui::Ui, row: &Row) {
-        if self.menu_head(ui, row) || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
-            self.back();
-            return;
-        }
-        // Opened with a key, so the keys go on from its first line.
-        let first = std::mem::take(&mut self.fresh) && self.by_key;
-        self.by_key = false;
-        let start = ui.next_auto_id();
-        if !row.user.is_empty() && act_line(ui, "Copy username", |p, r, ink| look::sign(p, look::Sign::Person, r, ink, 0.0)) {
-            self.copy_user(row);
-        }
-        if row.login.is_some() && act_line(ui, "Copy password", |p, r, ink| settings::glyph(p, Glyph::Key, r, ink)) {
-            self.copy_password(row);
-            self.back();
-        }
-        if row.code.is_some() && act_line(ui, "Copy code", |p, r, ink| settings::glyph(p, Glyph::Clock, r, ink)) {
-            self.copy_code(row);
-            self.back();
-        }
-        if let Some(password) = self.password(row).cloned() {
-            if self.peek {
-                self.peek = !written(ui, &password);
-            } else if act_line(ui, "Show password", |p, r, ink| look::sign(p, look::Sign::Eye, r, ink, 1.0)) {
-                self.peek = true;
-            }
-        }
-        if let Some(page) = self.its_login(row).and_then(|login| stash::site::page(&login.url))
-            && act_line(ui, "Open site", |p, r, ink| look::sign(p, look::Sign::Globe, r, ink, 0.0))
-        {
-            match platform::open_page(&page) {
-                Ok(()) => self.leave(),
-                Err(why) => self.complain(why),
-            }
-            self.back();
-        }
-        if !self.contents.groups.is_empty() && act_line(ui, "Groups", |p, r, ink| settings::glyph(p, Glyph::Folder, r, ink)) {
-            self.deeper(Stop::Menu(Box::new(row.clone())), Page::Groups(Box::new(row.clone())));
-        }
-        if act_line(ui, "Edit", |p, r, ink| look::sign(p, look::Sign::Pencil, r, ink, 0.0)) {
-            self.open_settings(if row.login.is_some() { Section::Passwords } else { Section::Codes });
-            if matches!(self.page, Page::Settings) {
-                self.edit_row(row);
-            }
-        }
-        if first {
-            ui.memory_mut(|m| m.request_focus(start));
-        }
-    }
-
     /// Whose page this is, with a way back. True when that's pressed.
     fn menu_head(&mut self, ui: &mut egui::Ui, row: &Row) -> bool {
         let (rect, back) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
@@ -2400,9 +2220,6 @@ impl App {
                 }
             }
             Err(why) => self.complain(why),
-        }
-        if !matches!(self.page, Page::List) {
-            self.back();
         }
     }
 
@@ -2670,28 +2487,6 @@ fn item(ui: &mut egui::Ui, text: &str, on: Option<bool>) -> bool {
         settings::toggle(ui, response.id, pos2(rect.max.x - 10.0, rect.center().y), 18.0, on);
     }
     response.clicked()
-}
-
-/// A password written out, in the same colours as in the settings. True when it's clicked away.
-fn written(ui: &mut egui::Ui, password: &str) -> bool {
-    let room = ui.available_width() - 28.0;
-    let tall = look::letters_tall(ui.painter(), password, room);
-    let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), tall + 16.0), Sense::click());
-    answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Hide password"));
-    ui.painter().rect_filled(rect, CornerRadius::same(10), look().raised);
-    look::letters(ui.painter(), rect.min + vec2(14.0, 8.0), room, password);
-    answer.clicked()
-}
-
-/// Something that can be done with a login, with a small drawing of it.
-fn act_line(ui: &mut egui::Ui, text: &str, draw: impl Fn(&egui::Painter, Rect, Color32)) -> bool {
-    let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    let over = settings::lit(ui, &answer);
-    ui.painter().rect_filled(rect.shrink2(vec2(4.0, 1.0) * (1.0 - over)), CornerRadius::same(9), Color32::from_white_alpha((over * 18.0) as u8));
-    draw(ui.painter(), Rect::from_center_size(pos2(rect.min.x + 19.0, rect.center().y), Vec2::splat(16.0)), look().quiet.lerp_to_gamma(look().text, over));
-    line(ui.painter(), pos2(rect.min.x + 39.0, rect.center().y - 9.0), rect.width() - 50.0, text, medium(14.0), look().text);
-    answer.clicked()
 }
 
 /// The same, but it's the middle that goes when there's no room: the end is often what tells two of someone's accounts apart.

@@ -21,11 +21,12 @@ pub enum Section {
     Popup,
     Security,
     Import,
+    Phone,
     About,
 }
 
 /// In the order they're listed: what's kept here, how it all behaves, and About at the very bottom.
-const SECTIONS: [(Section, &str, Glyph, [u8; 3]); 8] = [
+const SECTIONS: [(Section, &str, Glyph, [u8; 3]); 9] = [
     (Section::Passwords, "Passwords", Glyph::Key, [71, 142, 247]),
     (Section::Codes, "Codes", Glyph::Clock, [243, 156, 18]),
     (Section::Groups, "Groups", Glyph::Folder, [157, 125, 246]),
@@ -33,6 +34,7 @@ const SECTIONS: [(Section, &str, Glyph, [u8; 3]); 8] = [
     (Section::Popup, "Popup", Glyph::Window, [232, 92, 140]),
     (Section::Security, "Security", Glyph::Lock, [52, 168, 83]),
     (Section::Import, "Backup", Glyph::Save, [14, 165, 181]),
+    (Section::Phone, "Phone", Glyph::Phone, [238, 104, 82]),
     (Section::About, "About", Glyph::Info, [107, 114, 128]),
 ];
 
@@ -75,6 +77,7 @@ struct At {
     section: Section,
     page: Discriminant<Page>,
     step: Option<Discriminant<imports::Step>>,
+    phone: Option<Discriminant<phone::Step>>,
     deep: usize,
 }
 
@@ -130,7 +133,6 @@ impl App {
         }
         self.stage = Stage::default();
         // There may be more or fewer rows after this, or room for them.
-        self.held = 0.0;
         motion::put(&self.ctx, egui::Id::unique("note"), 0.0);
         self.window.spread();
         self.size = Vec2::ZERO;
@@ -208,7 +210,8 @@ impl App {
                 _ => 1 + self.trail.len(),
             };
             let step = if let Page::Import(step) = &self.page { Some(discriminant(&**step)) } else { None };
-            let (shift, seen) = self.stage.step(ui.ctx(), At { section: self.section, page: discriminant(&self.page), step, deep });
+            let phone = if let Page::Phone(step) = &self.page { Some(discriminant(step)) } else { None };
+            let (shift, seen) = self.stage.step(ui.ctx(), At { section: self.section, page: discriminant(&self.page), step, phone, deep });
             ui.scope_builder(egui::UiBuilder::new().max_rect(inside.translate(shift)), |ui| {
                 ui.set_width(inside.width());
                 ui.set_clip_rect(room);
@@ -347,6 +350,7 @@ impl App {
             Section::Passwords | Section::Codes => self.look_page(ui),
             Section::Groups => self.group_section(ui),
             Section::Import => self.import_section(ui),
+            Section::Phone => self.phone_section(ui),
             Section::Popup => self.popup_section(ui),
             Section::Security => self.security(ui),
             Section::About => self.about(ui),
@@ -1025,6 +1029,7 @@ pub enum Glyph {
     Again,
     Signs,
     Copies,
+    Phone,
 }
 
 /// The cog, any part of a turn round.
@@ -1219,6 +1224,10 @@ pub fn glyph(painter: &egui::Painter, which: Glyph, spot: Rect, ink: Color32) {
             path(&[(16.6, 3.6), (14.4, 20.4)]);
             path(&[(4.2, 8.8), (20.4, 8.8)]);
             path(&[(3.6, 15.2), (19.8, 15.2)]);
+        }
+        Glyph::Phone => {
+            square(6.2, 2.8, 11.6, 18.4, 3.0);
+            path(&[(10.6, 17.6), (13.4, 17.6)]);
         }
         Glyph::Copies => {
             square(3.6, 9.4, 16.8, 11.0, 3.0);

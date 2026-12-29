@@ -22,8 +22,6 @@ pub enum Sign {
     UpDown,
     Options,
     Scan,
-    Person,
-    Globe,
     Pencil,
     Back,
 }
@@ -60,15 +58,6 @@ pub fn sign(painter: &Painter, which: Sign, spot: Rect, ink: Color32, turn: f32)
                     path(&[(x, y), (x + along * lash, y + down * lash)]);
                 }
             }
-        }
-        Sign::Person => {
-            painter.circle_stroke(at(12.0, 8.0), 3.9 * k, pen);
-            path(&(0..=20).map(|i| (i as f32 * 9.0 - 90.0).to_radians()).map(|turn| (12.0 + 7.4 * turn.sin(), 20.4 - 6.4 * turn.cos())).collect::<Vec<_>>());
-        }
-        Sign::Globe => {
-            painter.circle_stroke(at(12.0, 12.0), 8.8 * k, pen);
-            painter.add(egui::epaint::EllipseShape::stroke(at(12.0, 12.0), vec2(3.8, 8.8) * k, pen));
-            path(&[(3.4, 12.0), (20.6, 12.0)]);
         }
         Sign::Back => path(&[(14.6, 5.6), (8.4, 12.0), (14.6, 18.4)]),
         Sign::Pencil => {

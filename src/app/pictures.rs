@@ -212,3 +212,107 @@ fn pictures() {
         });
     });
 }
+
+/// Every way the popup can look.
+#[test]
+#[ignore = "makes pictures to look at, where STASH_PICTURES says"]
+fn popup_pictures() {
+    let folder = PathBuf::from(std::env::var_os("STASH_PICTURES").unwrap());
+    let save = |name: &str, s: &Screen| s.paper.draw(&s.ctx, s.app.size, 2.0, WALL).save(folder.join(format!("{name}.png"))).unwrap();
+    let mut s = tests::some();
+    s.wait(3);
+    save("a list", &s);
+    s.keys(&[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown]);
+    s.wait(2);
+    save("a list, further", &s);
+    s.scroll(-900.0);
+    save("a list, at the end", &s);
+    s.click("Codes");
+    s.wait(2);
+    save("b codes", &s);
+    s.click("Passwords");
+    s.click("Show as tiles");
+    s.wait(2);
+    save("c tiles", &s);
+    s.write("netf");
+    s.wait(2);
+    save("d one found", &s);
+    s.keys(&[Key::ArrowRight]);
+    s.wait(3);
+    save("e opened", &s);
+    s.click("Show password");
+    s.wait(3);
+    save("e opened, shown", &s);
+    s.keys(&[Key::ArrowLeft]);
+    s.keys(&[Key::Escape]);
+    s.write("disc");
+    s.wait(2);
+    save("d two found", &s);
+    s.keys(&[Key::ArrowRight]);
+    s.wait(3);
+    save("e opened with code", &s);
+    s.keys(&[Key::ArrowLeft]);
+    s.keys(&[Key::Escape]);
+    s.write("zzz");
+    s.wait(2);
+    save("d nothing found", &s);
+    s.keys(&[Key::Escape]);
+    s.app.settings.after = After::Stay;
+    s.click("GitHub");
+    save("f copied tile", &s);
+    let mut s = tests::some();
+    s.app.settings.after = After::Code;
+    s.keys(&[Key::ArrowDown, Key::Enter]);
+    save("f copied", &s);
+    std::thread::sleep(Duration::from_millis(800));
+    s.wait(3);
+    save("g its code", &s);
+    let mut s = tests::some();
+    s.app.settings.hide_codes = true;
+    s.click("Codes");
+    s.click("Copy the GitHub code");
+    save("f copied code", &s);
+    let mut s = tests::some();
+    s.app.lock_up(false);
+    s.app.go(Page::List);
+    s.wait(3);
+    save("h locked, codes", &s);
+    s.click("Passwords");
+    s.wait(3);
+    save("h locked, passwords", &s);
+    let mut s = tests::empty();
+    s.wait(3);
+    save("i nothing yet", &s);
+    let mut s = tests::some();
+    s.app.contents.accounts.clear();
+    s.app.rebuild();
+    s.click("Codes");
+    s.wait(3);
+    save("i no codes yet", &s);
+    let mut s = tests::some();
+    tests::found(&s, renew::Stage::Found);
+    s.app.contents.groups = vec![Group { name: "Work".into(), colour: 1, members: ["id Slack alex@example.com", "id Figma alex@example.com"].map(String::from).into() }];
+    s.write("wor");
+    s.wait(3);
+    save("j group hint", &s);
+    s.write("k");
+    s.wait(3);
+    save("j group", &s);
+    s.settings(Section::Popup);
+    s.wait(3);
+    s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join("k settings.png")).unwrap();
+    s.app.settings.tiles = true;
+    s.wait(3);
+    s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join("k settings, tiles.png")).unwrap();
+}
+
+/// A made-up store for trying the program itself, in the folder STASH_STORE. Its password is "correct horse".
+#[test]
+#[ignore = "makes a store to try, where STASH_STORE says"]
+fn store_to_try() {
+    let folder = PathBuf::from(std::env::var_os("STASH_STORE").unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut s = tests::some();
+    s.app.save().unwrap();
+    std::fs::copy(s.app.vault_path(), folder.join("vault.dat")).unwrap();
+}

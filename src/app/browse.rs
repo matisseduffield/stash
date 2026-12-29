@@ -13,7 +13,7 @@ use stash::site;
 const LIST: f32 = 250.0;
 const LINE: f32 = 48.0;
 /// How long a line says it was copied.
-const SAID: Duration = Duration::from_millis(1300);
+pub const SAID: Duration = Duration::from_millis(1300);
 
 /// What can be copied from the page about one login.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +35,7 @@ pub struct Browse {
     pub(super) follow: bool,
     /// Something else was typed, so what fits best is wanted, and that's at the top.
     afresh: bool,
-    copied: Option<(Part, Instant)>,
+    pub copied: Option<(Part, Instant)>,
     /// The colour of each logo that has been looked at.
     pub colours: HashMap<u16, Option<Color32>>,
 }
@@ -405,7 +405,7 @@ impl App {
         self.logins().get(row.login?)
     }
 
-    fn colour(&mut self, icon: u16) -> Option<Color32> {
+    pub fn colour(&mut self, icon: u16) -> Option<Color32> {
         *self.browse.colours.entry(icon).or_insert_with(|| icons::pixels(icon).and_then(|pixels| look::main_colour(&pixels)))
     }
 
