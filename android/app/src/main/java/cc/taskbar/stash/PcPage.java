@@ -1,7 +1,5 @@
 package cc.taskbar.stash;
 
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -24,6 +22,8 @@ final class PcPage extends Page {
     private EditText field;
     /** It's linked, but the PC has a new code, or someone wants to start over. */
     private boolean anew;
+    /** How it was drawn last. */
+    private int before = -1;
 
     PcPage(MainActivity app, String code) {
         super(app);
@@ -48,9 +48,9 @@ final class PcPage extends Page {
         boolean linked = heard != null, file = InStep.on(app), well = linked && file && InStep.trouble == null && !anew && code == null;
         anew |= linked && (code != null || InStep.newCode());
 
-        Both both = new Both(well);
-        both.setBackground(well ? Look.slope(0xFF2F8F4E, 0xFF1B3D29, 20) : Look.slope(0xFF3A3F44, 0xFF24272A, 20));
-        Look.margins(Look.add(in, both, -1, 170), 0, 0, 0, 12);
+        int mood = well ? Both.WELL : InStep.trouble != null ? Both.TROUBLE : Both.NEW;
+        Look.margins(Look.add(in, new Both(app, mood, before >= 0 && before != mood), -1, 176), 0, 0, 0, 12);
+        before = mood;
 
         if (well) {
             LinearLayout card = card(in);
@@ -210,35 +210,5 @@ final class PcPage extends Page {
             app.again();
             app.both();
         });
-    }
-
-    /** The two of them, drawn, with what's between them. */
-    private final class Both extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final boolean well;
-
-        Both(boolean well) {
-            super(PcPage.this.app);
-            this.well = well;
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            float d = Look.density, x = getWidth() / 2f + 12 * d, y = getHeight() / 2f;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3.2f * d);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(0xFFFFFFFF);
-            canvas.drawRoundRect(x - 122 * d, y - 36 * d, x - 38 * d, y + 18 * d, 8 * d, 8 * d, paint);
-            canvas.drawLine(x - 80 * d, y + 18 * d, x - 80 * d, y + 33 * d, paint);
-            canvas.drawLine(x - 94 * d, y + 33 * d, x - 66 * d, y + 33 * d, paint);
-            canvas.drawRoundRect(x + 62 * d, y - 36 * d, x + 98 * d, y + 34 * d, 9 * d, 9 * d, paint);
-            canvas.drawLine(x + 75 * d, y + 24 * d, x + 85 * d, y + 24 * d, paint);
-            paint.setAlpha(130);
-            canvas.drawLine(x - 22 * d, y, x - 10 * d, y, paint);
-            canvas.drawLine(x + 34 * d, y, x + 46 * d, y, paint);
-            Sign mark = new Sign(well ? Sign.CHECK : Sign.PLUS, 26, 0xFFFFFFFF, 2.6f);
-            mark.setBounds((int) (x - 1 * d), (int) (y - 13 * d), (int) (x + 25 * d), (int) (y + 13 * d));
-            mark.draw(canvas);
-        }
     }
 }
