@@ -800,6 +800,9 @@ public class PretendPhone {
         }
         app.changed();
         press("Codes tab");
+        // Until what it said about them is gone.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6));
+        rest();
         photo("60 store codes");
         assertTrue(sees("Kestrel") && !sees("Brickle"));
         press("Passwords tab");
