@@ -266,6 +266,7 @@ public class PretendPhone {
         photo("13 removed");
         assertEquals("nothing of it may stay open", 1, app.pages.size());
         press("Settings");
+        press("Backup");
         press("Recently removed");
         photo("20 bin");
         press("Put back");
@@ -441,21 +442,52 @@ public class PretendPhone {
         assertTrue(app.pages.get(0) instanceof Door);
     }
 
+    @Test public void filling_in_can_be_switched_on() throws Exception {
+        unlock();
+        var fill = app.getSystemService(android.view.autofill.AutofillManager.class);
+        shadowOf(fill).setAutofillSupported(true);
+        press("Settings");
+        assertTrue(sees("Off"));
+        press("Fill in passwords");
+        assertFalse(sees("Open Brave's settings"));
+        press("In apps, off");
+        assertEquals(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, shadowOf(app).getNextStartedActivity().getAction());
+        shadowOf(fill).setAutofillServiceComponentName(new android.content.ComponentName(app, FillService.class));
+        phone.pause().resume();
+        rest();
+        assertTrue(sees("In apps, on") && sees("Open Brave's settings"));
+        photo("29 fill in");
+        back();
+        photo("16 settings with filling in");
+    }
+
     @Test public void settings() throws Exception {
         unlock();
         press("Settings");
         photo("16 settings");
-        assertFalse(sees("Save a backup"));
-        press("Advanced options");
-        assertTrue(sees("Save a backup") && sees("Clear what was copied, 30 s"));
+        for (String no : new String[] {"Save a backup", "Clear what", "Update by itself", "Master password"}) assertFalse("too much on the first page", sees(no));
+        press("Security");
+        photo("29 security");
         press("Clear what was copied");
         assertTrue(sees("Clear what was copied, 60 s"));
-        // It stays where it was, far enough down to see what was pressed.
-        View line = all().stream().filter(view -> said(view).startsWith("Clear what was copied")).findFirst().get();
-        assertTrue("it jumped to the top", line.getGlobalVisibleRect(new Rect()));
-        photo("29 advanced");
-        press("Advanced options");
-        assertFalse(sees("Save a backup"));
+        press("Lock, When I leave");
+        assertTrue(sees("Lock, After 1 minute"));
+        press("New passwords");
+        back();
+        back();
+        press("Backup");
+        photo("29 backup");
+        assertTrue(sees("Recently removed"));
+        back();
+        press("About");
+        photo("29 about");
+        assertTrue(sees("Version ") && sees("Update by itself, off"));
+        press("GitHub page");
+        assertEquals("github.com", shadowOf(app).getNextStartedActivity().getData().getHost());
+        back();
+        press("Security");
+        press("Lock now");
+        assertFalse(Core.open());
     }
 
     @Test public void linked_with_a_pc() throws Exception {
@@ -587,9 +619,11 @@ public class PretendPhone {
     @Test public void the_check_up_and_earlier_passwords() throws Exception {
         unlock();
         press("Settings");
-        assertTrue(sees("All good"));
-        press("Check-up");
+        press("Security");
+        assertTrue(sees("Reused: 0"));
+        press("Reused");
         photo("37 all good");
+        back();
         back();
         back();
         press("Passwords tab");
@@ -604,7 +638,9 @@ public class PretendPhone {
             back();
         }
         press("Settings");
-        press("Check-up");
+        assertTrue(sees("4 to look at"));
+        press("Security");
+        press("Short");
         assertTrue(sees("Reused: 2") && sees("Short: 1") && sees("Easy to guess: 1"));
         photo("38 check-up");
         assertFalse("a password on it", sees("summer") || sees("abc12"));
@@ -659,6 +695,7 @@ public class PretendPhone {
     @Test public void bringing_in_from_another_app() throws Exception {
         unlock();
         press("Settings");
+        press("Backup");
         press("Bring passwords in");
         photo("45 bring in");
         press("Another app");
@@ -670,7 +707,7 @@ public class PretendPhone {
         press("Replace 1 that differs");
         assertTrue(sees("kept as earlier passwords"));
         press("Add 2 passwords");
-        assertEquals(2, app.pages.size());
+        assertEquals(3, app.pages.size());
         assertEquals(1, Core.rows("Library", "").length());
         assertEquals("another-one-9921", Core.passwordOf(key("Netflix")));
         press("Bring passwords in");
@@ -710,7 +747,7 @@ public class PretendPhone {
         ByteArrayOutputStream wrote = new ByteArrayOutputStream();
         Uri file = Uri.parse("content://made.up/backup");
         shadowOf(app.getContentResolver()).registerOutputStream(file, wrote);
-        press("Advanced options");
+        press("Backup");
         press("Save a backup");
         assertTrue(chosen(file).getStringExtra(Intent.EXTRA_TITLE).endsWith(".vault"));
         assertFalse(wrote.toString(StandardCharsets.ISO_8859_1).contains("alex"));
@@ -721,11 +758,12 @@ public class PretendPhone {
     @Test public void how_new_passwords_are_made() throws Exception {
         unlock();
         press("Settings");
-        press("Advanced options");
+        press("Security");
         press("New passwords");
         photo("50 new passwords");
         press("Symbols, on");
         Look.settings(app).edit().putInt("length", 31).commit();
+        back();
         back();
         back();
         press("Passwords tab");
@@ -809,7 +847,8 @@ public class PretendPhone {
         assertFalse(sees("Update by itself?"));
         assertTrue(asked.isEmpty());
         press("Settings");
-        photo("31 settings with updates");
+        press("About");
+        photo("31 about with updates");
         assertTrue(asked.isEmpty());
     }
 

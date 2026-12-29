@@ -104,6 +104,36 @@ abstract class Page extends FrameLayout {
         line.setContentDescription(name + (on ? ", on" : ", off"));
     }
 
+    /** The large card at the top, with the button that locks. */
+    void hero(LinearLayout to, View mark, String name, String more, String lock) {
+        LinearLayout out = Look.row(app);
+        out.setBackground(Look.round(Look.CARD, 18));
+        Look.pad(out, 16, 0, 16, 0);
+        Look.margins(Look.add(out, mark, 50, 50), 0, 0, 16, 0);
+        LinearLayout words = Look.column(app);
+        Look.add(words, Look.text(app, name, 18, true, Look.TEXT), 0, 0);
+        Look.margins(Look.add(words, Look.text(app, more, 14, false, Look.QUIET), 0, 0), 0, 5, 0, 0);
+        Look.fill(out, words);
+        TextView now = Look.button(app, lock, true, app::lock);
+        now.setTextSize(15);
+        Look.pad(now, 18, 0, 18, 0);
+        Look.add(out, now, 0, 42);
+        Look.margins(Look.add(to, out, -1, 86), 0, 0, 0, 12);
+    }
+
+    /** Goes round what there is to choose from with every press. */
+    void choice(LinearLayout card, String sign, String name, String kept, int usual, int[] values, String[] names) {
+        int now = Look.settings(app).getInt(kept, usual), at = 0;
+        for (int i = 0; i < values.length; i++) if (values[i] == now) at = i;
+        int next = (at + 1) % values.length;
+        ImageView both = Look.sign(app, "M8 9.6 L12 5.4 L16 9.6 M8 14.4 L12 18.6 L16 14.4", 17, Look.QUIET);
+        LinearLayout line = option(card, sign, name, names[at], both, () -> {
+            Look.settings(app).edit().putInt(kept, values[next]).apply();
+            again();
+        });
+        line.setContentDescription(name + ", " + names[at]);
+    }
+
     /** What the card under it is about. */
     void caption(LinearLayout to, String what) { Look.margins(Look.add(to, Look.text(app, what, 13.5f, true, Look.QUIET), 0, 0), 6, 6, 0, 9); }
 

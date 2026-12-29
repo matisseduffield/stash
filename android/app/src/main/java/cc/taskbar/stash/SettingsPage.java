@@ -14,7 +14,7 @@ import android.widget.TextView;
 import java.util.Arrays;
 import org.json.JSONObject;
 
-/** Everything there is to choose. */
+/** The settings: a short list, where everything has a page of its own, the same ones as on the PC. */
 final class SettingsPage extends Page {
     SettingsPage(MainActivity app) {
         super(app);
@@ -26,102 +26,28 @@ final class SettingsPage extends Page {
         LinearLayout all = whole();
         head(all, "Settings");
         LinearLayout in = scroll(all);
-
         JSONObject counts = Core.ask("counts");
-        LinearLayout safe = Look.row(app);
-        safe.setBackground(Look.round(Look.CARD, 18));
-        Look.pad(safe, 16, 0, 16, 0);
-        Look.margins(Look.add(safe, Look.tile(app, Sign.LOCK, 26, 14, Look.TEXT), 50, 50), 0, 0, 16, 0);
-        LinearLayout words = Look.column(app);
-        Look.add(words, Look.text(app, "Encrypted", 18, true, Look.TEXT), 0, 0);
-        Look.margins(Look.add(words, Look.text(app, BringPage.both(counts.optInt("passwords"), counts.optInt("codes")), 14, false, Look.QUIET), 0, 0), 0, 5, 0, 0);
-        Look.fill(safe, words);
-        TextView now = Look.button(app, "Lock", true, app::lock);
-        now.setTextSize(15);
-        Look.pad(now, 18, 0, 18, 0);
-        Look.add(safe, now, 0, 42);
-        Look.margins(Look.add(in, safe, -1, 86), 0, 0, 0, 12);
+        FrameLayout chest = new FrameLayout(app);
+        chest.setBackground(Look.round(Look.INK, 14));
+        chest.addView(new Look.Chest(app), Look.at(33, 31, Gravity.CENTER));
+        hero(in, chest, "Stash", BringPage.both(counts.optInt("passwords"), counts.optInt("codes")), "Lock");
 
-        caption(in, "Your phone and PC");
         LinearLayout first = card(in);
         boolean linked = InStep.on(app) && Core.ask("linked") != null;
         option(first, Sign.PC, "Your PC", linked ? InStep.trouble == null ? "In step" : InStep.newCode() ? "Link again" : "Not reached" : "Not linked", go(), () -> app.go(new PcPage(app, null)));
         AutofillManager fill = app.getSystemService(AutofillManager.class);
-        boolean fills = fill != null && fill.hasEnabledAutofillServices();
-        if (fill != null && fill.isAutofillSupported()) toggle(first, Sign.FILL, "Fill in passwords", fills, on -> {
-            if (on) app.visit(new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:" + app.getPackageName())));
-            else {
-                fill.disableAutofillServices();
-                app.say("Stash won't fill anything in now.");
-            }
-        });
-        if (fills) option(first, Sign.OUT, "In Brave and Chrome", null, go(), () -> app.go(new BrowserPage(app)));
+        if (fill != null && fill.isAutofillSupported()) option(first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
 
-        caption(in, "Passwords");
         LinearLayout second = card(in);
-        int wrong = counts.optInt("passwords") == 0 ? 0 : CheckPage.many(Core.ask("checkup")), groups = Core.<org.json.JSONArray>ask("groups").length(), bin = counts.optInt("bin");
-        option(second, Sign.SHIELD, "Check-up", wrong == 0 ? "All good" : wrong + " to look at", go(), () -> app.go(new CheckPage(app)));
+        int groups = Core.<org.json.JSONArray>ask("groups").length(), wrong = CheckPage.many(Core.ask("checkup"));
         option(second, Sign.GROUPS, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
-        option(second, Sign.DOWN, "Bring passwords in", null, go(), () -> app.go(new BringPage(app)));
-        if (bin > 0) option(second, Sign.BIN, "Recently removed", "" + bin, go(), () -> app.go(new BinPage(app)));
+        option(second, Sign.LOCK, "Security", wrong == 0 ? null : wrong + " to look at", go(), () -> app.go(new SecurityPage(app)));
+        option(second, Sign.DOWN, "Backup", null, go(), () -> app.go(new BackupPage(app)));
 
-        caption(in, "Locking");
-        LinearLayout third = card(in);
-        if (Finger.possible(app)) toggle(third, Sign.FINGER, "Unlock with a finger", Finger.on(app), on -> {
-            if (!on) Finger.off(app);
-            else Finger.turnOn(app, why -> {
-                app.say(why);
-                again();
-            });
-        });
-        choice(third, Sign.TIMER, "Lock", "lock", 0, new int[] {0, 60, 300}, new String[] {"When I leave", "After 1 minute", "After 5 minutes"});
-        option(third, Sign.KEY, "Master password", "Change", go(), () -> app.go(new MasterPage(app)));
-
-        caption(in, "Stash");
-        LinearLayout fourth = card(in);
-        toggle(fourth, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
-            Renew.turn(app, on, () -> app.say(Renew.how(app)));
-            soon(this::again);
-        });
-        String found = Renew.found(app);
-        if (found != null) option(fourth, Sign.DOWN, "Stash " + found, Renew.busy() ? "One moment" : "Update", Renew.busy() ? null : go(), Renew.busy() ? null : () -> Renew.now(app));
-
-        boolean more = Look.settings(app).getBoolean("advanced", false);
-        toggle(fourth, Sign.GEAR, "Advanced options", more, on -> {
-            Look.settings(app).edit().putBoolean("advanced", on).apply();
-            soon(this::again);
-        });
-        if (more) {
-            LinearLayout rare = card(in);
-            option(rare, Sign.PENCIL, "New passwords", MakerPage.length(app) + " long", go(), () -> app.go(new MakerPage(app)));
-            choice(rare, Sign.COPY, "Clear what was copied", "clear", 30, new int[] {15, 30, 60}, new String[] {"15 s", "30 s", "60 s"});
-            option(rare, Sign.UP, "Save a backup", null, go(), this::backup);
-        }
-
-        TextView version = Look.text(app, "Stash " + version(), 13.5f, false, Look.FAINT);
-        version.setGravity(Gravity.CENTER);
-        Look.margins(Look.add(in, version, -1, 0), 0, 8, 0, 0);
+        option(card(in), Sign.INFO, "About", Renew.found(app) != null ? "New version" : version(app), go(), () -> app.go(new AboutPage(app)));
     }
 
-    /** A copy of the sealed file, wherever the phone can put one. It opens with the master password it has now. */
-    private void backup() {
-        app.newFile("Stash backup " + java.time.LocalDate.now() + ".vault", to -> InStep.work.execute(() -> {
-            String said;
-            try (java.io.OutputStream out = app.getContentResolver().openOutputStream(to, "wt")) {
-                if (out == null) throw new java.io.IOException();
-                out.write(Core.backup());
-                said = "Saved. It opens with your master password.";
-            } catch (java.io.IOException | SecurityException e) {
-                said = "It couldn't be saved there.";
-            } catch (IllegalStateException e) {
-                said = e.getMessage();
-            }
-            String what = said;
-            app.main.post(() -> app.say(what));
-        }));
-    }
-
-    private String version() {
+    static String version(MainActivity app) {
         try {
             return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
         } catch (android.content.pm.PackageManager.NameNotFoundException never) {
@@ -129,27 +55,135 @@ final class SettingsPage extends Page {
         }
     }
 
-    /** Goes round what there is to choose from with every press. */
-    private void choice(LinearLayout card, String sign, String name, String kept, int usual, int[] values, String[] names) {
-        int now = Look.settings(app).getInt(kept, usual), at = 0;
-        for (int i = 0; i < values.length; i++) if (values[i] == now) at = i;
-        int next = (at + 1) % values.length;
-        ImageView both = Look.sign(app, "M8 9.6 L12 5.4 L16 9.6 M8 14.4 L12 18.6 L16 14.4", 17, Look.QUIET);
-        TextView[] shown = {null};
-        LinearLayout line = option(card, sign, name, names[at], both, () -> {
-            Look.settings(app).edit().putInt(kept, values[next]).apply();
+    /** How it's locked, and how good the passwords are. */
+    static final class SecurityPage extends Page {
+        SecurityPage(MainActivity app) {
+            super(app);
             again();
-        });
-        line.setContentDescription(name + ", " + names[at]);
+        }
+
+        @Override void again() {
+            removeAllViews();
+            LinearLayout all = whole();
+            head(all, "Security");
+            LinearLayout in = scroll(all);
+            hero(in, Look.tile(app, Sign.LOCK, 26, 14, Look.TEXT), "Encrypted", "Only on this phone", "Lock now");
+            LinearLayout tiles = CheckPage.tiles(app, Core.ask("checkup"), () -> app.go(new CheckPage(app)));
+            Look.margins(Look.add(in, tiles, -1, 0), 0, 0, 0, 12);
+
+            LinearLayout first = card(in);
+            if (Finger.possible(app)) toggle(first, Sign.FINGER, "Unlock with a finger", Finger.on(app), on -> {
+                if (!on) Finger.off(app);
+                else Finger.turnOn(app, why -> {
+                    app.say(why);
+                    again();
+                });
+            });
+            choice(first, Sign.TIMER, "Lock", "lock", 0, new int[] {0, 60, 300}, new String[] {"When I leave", "After 1 minute", "After 5 minutes"});
+            option(first, Sign.KEY, "Master password", "Change", go(), () -> app.go(new MasterPage(app)));
+            LinearLayout second = card(in);
+            choice(second, Sign.COPY, "Clear what was copied", "clear", 30, new int[] {15, 30, 60}, new String[] {"15 s", "30 s", "60 s"});
+            option(second, Sign.AGAIN, "New passwords", MakerPage.length(app) + " long", go(), () -> app.go(new MakerPage(app)));
+        }
     }
 
-    /** What to press in Brave, which has a setting of its own for this. */
-    static final class BrowserPage extends Page {
-        BrowserPage(MainActivity app) {
+    /** What comes in, what's put away and what was removed. */
+    static final class BackupPage extends Page {
+        BackupPage(MainActivity app) {
             super(app);
+            again();
+        }
+
+        @Override void again() {
+            removeAllViews();
             LinearLayout all = whole();
-            head(all, "In Brave and Chrome");
+            head(all, "Backup");
             LinearLayout in = scroll(all);
+            LinearLayout first = card(in);
+            option(first, Sign.DOWN, "Bring passwords in", null, go(), () -> app.go(new BringPage(app)));
+            option(first, Sign.UP, "Save a backup", null, go(), this::save);
+            int bin = Core.<JSONObject>ask("counts").optInt("bin");
+            option(card(in), Sign.BIN, "Recently removed", bin == 0 ? "None" : "" + bin, bin == 0 ? null : go(), bin == 0 ? null : () -> app.go(new BinPage(app)));
+        }
+
+        /** A copy of the sealed file, wherever the phone can put one. It opens with the master password it has now. */
+        private void save() {
+            app.newFile("Stash backup " + java.time.LocalDate.now() + ".vault", to -> InStep.work.execute(() -> {
+                String said;
+                try (java.io.OutputStream out = app.getContentResolver().openOutputStream(to, "wt")) {
+                    if (out == null) throw new java.io.IOException();
+                    out.write(Core.backup());
+                    said = "Saved. It opens with your master password.";
+                } catch (java.io.IOException | SecurityException e) {
+                    said = "It couldn't be saved there.";
+                } catch (IllegalStateException e) {
+                    said = e.getMessage();
+                }
+                String what = said;
+                app.main.post(() -> app.say(what));
+            }));
+        }
+    }
+
+    /** Which one this is, and new ones. */
+    static final class AboutPage extends Page {
+        AboutPage(MainActivity app) {
+            super(app);
+            again();
+        }
+
+        @Override void again() {
+            removeAllViews();
+            LinearLayout all = whole();
+            head(all, "About");
+            LinearLayout in = scroll(all);
+            LinearLayout top = card(in);
+            top.setGravity(Gravity.CENTER_HORIZONTAL);
+            Look.margins(Look.add(top, new Look.Chest(app), 78, 73), 0, 32, 0, 0);
+            Look.margins(Look.add(top, Look.text(app, "Stash", 22, true, Look.TEXT), 0, 0), 0, 18, 0, 0);
+            Look.margins(Look.add(top, Look.text(app, "Version " + version(app), 14.5f, false, Look.QUIET), 0, 0), 0, 7, 0, 28);
+            LinearLayout card = card(in);
+            String found = Renew.found(app);
+            if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.busy() ? "One moment" : "Update", Renew.busy() ? null : go(), Renew.busy() ? null : () -> Renew.now(app));
+            toggle(card, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
+                Renew.turn(app, on, () -> app.say(Renew.how(app)));
+                soon(this::again);
+            });
+            option(card, Sign.OUT, "GitHub page", null, go(), () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/matisseduffield/stash/tree/main/android"))));
+        }
+    }
+
+    /** Filling in, and what to press in Brave and Chrome, which have a setting of their own for it. */
+    static final class FillPage extends Page {
+        private final AutofillManager fill;
+
+        FillPage(MainActivity app, AutofillManager fill) {
+            super(app);
+            this.fill = fill;
+            again();
+        }
+
+        /** Whether it's Stash that Android asks. */
+        static boolean on(AutofillManager fill, MainActivity app) {
+            android.content.ComponentName asked = fill.getAutofillServiceComponentName();
+            return fill.hasEnabledAutofillServices() || asked != null && asked.getPackageName().equals(app.getPackageName());
+        }
+
+        @Override void again() {
+            removeAllViews();
+            LinearLayout all = whole();
+            head(all, "Fill in passwords");
+            LinearLayout in = scroll(all);
+            boolean fills = on(fill, app);
+            toggle(card(in), Sign.FILL, "In apps", fills, on -> {
+                if (on) app.visit(new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:" + app.getPackageName())));
+                else {
+                    fill.disableAutofillServices();
+                    app.say("Stash won't fill anything in now.");
+                }
+            });
+            if (!fills) return;
+            caption(in, "In Brave and Chrome");
             LinearLayout card = card(in);
             String[] steps = {"Open Brave's settings", "Press \"Autofill services\"", "Choose \"another service\"", "Start Brave again"};
             for (int i = 0; i < steps.length; i++) {
@@ -165,7 +199,7 @@ final class SettingsPage extends Page {
             }
             for (String[] one : new String[][] {{"Brave", "com.brave.browser"}, {"Chrome", "com.android.chrome"}}) {
                 Intent open = app.getPackageManager().getLaunchIntentForPackage(one[1]);
-                if (open != null) Look.margins(Look.add(in, Look.button(app, "Open " + one[0], in.getChildCount() == 1, () -> app.visit(open)), -1, 52), 0, 0, 0, 10);
+                if (open != null) Look.margins(Look.add(in, Look.button(app, "Open " + one[0], false, () -> app.visit(open)), -1, 52), 0, 0, 0, 10);
             }
         }
     }

@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
 
     /** Only the pages that show a new version. On the others something may be half typed. */
     private void renewed() {
-        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof ListPage || page instanceof SettingsPage) page.again();
+        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof ListPage || page instanceof SettingsPage || page instanceof SettingsPage.AboutPage) page.again();
     }
 
     void only(Page page) {
@@ -234,6 +234,8 @@ public class MainActivity extends Activity {
         here = true;
         Renew.front = this;
         Renew.changed = this::renewed;
+        // Android was just asked about it, perhaps.
+        if (Core.open() && !pages.isEmpty() && pages.get(pages.size() - 1) instanceof SettingsPage.FillPage page) page.again();
         if (back && !pages.isEmpty() && pages.get(0) instanceof Door door) door.finger();
         back = false;
     }

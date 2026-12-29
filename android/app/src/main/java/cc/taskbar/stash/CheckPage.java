@@ -22,6 +22,27 @@ final class CheckPage extends Page {
         return out;
     }
 
+    /** Three in a row: how many of each there are, or a tick. */
+    static LinearLayout tiles(MainActivity app, JSONObject found, Runnable action) {
+        int[] many = {many(found.optJSONArray("reused")), found.optJSONArray("short").length(), found.optJSONArray("easy").length()};
+        String[] names = {"Reused", "Short", "Easy to guess"}, none = {"None reused", "None short", "None easy"};
+        LinearLayout tiles = Look.row(app);
+        for (int i = 0; i < 3; i++) {
+            LinearLayout tile = Look.column(app);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackground(Look.round(Look.CARD, 16));
+            if (many[i] == 0) Look.add(tile, Look.sign(app, Sign.CHECK, 26, Look.GREEN), 28, 28);
+            else Look.add(tile, Look.text(app, "" + many[i], 24, true, Look.AMBER), 0, 28);
+            Look.margins(Look.add(tile, Look.text(app, many[i] == 0 ? none[i] : names[i], 12.5f, false, Look.QUIET), 0, 0), 0, 6, 0, 0);
+            tile.setContentDescription(names[i] + ": " + many[i]);
+            if (action != null) Look.press(tile, 16, action);
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, Look.dp(98), 1);
+            at.leftMargin = i == 0 ? 0 : Look.dp(10);
+            tiles.addView(tile, at);
+        }
+        return tiles;
+    }
+
     @Override void again() {
         JSONObject found = Core.ask("checkup");
         removeAllViews();
@@ -29,27 +50,12 @@ final class CheckPage extends Page {
         head(all, "Check-up");
         LinearLayout in = scroll(all);
         JSONArray reused = found.optJSONArray("reused"), few = found.optJSONArray("short"), easy = found.optJSONArray("easy");
-        int[] many = {many(reused), few.length(), easy.length()};
-        String[] names = {"Reused", "Short", "Easy to guess"}, signs = {Sign.COPY, Sign.KEY, Sign.SEARCH};
-        LinearLayout tiles = Look.row(app);
-        for (int i = 0; i < 3; i++) {
-            boolean good = many[i] == 0;
-            LinearLayout tile = Look.column(app);
-            tile.setGravity(Gravity.CENTER);
-            tile.setBackground(good ? Look.slope(0xFF2F8F4E, 0xFF1B3D29, 18) : Look.slope(0xFF9A6420, 0xFF3A2C1B, 18));
-            Look.margins(Look.add(tile, Look.sign(app, good ? Sign.CHECK : signs[i], 22, good ? 0xFF8FF0B4 : 0xFFFFD58A), 26, 26), 0, 0, 0, 8);
-            Look.add(tile, Look.text(app, good ? "None" : "" + many[i], good ? 20 : 26, true, Look.TEXT), 0, 0);
-            Look.margins(Look.add(tile, Look.text(app, names[i], 12.5f, false, 0xFFD5D8DA), 0, 0), 0, 6, 0, 0);
-            tile.setContentDescription(names[i] + ": " + many[i]);
-            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, Look.dp(126), 1);
-            at.leftMargin = i == 0 ? 0 : Look.dp(10);
-            tiles.addView(tile, at);
-        }
+        LinearLayout tiles = tiles(app, found, null);
         Look.margins(Look.add(in, tiles, -1, 0), 0, 0, 0, 18);
         for (int i = 0; i < reused.length(); i++) list(in, i == 0 ? "The same password" : null, reused.optJSONArray(i));
         if (few.length() > 0) list(in, "Short", few);
         if (easy.length() > 0) list(in, "Easy to guess", easy);
-        if (many[0] + many[1] + many[2] > 0) return;
+        if (many(found) > 0) return;
         LinearLayout middle = Look.column(app);
         middle.setGravity(Gravity.CENTER_HORIZONTAL);
         Look.margins(Look.add(middle, Look.text(app, "All good", 19, true, Look.TEXT), 0, 0), 0, 26, 0, 22);
