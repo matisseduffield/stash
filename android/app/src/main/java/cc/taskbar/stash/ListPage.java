@@ -1,0 +1,564 @@
+package cc.taskbar.stash;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * The main page, with two tabs: codes to copy on coloured cards, and a tile for every login. Usernames and passwords are
+ * never on it, only inside.
+ */
+final class ListPage extends Page {
+    private final EditText search;
+    private final ListView list;
+    private final LinearLayout empty;
+    private final TextView title;
+    private final LinearLayout top, looking;
+    private final Tab codes, logins;
+    private final ImageView plus;
+    private final LinearLayout strip;
+    /** The tab that's open, and how far down each one was. */
+    private boolean onLogins;
+    private final int[] first = new int[2], down = new int[2];
+    private float startX, startY;
+    private boolean swiping;
+    /** What's on the page from top to bottom: a line of cards or a line of tiles. */
+    private final List<Object> lines = new ArrayList<>();
+    private record Cards(List<Item> items) {}
+    private record Tiles(List<Item> items, int across) {}
+    private record Item(JSONObject row, String name) {
+        String key() { return row.optString("key"); }
+        Integer icon() { return row.isNull("icon") ? null : row.optInt("icon"); }
+    }
+    private String copied;
+    private float copiedMuch;
+    private long second = -1;
+    private int tilesAcross = 3, cardsAcross = 1;
+    private final Runnable tick = this::tick;
+
+    private final BaseAdapter adapter = new BaseAdapter() {
+        @Override public int getCount() { return lines.size(); }
+        @Override public Object getItem(int at) { return lines.get(at); }
+        @Override public long getItemId(int at) { return at; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int at) { return lines.get(at) instanceof Cards ? 0 : 1; }
+        @Override public boolean isEnabled(int at) { return false; }
+        @Override public View getView(int at, View old, ViewGroup in) {
+            Object line = lines.get(at);
+            LinearLayout out = old instanceof LinearLayout row ? row : Look.row(app);
+            if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, 88, () -> new Card(app));
+            else if (line instanceof Tiles tiles) fill(out, tiles.items, tilesAcross, 10, 114, () -> new Tile(app));
+            return out;
+        }
+    };
+
+    private interface Makes { Box make(); }
+
+    private void fill(LinearLayout line, List<Item> items, int across, float gap, float high, Makes makes) {
+        // The gap is below each one, so in the middle they'd be cut off at the top.
+        line.setGravity(Gravity.TOP);
+        while (line.getChildCount() < across) {
+            Box box = makes.make();
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, Look.dp(high), 1);
+            at.setMargins(line.getChildCount() == 0 ? 0 : Look.dp(gap), 0, 0, Look.dp(gap));
+            line.addView(box, at);
+        }
+        for (int i = 0; i < across; i++) {
+            Box box = (Box) line.getChildAt(i);
+            box.setVisibility(i < items.size() ? VISIBLE : INVISIBLE);
+            if (i < items.size()) box.show(items.get(i));
+        }
+    }
+
+    ListPage(MainActivity app) {
+        super(app);
+        LinearLayout all = whole();
+        onLogins = Look.settings(app).getBoolean("logins", false);
+        FrameLayout bar = new FrameLayout(app);
+        top = Look.row(app);
+        Look.pad(top, 22, 0, 8, 0);
+        title = Look.text(app, "", 27, true, Look.TEXT);
+        Look.fill(top, title);
+        Look.add(top, Look.button(app, Sign.SEARCH, 24, 0xFFB4B8BC, "Look for something", () -> look(true)), 48, 48);
+        Look.add(top, Look.button(app, Sign.GEAR, 24, 0xFFB4B8BC, "Settings", () -> app.go(new SettingsPage(app))), 48, 48);
+        bar.addView(top, new FrameLayout.LayoutParams(-1, -1));
+        looking = Look.row(app);
+        Look.pad(looking, 14, 0, 14, 0);
+        LinearLayout box = Look.row(app);
+        box.setBackground(Look.round(Look.TILE, 15));
+        Look.pad(box, 15, 0, 3, 0);
+        Look.margins(Look.add(box, Look.sign(app, Sign.SEARCH, 21, Look.QUIET), 21, 21), 0, 0, 12, 0);
+        search = Look.field(app, "Search", false);
+        search.setTextSize(17);
+        search.setImeOptions(search.getImeOptions() & ~android.view.inputmethod.EditorInfo.IME_MASK_ACTION | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        Look.fill(box, search);
+        Look.add(box, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 21, Look.QUIET, "Close", () -> look(false)), 44, 44);
+        box.setOnClickListener(v -> app.showKeys(search));
+        looking.addView(box, new LinearLayout.LayoutParams(0, Look.dp(48), 1));
+        looking.setVisibility(GONE);
+        bar.addView(looking, new FrameLayout.LayoutParams(-1, -1));
+        Look.add(all, bar, -1, 66);
+
+        strip = Look.column(app);
+        Look.pad(strip, 14, 4, 14, 6);
+        Look.add(all, strip, -1, 0);
+        FrameLayout middle = new FrameLayout(app);
+        list = new ListView(app);
+        list.setDivider(null);
+        list.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        list.setVerticalScrollBarEnabled(false);
+        list.setClipToPadding(false);
+        Look.pad(list, 14, 4, 14, 100);
+        list.setAdapter(adapter);
+        middle.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        empty = Look.column(app);
+        empty.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams place = Look.at(-1, 0, Gravity.TOP);
+        Look.margins(place, 28, 84, 28, 0);
+        middle.addView(empty, place);
+
+        LinearLayout foot = Look.row(app);
+        Look.pad(foot, 14, 26, 14, 14);
+        GradientDrawable fade = new GradientDrawable();
+        fade.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+        // All of it is covered from where the tabs begin.
+        fade.setColors(new int[] {0x0016181A, Look.BACK, Look.BACK}, new float[] {0, 26 / 98f, 1});
+        foot.setBackground(fade);
+        LinearLayout tabs = Look.row(app);
+        tabs.setBackground(Look.round(Look.CARD, 18));
+        Look.pad(tabs, 5, 5, 5, 5);
+        codes = new Tab(app, "Codes", Sign.CLOCK, Look.ORANGE, () -> turn(false));
+        logins = new Tab(app, "Passwords", Sign.KEY, 0xFF5B97F5, () -> turn(true));
+        tabs.addView(codes, new LinearLayout.LayoutParams(0, -1, 1));
+        tabs.addView(logins, new LinearLayout.LayoutParams(0, -1, 1.12f));
+        foot.addView(tabs, new LinearLayout.LayoutParams(0, Look.dp(58), 1));
+        plus = Look.button(app, Sign.PLUS, 26, 0xFFFFFFFF, "New", this::add);
+        plus.setBackground(Look.round(Look.BLUE, 18));
+        Look.margins(Look.add(foot, plus, 58, 58), 10, 0, 0, 0);
+        middle.addView(foot, Look.at(-1, 0, Gravity.BOTTOM));
+        Look.fill(all, middle);
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable now) {
+                again();
+                list.setSelection(0);
+            }
+        });
+        codes.set(!onLogins, false);
+        logins.set(onLogins, false);
+        again();
+    }
+
+    /** The search takes the place of the title, and gives it back. */
+    private void look(boolean on) {
+        if (on == (looking.getVisibility() == VISIBLE)) return;
+        View come = on ? looking : top, go = on ? top : looking;
+        come.setVisibility(VISIBLE);
+        come.setAlpha(0);
+        come.animate().alpha(1).setDuration(Look.QUICK);
+        go.animate().alpha(0).setDuration(Look.QUICK).withEndAction(() -> go.setVisibility(GONE));
+        if (on) app.showKeys(search);
+        else {
+            search.setText("");
+            app.hideKeys();
+        }
+    }
+
+    private void add() {
+        String name = search.getText().toString();
+        app.go(onLogins ? new EditPage(app, null, name) : new ScanPage(app, null));
+    }
+
+    /** Opens the other tab, where it was left. */
+    private void turn(boolean to) {
+        if (to == onLogins) {
+            list.smoothScrollToPosition(0);
+            return;
+        }
+        int was = onLogins ? 1 : 0, now = to ? 1 : 0;
+        first[was] = list.getFirstVisiblePosition();
+        down[was] = list.getChildCount() == 0 ? 0 : list.getChildAt(0).getTop() - list.getPaddingTop();
+        onLogins = to;
+        Look.settings(app).edit().putBoolean("logins", to).apply();
+        codes.set(!to, true);
+        logins.set(to, true);
+        again();
+        list.setSelectionFromTop(first[now], down[now]);
+        for (View one : new View[] {list, empty, title}) {
+            one.animate().cancel();
+            one.setAlpha(0);
+            if (one != title) {
+                one.setScaleX(.97f);
+                one.setScaleY(.97f);
+            }
+            one.animate().alpha(1).scaleX(1).scaleY(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
+        }
+    }
+
+    /** A swipe to the side opens the other tab too. */
+    @Override public boolean onInterceptTouchEvent(MotionEvent touch) {
+        switch (touch.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN -> {
+                startX = touch.getX();
+                startY = touch.getY();
+                swiping = false;
+            }
+            case MotionEvent.ACTION_MOVE -> {
+                float side = Math.abs(touch.getX() - startX);
+                swiping = side > Look.dp(24) && side > 2 * Math.abs(touch.getY() - startY);
+            }
+            default -> {}
+        }
+        return swiping;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent touch) {
+        if (!swiping) return super.onTouchEvent(touch);
+        float side = touch.getX() - startX;
+        if (touch.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(side) > Look.dp(48) && side < 0 != onLogins) turn(side < 0);
+        return true;
+    }
+
+    @Override void again() {
+        if (list == null) return;
+        title.setText(onLogins ? "Passwords" : "Codes");
+        plus.setContentDescription(onLogins ? "New password" : "New code");
+        JSONArray[] found = {new JSONArray()};
+        app.tried(() -> found[0] = rows(onLogins));
+        lines.clear();
+        split(named(found[0]), onLogins ? tilesAcross : cardsAcross, !onLogins);
+        adapter.notifyDataSetChanged();
+        empty.removeAllViews();
+        renewed();
+        list.setVisibility(lines.isEmpty() ? GONE : VISIBLE);
+        if (lines.isEmpty()) nothing();
+    }
+
+    /** The question whether Stash may renew itself, once, and later the new version if it waits for a press. */
+    private void renewed() {
+        strip.removeAllViews();
+        String found = Renew.found(app);
+        boolean first = !Renew.asked(app) && !lines.isEmpty();
+        strip.setVisibility((first || found != null && !(Renew.ready(app) && Renew.alone(app))) && search.length() == 0 ? VISIBLE : GONE);
+        if (strip.getVisibility() == GONE) return;
+        LinearLayout card = Look.row(app);
+        card.setBackground(Look.round(Look.CARD, 18));
+        Look.pad(card, 14, 0, first ? 4 : 14, 0);
+        ImageView mark = Look.sign(app, Sign.AGAIN, 21, 0xFFFFFFFF);
+        mark.setBackground(Look.round(Look.BLUE, 11));
+        Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
+        LinearLayout words = Look.column(app);
+        Look.add(words, Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT), 0, 0);
+        Look.margins(Look.add(words, Look.text(app, first ? "Asks GitHub once a day" : Renew.busy() ? "One moment" : Renew.ready(app) ? "Ready to go in" : "A new version is out", 13, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
+        Look.fill(card, words);
+        TextView yes = Look.button(app, first ? "Turn on" : "Update", true, () -> {
+            if (first) Renew.turn(app, true, () -> app.say(Renew.how(app))); else Renew.now(app);
+            again();
+        });
+        yes.setTextSize(14.5f);
+        Look.pad(yes, 15, 0, 15, 0);
+        yes.setAlpha(Renew.busy() ? .5f : 1);
+        Look.add(card, yes, 0, 38);
+        if (first) Look.add(card, Look.button(app, "M7 7 L17 17 M17 7 L7 17", 19, Look.QUIET, "Not now", () -> {
+            Renew.turn(app, false, null);
+            again();
+        }), 42, 48);
+        Look.add(strip, card, -1, 70);
+    }
+
+    private JSONArray rows(boolean logins) { return Core.rows(search.getText().toString(), logins ? "passwords" : "codes"); }
+
+    private void split(List<Item> items, int across, boolean cards) {
+        for (int i = 0; i < items.size(); i += across) {
+            List<Item> some = items.subList(i, Math.min(items.size(), i + across));
+            lines.add(cards ? new Cards(some) : new Tiles(some, across));
+        }
+    }
+
+    /** Two with the same name get a number, as whose they are is only told inside. */
+    private static List<Item> named(JSONArray rows) {
+        Map<String, Integer> many = new HashMap<>(), so = new HashMap<>();
+        for (int i = 0; i < rows.length(); i++) many.merge(rows.optJSONObject(i).optString("name"), 1, Integer::sum);
+        List<Item> out = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) {
+            String name = rows.optJSONObject(i).optString("name");
+            int at = so.merge(name, 1, Integer::sum);
+            out.add(new Item(rows.optJSONObject(i), many.get(name) > 1 ? name + " " + at : name));
+        }
+        return out;
+    }
+
+    /** An empty page has something to press. */
+    private void nothing() {
+        String name = search.getText().toString().trim();
+        boolean looked = !name.isEmpty();
+        int[] other = {0};
+        app.tried(() -> other[0] = rows(!onLogins).length());
+        ImageView mark = Look.sign(app, looked ? Sign.SEARCH : onLogins ? Sign.KEY : Sign.CLOCK, 38, 0xFFFFFFFF);
+        mark.setBackground(Look.round(looked ? Look.GREY : onLogins ? Look.BLUE : Look.ORANGE, 22));
+        Look.margins(Look.add(empty, mark, 80, 80), 0, 0, 0, 20);
+        Look.margins(Look.add(empty, Look.text(app, looked ? "Not in here" : onLogins ? "No passwords yet" : "No codes yet", 19, true, Look.TEXT), 0, 0), 0, 0, 0, 22);
+        if (looked && other[0] > 0) offer(onLogins ? "Look in Codes" : "Look in Passwords", true, () -> turn(!onLogins));
+        else if (onLogins) offer(looked ? "Add \"" + name + "\"" : "Add a password", true, () -> app.go(new EditPage(app, null, name)));
+        else offer("Scan a code", true, () -> app.go(new ScanPage(app, null)));
+        if (!looked && other[0] == 0) offer("Link my PC", false, () -> app.go(new PcPage(app, null)));
+    }
+
+    private void offer(String words, boolean main, Runnable action) { Look.margins(Look.add(empty, Look.button(app, words, main, action), -1, 52), 0, 0, 0, 10); }
+
+    private void open(Item item) { app.go(new EntryPage(app, item.key())); }
+
+    private void copy(Item item) {
+        app.tried(() -> {
+            Clip.copy(app, item.row.optString("code"));
+            // This one is used up with that.
+            if (item.row.optLong("period") == 0) Core.ask("next", "key", item.key());
+            Core.ask("used", "key", item.key());
+            // It has no tile to open it with.
+            if (!item.row.optBoolean("login")) app.say("Hold it to open it.");
+            copied = item.key();
+            ValueAnimator shown = ValueAnimator.ofFloat(0, 1, 1, 1, 1, 0).setDuration(1500);
+            shown.addUpdateListener(a -> {
+                copiedMuch = (float) a.getAnimatedValue();
+                touch();
+            });
+            shown.start();
+        });
+    }
+
+    /** Draws the codes that can be seen again. */
+    private void touch() {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            if (list.getChildAt(i) instanceof LinearLayout line && line.getChildCount() > 0 && line.getChildAt(0) instanceof Card) for (int j = 0; j < line.getChildCount(); j++) line.getChildAt(j).invalidate();
+        }
+    }
+
+    private void tick() {
+        if (!Core.open()) return;
+        long now = Core.now() / 1000;
+        if (now != second) {
+            boolean turned = false;
+            for (Object line : lines) if (line instanceof Cards cards) for (Item item : cards.items) {
+                long period = item.row.optLong("period");
+                turned |= period > 0 && now / period != second / period;
+            }
+            second = now;
+            // Only the numbers change, and nothing moves under a finger.
+            if (turned) app.tried(() -> {
+                JSONArray fresh = Core.rows(search.getText().toString(), "codes");
+                Map<String, String> codes = new HashMap<>();
+                for (int i = 0; i < fresh.length(); i++) codes.put(fresh.optJSONObject(i).optString("key"), fresh.optJSONObject(i).optString("code"));
+                for (Object line : lines) if (line instanceof Cards cards) for (Item item : cards.items) {
+                    try {
+                        if (codes.containsKey(item.key())) item.row.put("code", codes.get(item.key()));
+                    } catch (JSONException never) {
+                        throw new IllegalStateException(never);
+                    }
+                }
+            });
+        }
+        if (isShown()) touch();
+        postDelayed(tick, 100);
+    }
+
+    @Override protected void onSizeChanged(int width, int height, int before, int was) {
+        super.onSizeChanged(width, height, before, was);
+        // A tablet or a phone on its side has room for more.
+        float room = width / Look.density;
+        int tiles = Math.max(3, Math.round(room / 137)), cards = Math.max(1, Math.round(room / 410));
+        if (tiles == tilesAcross && cards == cardsAcross) return;
+        tilesAcross = tiles;
+        cardsAcross = cards;
+        post(() -> {
+            // Lines made for another width can't be used again.
+            list.setAdapter(adapter);
+            if (Core.open()) again();
+        });
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        removeCallbacks(tick);
+        post(tick);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        removeCallbacks(tick);
+        super.onDetachedFromWindow();
+    }
+
+    @Override boolean back() {
+        if (looking.getVisibility() != VISIBLE) return false;
+        look(false);
+        return true;
+    }
+
+    private abstract static class Box extends View {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final TextPaint letters = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        Item item;
+        Drawable logo;
+
+        Box(Context context) { super(context); }
+
+        abstract void show(Item item);
+
+        void name(Canvas canvas, float x, float y, float room, float size, boolean strong, int colour) {
+            letters.setTypeface(strong ? Look.bold : Look.medium);
+            letters.setTextSize(Look.sp(size));
+            letters.setColor(colour);
+            canvas.drawText(TextUtils.ellipsize(item.name, letters, room, TextUtils.TruncateAt.END).toString(), x, y, letters);
+        }
+    }
+
+    /** A code on the colour of whose it is. A press copies it, holding it opens the entry. */
+    private final class Card extends Box {
+        Card(Context context) {
+            super(context);
+            Look.press(this, 18, () -> copy(item));
+            setOnLongClickListener(v -> {
+                open(item);
+                return true;
+            });
+        }
+
+        @Override void show(Item now) {
+            item = now;
+            logo = Look.logo(now.icon(), now.name, 40);
+            setBackground(Look.slope(Look.tint(now.icon(), now.row.optString("name")), 0xFF25282B, 18));
+            setContentDescription("Copy the code for " + now.name);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (item == null) return;
+            float edge = Look.dp(20), left = Look.dp(78), much = item.key().equals(copied) ? copiedMuch : 0;
+            int size = Look.dp(40), top = (getHeight() - size) / 2;
+            logo.setBounds((int) edge, top, (int) edge + size, top + size);
+            logo.draw(canvas);
+            Look.ring(canvas, paint, getWidth() - Look.dp(33), getHeight() / 2f, Look.dp(11), item.row.optLong("period"), much);
+            float most = getWidth() - left - Look.dp(60);
+            if (much < 1) name(canvas, left, Look.dp(32), most, 14.5f, false, Look.mix(0xFFC3C7CA, 0x00C3C7CA, much));
+            if (much > 0) {
+                letters.setTypeface(Look.medium);
+                letters.setTextSize(Look.sp(14.5f));
+                letters.setColor(Look.mix(0x007FE0A2, 0xFF7FE0A2, much));
+                canvas.drawText("Copied", left, Look.dp(32), letters);
+            }
+            String code = Look.spaced(item.row.optString("code"));
+            letters.setTypeface(Look.bold);
+            letters.setTextSize(Look.sp(29));
+            letters.setColor(Look.TEXT);
+            letters.setLetterSpacing(.02f);
+            float wide = letters.measureText(code);
+            if (wide > most) letters.setTextSize(letters.getTextSize() * most / wide);
+            canvas.drawText(code, left, Look.dp(65), letters);
+            letters.setLetterSpacing(0);
+        }
+    }
+
+    /** A login: its logo and its name, to open. */
+    private final class Tile extends Box {
+        Tile(Context context) {
+            super(context);
+            setBackground(Look.round(Look.CARD, 17));
+            Look.press(this, 17, () -> open(item));
+        }
+
+        @Override void show(Item now) {
+            item = now;
+            logo = Look.logo(now.icon(), now.name, 42);
+            setContentDescription(now.name);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (item == null) return;
+            int size = Look.dp(42), left = (getWidth() - size) / 2, top = Look.dp(22);
+            logo.setBounds(left, top, left + size, top + size);
+            logo.draw(canvas);
+            letters.setTextAlign(Paint.Align.CENTER);
+            name(canvas, getWidth() / 2f, Look.dp(91), getWidth() - Look.dp(12), 13.5f, true, 0xFFD5D8DA);
+        }
+    }
+
+    /** One of the two at the foot. The highlight grows from its middle. */
+    private static final class Tab extends LinearLayout {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextView words;
+        private final ImageView mark;
+        private float much;
+        private ValueAnimator moving;
+
+        Tab(Context context, String name, String sign, int colour, Runnable action) {
+            super(context);
+            setGravity(Gravity.CENTER);
+            setWillNotDraw(false);
+            mark = Look.sign(context, sign, 20, colour);
+            Look.margins(Look.add(this, mark, 20, 20), 0, 0, 9, 0);
+            words = Look.text(context, name, 15, true, Look.QUIET);
+            Look.add(this, words, 0, 0);
+            words.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setContentDescription(name + " tab");
+            Look.press(this, 14, action);
+        }
+
+        /** With large letters on a small phone the words count more than the drawing. */
+        @Override protected void onMeasure(int width, int height) {
+            float room = MeasureSpec.getSize(width) - Look.dp(12), wide = words.getPaint().measureText(words.getText().toString());
+            mark.setVisibility(wide + Look.dp(29) > room ? GONE : VISIBLE);
+            words.setTextScaleX(Math.min(1, room / wide));
+            super.onMeasure(width, height);
+        }
+
+        void set(boolean on, boolean moves) {
+            setSelected(on);
+            if (moving != null) moving.cancel();
+            moving = ValueAnimator.ofFloat(much, on ? 1 : 0).setDuration(moves ? Look.SMOOTH : 0);
+            moving.setInterpolator(Look.EASE);
+            moving.addUpdateListener(a -> {
+                much = (float) a.getAnimatedValue();
+                words.setTextColor(Look.mix(Look.QUIET, Look.TEXT, much));
+                mark.setAlpha(.7f + .3f * much);
+                invalidate();
+            });
+            moving.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (much > 0) {
+                float x = getWidth() * (1 - much) * .16f, y = getHeight() * (1 - much) * .16f, round = Look.dp(14);
+                paint.setColor(Look.mix(0x003A3E42, 0xFF3A3E42, much));
+                canvas.drawRoundRect(x, y, getWidth() - x, getHeight() - y, round, round, paint);
+            }
+            super.onDraw(canvas);
+        }
+    }
+}

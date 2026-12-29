@@ -1,0 +1,8 @@
+target
+made
+test.p12
+test.txt
+pretend/build
+pretend/.gradle
+*.p12
+*.dpapi

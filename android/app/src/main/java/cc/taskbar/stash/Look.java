@@ -1,0 +1,416 @@
+package cc.taskbar.stash;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** The colours, letters and pieces every page is made of. */
+final class Look {
+    static final int BACK = 0xFF16181A, CARD = 0xFF202325, TILE = 0xFF2A2D30, LIT = 0xFF5A5E61, LINE = 0xFF2D3134, TEXT = 0xFFF3F4F5, QUIET = 0xFF9CA1A6, FAINT = 0xFF7F858A,
+        BLUE = 0xFF3F82EE, AMBER = 0xFFFFC75C, GREEN = 0xFF34C16B, RED = 0xFFFF8A80, ORANGE = 0xFFF59A22, PURPLE = 0xFF8B7BFF, PINK = 0xFFEB5A8D, GREY = 0xFF6B7280, TEAL = 0xFF12A5B5;
+    static final int QUICK = 140, SMOOTH = 220;
+    static final PathInterpolator EASE = new PathInterpolator(.2f, .8f, .2f, 1);
+    static Typeface medium, bold;
+    static float density = 1;
+
+    static void ready(Context context) {
+        density = context.getResources().getDisplayMetrics().density;
+        if (medium != null) return;
+        medium = Typeface.createFromAsset(context.getAssets(), "Inter-Medium.otf");
+        bold = Typeface.createFromAsset(context.getAssets(), "Inter-SemiBold.otf");
+    }
+
+    static int dp(float n) { return Math.round(n * density); }
+
+    static boolean moves(Context context) { return ValueAnimator.areAnimatorsEnabled(); }
+
+    static SharedPreferences settings(Context context) { return context.getSharedPreferences("settings", Context.MODE_PRIVATE); }
+
+    static TextView text(Context context, String what, float size, boolean strong, int colour) {
+        TextView out = new TextView(context);
+        out.setText(what);
+        dress(out, size, strong, colour);
+        out.setSingleLine();
+        out.setEllipsize(TextUtils.TruncateAt.END);
+        return out;
+    }
+
+    static TextView words(Context context, String what, float size, int colour) {
+        TextView out = text(context, what, size, false, colour);
+        out.setSingleLine(false);
+        out.setEllipsize(null);
+        out.setLineSpacing(0, 1.18f);
+        return out;
+    }
+
+    private static void dress(TextView view, float size, boolean strong, int colour) {
+        view.setTypeface(strong ? bold : medium);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setTextColor(colour);
+        view.setIncludeFontPadding(false);
+    }
+
+    /** Somewhere to type. The keyboard is asked not to learn from it, which most keyboards keep to. */
+    static EditText field(Context context, String hint, boolean secret) {
+        EditText out = new EditText(context);
+        dress(out, 16, false, TEXT);
+        out.setHint(hint);
+        out.setHintTextColor(FAINT);
+        out.setBackground(null);
+        out.setPadding(0, 0, 0, 0);
+        out.setSingleLine();
+        out.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_DONE);
+        out.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
+        out.setTypeface(medium);
+        out.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        // Nothing of it goes to the state Android keeps when it closes an app.
+        out.setSaveEnabled(false);
+        return out;
+    }
+
+    static GradientDrawable round(int colour, float radius) {
+        GradientDrawable out = new GradientDrawable();
+        out.setColor(colour);
+        out.setCornerRadius(dp(radius));
+        return out;
+    }
+
+    static GradientDrawable slope(int from, int to, float radius) {
+        GradientDrawable out = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {from, to});
+        out.setCornerRadius(dp(radius));
+        return out;
+    }
+
+    static ImageView sign(Context context, String what, float size, int colour) {
+        ImageView out = new ImageView(context);
+        out.setScaleType(ImageView.ScaleType.CENTER);
+        out.setImageDrawable(new Sign(what, size, colour));
+        return out;
+    }
+
+    /** A drawing to press, with room around it for a finger. */
+    static ImageView button(Context context, String what, float size, int colour, String name, Runnable action) {
+        ImageView out = sign(context, what, size, colour);
+        out.setContentDescription(name);
+        press(out, 14, action);
+        return out;
+    }
+
+    static TextView button(Context context, String words, boolean main, Runnable action) {
+        TextView out = text(context, words, 16, true, main ? 0xFF16181A : TEXT);
+        out.setGravity(Gravity.CENTER);
+        out.setBackground(round(main ? 0xFFF3F4F5 : TILE, 14));
+        press(out, 14, action);
+        return out;
+    }
+
+    static void press(View view, float radius, Runnable action) {
+        view.setClickable(true);
+        view.setFocusable(true);
+        view.setForeground(new Grow(view, dp(radius)));
+        view.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            action.run();
+        });
+    }
+
+    static LinearLayout column(Context context) {
+        LinearLayout out = new LinearLayout(context);
+        out.setOrientation(LinearLayout.VERTICAL);
+        return out;
+    }
+
+    static LinearLayout row(Context context) {
+        LinearLayout out = new LinearLayout(context);
+        out.setGravity(Gravity.CENTER_VERTICAL);
+        return out;
+    }
+
+    static LinearLayout card(Context context) {
+        LinearLayout out = column(context);
+        out.setBackground(round(CARD, 16));
+        out.setClipToOutline(true);
+        return out;
+    }
+
+    /** Adds something `width` by `height` dp, where 0 is as large as it needs to be and -1 all there is. Returns its layout for the margins. */
+    static LinearLayout.LayoutParams add(LinearLayout to, View what, float width, float height) {
+        LinearLayout.LayoutParams out = new LinearLayout.LayoutParams(size(width), size(height));
+        to.addView(what, out);
+        return out;
+    }
+
+    /** Adds something that takes the room that's left. */
+    static void fill(LinearLayout to, View what) {
+        boolean down = to.getOrientation() == LinearLayout.VERTICAL;
+        to.addView(what, new LinearLayout.LayoutParams(down ? -1 : 0, down ? 0 : -2, 1));
+    }
+
+    static FrameLayout.LayoutParams at(float width, float height, int gravity) { return new FrameLayout.LayoutParams(size(width), size(height), gravity); }
+
+    static int size(float n) { return n == 0 ? ViewGroup.LayoutParams.WRAP_CONTENT : n < 0 ? ViewGroup.LayoutParams.MATCH_PARENT : dp(n); }
+
+    static void margins(ViewGroup.MarginLayoutParams of, float left, float top, float right, float bottom) { of.setMargins(dp(left), dp(top), dp(right), dp(bottom)); }
+
+    static void pad(View view, float left, float top, float right, float bottom) { view.setPadding(dp(left), dp(top), dp(right), dp(bottom)); }
+
+    static void rule(LinearLayout card, float left) {
+        View line = new View(card.getContext());
+        line.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, Math.max(1, dp(.7f)));
+        at.setMargins(dp(left), 0, dp(16), 0);
+        card.addView(line, at);
+    }
+
+    /** How long ago that was, in words. In unix seconds. */
+    static String ago(long when) {
+        if (Math.abs(Core.now() / 1000 - when) < 90) return "Just now";
+        return android.text.format.DateUtils.getRelativeTimeSpanString(when * 1000, Core.now(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+    }
+
+    static int mix(int from, int to, float much) {
+        float less = 1 - much;
+        return Color.argb((int) (Color.alpha(from) * less + Color.alpha(to) * much), (int) (Color.red(from) * less + Color.red(to) * much),
+            (int) (Color.green(from) * less + Color.green(to) * much), (int) (Color.blue(from) * less + Color.blue(to) * much));
+    }
+
+    static float sp(float n) { return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, n, android.content.res.Resources.getSystem().getDisplayMetrics()); }
+
+    /** Six numbers read better in two halves. */
+    static String spaced(String code) {
+        int half = code.length() / 2;
+        return code.length() < 6 || code.length() % 2 == 1 ? code : code.substring(0, half) + " " + code.substring(half);
+    }
+
+    /** How much time a code has left, as a ring that empties. It turns into a green tick when the code is copied. */
+    static void ring(Canvas canvas, Paint paint, float x, float y, float radius, long period, float copied) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        if (copied < 1 && period > 0) {
+            float left = 1 - Core.now() % (period * 1000) / (period * 1000f);
+            int alpha = Math.round(255 * (1 - copied));
+            paint.setStrokeWidth(radius * .34f);
+            paint.setColor(0xFFFFFFFF);
+            paint.setAlpha(alpha * 26 / 255);
+            canvas.drawCircle(x, y, radius, paint);
+            paint.setColor(left * period <= 5 ? RED : AMBER);
+            paint.setAlpha(alpha);
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, -90, 360 * left, false, paint);
+        }
+        if (copied > 0) {
+            // It grows from the middle.
+            float r = radius * copied;
+            paint.setStrokeWidth(radius * .28f);
+            paint.setColor(0xFF7FE0A2);
+            canvas.drawLine(x - r * .75f, y + r * .05f, x - r * .2f, y + r * .6f, paint);
+            canvas.drawLine(x - r * .2f, y + r * .6f, x + r * .8f, y - r * .55f, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    static final java.util.Map<Integer, Integer> TINTS = new java.util.HashMap<>();
+
+    /** The colour of a logo, calm enough to lie behind white letters. White and grey logos get a grey. */
+    static int tint(Integer icon, String name) {
+        if (icon == null) return new Logo(null, name, 1).colour;
+        return TINTS.computeIfAbsent(icon, one -> {
+            android.graphics.Bitmap picture = Core.picture(one);
+            if (picture == null) return 0xFF454A51;
+            double red = 0, green = 0, blue = 0, all = 0;
+            float[] hsv = new float[3];
+            int step = Math.max(1, picture.getWidth() / 26);
+            for (int y = 0; y < picture.getHeight(); y += step) for (int x = 0; x < picture.getWidth(); x += step) {
+                int colour = picture.getPixel(x, y);
+                Color.colorToHSV(colour, hsv);
+                double much = Color.alpha(colour) / 255.0 * hsv[1] * hsv[1] * hsv[2];
+                red += Color.red(colour) * much; green += Color.green(colour) * much; blue += Color.blue(colour) * much; all += much;
+            }
+            if (all < 12) return 0xFF454A51;
+            Color.RGBToHSV((int) (red / all), (int) (green / all), (int) (blue / all), hsv);
+            hsv[1] = Math.min(hsv[1], .68f);
+            // A dark logo needs a darker card to be seen on.
+            hsv[2] = Math.max(.24f, Math.min(.5f, hsv[2] * .58f - .06f));
+            return Color.HSVToColor(hsv);
+        });
+    }
+
+    /** A login's logo, or its first letter on a colour when it has none. */
+    static Drawable logo(Integer icon, String name, float size) { return new Logo(icon, name, dp(size)); }
+
+    static final class Logo extends Drawable {
+        private static final int[] COLOURS = {0xFF8A3D46, 0xFF3D5C8A, 0xFF3F7A56, 0xFF7A5A34, 0xFF5E4A8A, 0xFF2F7178};
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final android.graphics.Bitmap picture;
+        private final String letter;
+        private final int size, colour;
+
+        Logo(Integer icon, String name, int size) {
+            this.size = size;
+            picture = icon == null ? null : Core.picture(icon);
+            String start = name.trim();
+            letter = start.isEmpty() ? "?" : new String(Character.toChars(start.codePointAt(0))).toUpperCase(java.util.Locale.ROOT);
+            colour = COLOURS[Math.floorMod(start.toLowerCase(java.util.Locale.ROOT).hashCode(), COLOURS.length)];
+        }
+
+        @Override public void draw(Canvas canvas) {
+            RectF spot = new RectF(0, 0, size, size);
+            spot.offset(getBounds().exactCenterX() - size / 2f, getBounds().exactCenterY() - size / 2f);
+            if (picture != null) {
+                canvas.drawBitmap(picture, null, spot, paint);
+                return;
+            }
+            int before = paint.getAlpha();
+            paint.setColor(colour);
+            paint.setAlpha(before);
+            canvas.drawRoundRect(spot, size * .26f, size * .26f, paint);
+            paint.setColor(0xFFFFFFFF);
+            paint.setAlpha(before * 220 / 255);
+            paint.setTypeface(bold);
+            paint.setTextSize(size * .46f);
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(letter, spot.centerX(), spot.centerY() + size * .165f, paint);
+        }
+
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** What shows that something is pressed: it grows from the middle. */
+    static final class Grow extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final View view;
+        private final float radius;
+        private float much;
+        private ValueAnimator moving;
+
+        Grow(View view, float radius) {
+            this.view = view;
+            this.radius = radius;
+            paint.setColor(0xFFFFFFFF);
+        }
+
+        @Override protected boolean onStateChange(int[] state) {
+            boolean on = false;
+            for (int one : state) on |= one == android.R.attr.state_pressed || one == android.R.attr.state_focused && !view.isInTouchMode();
+            float to = on ? 1 : 0;
+            if (moving != null) moving.cancel();
+            moving = ValueAnimator.ofFloat(much, to).setDuration(QUICK);
+            moving.setInterpolator(EASE);
+            moving.addUpdateListener(a -> {
+                much = (float) a.getAnimatedValue();
+                invalidateSelf();
+            });
+            moving.start();
+            return true;
+        }
+
+        @Override public boolean isStateful() { return true; }
+
+        @Override public void draw(Canvas canvas) {
+            if (much == 0) return;
+            RectF spot = new RectF(getBounds());
+            float less = (1 - much) * .16f;
+            spot.inset(spot.width() * less, spot.height() * less);
+            paint.setAlpha(Math.round(much * 20));
+            canvas.drawRoundRect(spot, radius, radius, paint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter filter) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** The chest. `open` is how far its lid is up. */
+    static final class Chest extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path lid = new Path(), box = new Path();
+        float open;
+
+        Chest(Context context) {
+            super(context);
+            lid.moveTo(11, 29.5f); lid.lineTo(11, 25); lid.cubicTo(11, 18.4f, 16.4f, 13, 23, 13); lid.lineTo(41, 13); lid.cubicTo(47.6f, 13, 53, 18.4f, 53, 25); lid.lineTo(53, 29.5f);
+            lid.lineTo(39, 29.5f); lid.cubicTo(39, 20.2f, 25, 20.2f, 25, 29.5f); lid.close();
+            box.moveTo(11, 33.5f); box.lineTo(25, 33.5f); box.lineTo(25, 36.5f); box.cubicTo(25, 45.8f, 39, 45.8f, 39, 36.5f); box.lineTo(39, 33.5f); box.lineTo(53, 33.5f);
+            box.lineTo(53, 46.5f); box.cubicTo(53, 49, 51, 51, 48.5f, 51); box.lineTo(15.5f, 51); box.cubicTo(13, 51, 11, 49, 11, 46.5f); box.close();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float scale = getWidth() / 46f;
+            canvas.scale(scale, scale);
+            canvas.translate(-9, -9);
+            paint.setColor(0xFFF6F6F7);
+            canvas.drawPath(box, paint);
+            canvas.save();
+            canvas.translate(0, -5 * open);
+            canvas.drawPath(lid, paint);
+            canvas.restore();
+            paint.setColor(mix(0xFFFFC24B, GREEN, open));
+            canvas.drawRoundRect(28.2f, 26, 35.8f, 40, 3.8f, 3.8f, paint);
+        }
+    }
+
+    /** A switch, like the ones on the PC. */
+    static final class Toggle extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean on;
+        private float much;
+
+        Toggle(Context context, boolean on) {
+            super(context);
+            this.on = on;
+            much = on ? 1 : 0;
+        }
+
+        boolean on() { return on; }
+
+        void turn(boolean to) {
+            on = to;
+            ValueAnimator moving = ValueAnimator.ofFloat(much, to ? 1 : 0).setDuration(QUICK);
+            moving.setInterpolator(EASE);
+            moving.addUpdateListener(a -> {
+                much = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            moving.start();
+        }
+
+        @Override protected void onMeasure(int width, int height) { setMeasuredDimension(dp(46), dp(28)); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float high = getHeight(), half = high / 2;
+            paint.setColor(mix(0xFF45494D, BLUE, much));
+            canvas.drawRoundRect(0, 0, getWidth(), high, half, half, paint);
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawCircle(half + (getWidth() - high) * much, half, half - dp(3), paint);
+        }
+    }
+
+    private Look() {}
+}

@@ -90,5 +90,7 @@ A release, on the PC with the key:
 3. Sign it with the tool there, which writes `update.txt`, and upload that to the draft.
 4. Only then publish the draft as the latest release. Apps look at the latest one only, and one without `update.txt` tells nobody anything.
 
+Stash for Android has its own releases here, tagged `android-v…`. They must never be the latest one, or Stash for Windows finds no `update.txt`.
+
 `cargo test -p renew --features renew/trial` runs the whole of it with programs that take each other's place. With that feature
 `RENEW_FROM` and `RENEW_KEY` say whom to ask and which key counts; the real program doesn't have it.

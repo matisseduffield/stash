@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/banner.webp" alt="Stash: passwords and two-factor codes, one click away"></p>
 
-<p align="center"><a href="https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe"><img src="docs/download.webp" width="260" alt="Download for Windows"></a><br>
-<sub>One small program. No installer, no account. Online only to look for new versions, if you switch that on.</sub></p>
+<p align="center"><a href="https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe"><img src="docs/download.webp" width="260" alt="Download for Windows"></a> <a href="android/README.md"><img src="docs/android.webp" width="260" alt="Get it for Android"></a><br>
+<sub>On Windows: one small program. No installer, no account. Online only to look for new versions, if you switch that on.</sub></p>
 
 - **Fast.** Press Ctrl+Alt+2, type a few letters, press Enter: the password is copied. Enter again copies the code.
 - **Encrypted.** Your passwords stay in one file on your PC, locked with your master password.
@@ -18,7 +18,7 @@ Windows may warn the first time, because the program isn't signed: choose **More
 
 ## Build it yourself
 
-With Rust 1.95 or newer: `cargo build --release`. More in the [notes](docs/notes.md).
+With Rust 1.95 or newer: `cargo build --release`. More in the [notes](docs/notes.md). The one for Android is in [`android`](android/README.md).
 
 ## Licence
 
