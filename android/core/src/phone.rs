@@ -16,6 +16,9 @@ mod extra;
 
 /// What's kept with a key for something beside the store. See `Lock::key_for`.
 const APPS: &[u8] = b"apps";
+const DRAFT: &[u8] = b"draft";
+/// In front of the address of a page. No app can have a name like that.
+const PAGE: &str = "page ";
 
 pub struct Phone {
     folder: PathBuf,
@@ -23,6 +26,10 @@ pub struct Phone {
     coming: Option<extra::Coming>,
     /// Counts up whenever the logos of someone's own may have changed.
     logos: u64,
+    /// The store was found damaged since this started.
+    damaged: bool,
+    /// Logins whose password was changed on both sides at once, until someone has been told.
+    both: Vec<String>,
 }
 
 struct Open {
@@ -52,19 +59,52 @@ struct Entry {
     /// A key or a link for a code, if one was put in.
     #[serde(default)]
     code: Zeroizing<String>,
+    /// What the form said when it was opened. Whatever is still the same was never touched, so what came in from the PC since stays.
+    #[serde(default)]
+    from: Option<Before>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Before {
+    title: String,
+    username: String,
+    password: Zeroizing<String>,
+    url: String,
+    notes: Zeroizing<String>,
+}
+
+/// Where the next version of a file that's sealed with another key waits until the store has that key too.
+fn waiting(file: &Path) -> PathBuf {
+    let mut name = file.file_name().unwrap_or_default().to_owned();
+    name.push(".new");
+    file.with_file_name(name)
+}
+
+/// Reads a file beside the store. After a new master password that was cut off halfway, the one that fits is the one that waits.
+fn beside<T>(file: &Path, read: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    let next = waiting(file);
+    if let Some(found) = fs::read(file).ok().and_then(|bytes| read(&bytes)) {
+        let _ = fs::remove_file(next);
+        return Some(found);
+    }
+    let found = read(&fs::read(&next).ok()?)?;
+    let _ = fs::rename(next, file);
+    Some(found)
 }
 
 const CLOSED: &str = "Stash is locked.";
 
 impl Phone {
     pub fn new(folder: &Path) -> Self {
-        Self { folder: folder.to_owned(), open: None, coming: None, logos: 0 }
+        Self { folder: folder.to_owned(), open: None, coming: None, logos: 0, damaged: false, both: Vec::new() }
     }
 
-    /// "new", "locked", "open", or "missing" if there are only copies.
+    /// "new", "locked", "open", "missing" if there are only copies, or "damaged" once that was found out.
     pub fn state(&self) -> &'static str {
         match (&self.open, vault::file(&self.folder).try_exists().unwrap_or(true)) {
             (Some(_), _) => "open",
+            (None, true) if self.damaged => "damaged",
             (None, true) => "locked",
             (None, false) if vault::spares(&self.folder).is_empty() => "new",
             (None, false) => "missing",
@@ -79,9 +119,14 @@ impl Phone {
         self.folder.join("apps.dat")
     }
 
+    fn draft_file(&self) -> PathBuf {
+        self.folder.join("draft.dat")
+    }
+
     fn opened(&mut self, contents: Contents, passwords: Passwords, lock: Lock) {
-        let book = lock.key_for(step::FOR).and_then(|key| Notebook::open(&key, &fs::read(self.book_file()).ok()?).ok());
-        let apps = lock.key_for(APPS).and_then(|key| step::open_beside(&key, &fs::read(self.apps_file()).ok()?).ok()).unwrap_or_default();
+        let book = lock.key_for(step::FOR).and_then(|key| beside(&self.book_file(), |bytes| Notebook::open(&key, bytes).ok()));
+        let apps = lock.key_for(APPS).and_then(|key| beside(&self.apps_file(), |bytes| step::open_beside(&key, bytes).ok())).unwrap_or_default();
+        self.damaged = false;
         self.open = Some(Open { contents, passwords, lock, book, rows: Vec::new(), apps });
         self.logos += 1;
         self.arrange();
@@ -134,7 +179,65 @@ impl Phone {
 
     /// False if the password isn't right.
     pub fn unlock(&mut self, password: &str) -> Result<bool, String> {
-        self.with_file(|bytes| vault::open(bytes, password))
+        if self.with_file(|bytes| vault::open(bytes, password))? {
+            return Ok(true);
+        }
+        // The copy of the last save is the same, byte for byte. If it isn't, and this password opens it, then it's the file that's wrong.
+        let latest = vault::spares(&self.folder).into_iter().find(|spare| spare.kind == vault::Which::Latest).and_then(|spare| fs::read(spare.path).ok());
+        if let (Some(copy), Ok(there)) = (latest, fs::read(vault::file(&self.folder)))
+            && copy != there
+            && vault::open(&copy, password).is_ok()
+        {
+            self.damaged = true;
+            return Err(OpenError::Unreadable.to_string());
+        }
+        Ok(false)
+    }
+
+    /// For a store that's damaged or gone: puts the newest copy this password opens in its place, and opens that. The damaged file is
+    /// set aside, never deleted. Gives back when the copy was saved, or nothing if the password opens none.
+    pub fn rescue(&mut self, password: &str, clock: u64) -> Result<Option<u64>, String> {
+        if !matches!(self.state(), "missing" | "damaged") {
+            return Err("There's nothing to bring back.".into());
+        }
+        if self.with_file(|bytes| vault::open(bytes, password)) == Ok(true) {
+            return Ok(Some(self.open()?.contents.saved));
+        }
+        // Copies with the same start have the same password, so a wrong one is only tried once.
+        let mut wrong: Vec<Vec<u8>> = Vec::new();
+        for spare in vault::spares(&self.folder) {
+            let Ok(copy) = fs::read(&spare.path) else { continue };
+            let start = copy[..copy.len().min(36)].to_vec();
+            if wrong.contains(&start) {
+                continue;
+            }
+            match vault::open(&copy, password) {
+                Ok((contents, passwords, lock)) => {
+                    vault::put_back(&self.folder, &copy, clock / 1000)?;
+                    let saved = contents.saved;
+                    self.opened(contents, passwords, lock);
+                    self.catch_up(clock);
+                    return Ok(Some(saved));
+                }
+                Err(OpenError::WrongPassword) => wrong.push(start),
+                Err(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// A phone that's linked has written down everything that was changed since a copy was made, so that comes back too.
+    fn catch_up(&mut self, clock: u64) {
+        let (folder, file) = (self.folder.clone(), self.book_file());
+        let Some(open) = &mut self.open else { return };
+        let Some(mut book) = open.book.clone() else { return };
+        let (mut contents, mut passwords) = (open.contents.clone(), open.passwords.clone());
+        if book.renew(&mut contents, &mut passwords, clock) == Ok(true) && vault::save(&folder, &mut contents, Some(&passwords), &mut open.lock, clock / 1000).is_ok() {
+            (open.contents, open.passwords, open.book) = (contents, passwords, Some(book));
+            let _ = open.write_book(&file);
+            self.logos += 1;
+            self.arrange();
+        }
     }
 
     /// With the keys the phone's hardware kept.
@@ -149,7 +252,10 @@ impl Phone {
         match open(&bytes) {
             Ok((contents, passwords, lock)) => self.opened(contents, passwords, lock),
             Err(OpenError::WrongPassword) => return Ok(false),
-            Err(why) => return Err(why.to_string()),
+            Err(why) => {
+                self.damaged |= why == OpenError::Unreadable;
+                return Err(why.to_string());
+            }
         }
         Ok(true)
     }
@@ -163,6 +269,7 @@ impl Phone {
     pub fn lock(&mut self) {
         self.open = None;
         self.coming = None;
+        self.both.clear();
         self.logos += 1;
         self.shelve();
     }
@@ -180,10 +287,20 @@ impl Phone {
         let (folder, book, apps) = (self.folder.clone(), self.book_file(), self.apps_file());
         let open = self.open.as_mut().ok_or(CLOSED)?;
         let mut lock = Lock::new(new)?.replacing(&open.lock);
+        // What's beside the store has to open with the new password too. It's put ready first, so if anything fails before the store
+        // is saved, nothing has changed, and if it stops right after that, it's found the next time.
+        let files = [(book, open.sealed_book(&lock)?), (apps, open.sealed_apps(&lock)?)];
+        for (file, sealed) in &files {
+            if let Some(sealed) = sealed {
+                vault::write(&waiting(file), sealed)?;
+            }
+        }
         vault::save(&folder, &mut open.contents, Some(&open.passwords), &mut lock, now)?;
         open.lock = lock;
-        open.write_book(&book)?;
-        open.write_apps(&apps)?;
+        for (file, _) in files.iter().filter(|(_, sealed)| sealed.is_some()) {
+            let _ = fs::rename(waiting(file), file);
+        }
+        let _ = fs::remove_file(self.draft_file());
         Ok(true)
     }
 
@@ -243,6 +360,7 @@ impl Phone {
         }
         open.book = Some(book);
         open.write_book(&file)?;
+        self.both.extend(step.both.iter().cloned());
         self.logos += 1;
         self.arrange();
         Ok(step)
@@ -397,16 +515,43 @@ impl Phone {
             "fits" => {
                 let open = self.open()?;
                 let app = text("app");
-                Ok(open.fits(&text("host"), &app).into_iter().map(|row| open.shown(row, now)).collect())
+                let one = |(row, sure): (&Row, bool)| {
+                    let mut out = open.shown(row, now);
+                    out["sure"] = json!(sure);
+                    out
+                };
+                Ok(open.fits(&text("host"), &app).into_iter().map(one).collect())
             }
+            // For an app, or for the page with that address. A page is only remembered for a login of the same owner: see `fits`.
             "remember app" => {
                 let login = self.unique(&text("key"))?.ids[0].clone();
                 let file = self.apps_file();
+                let (app, host) = (text("app"), rows::whole_host(&text("host")));
+                let name = if host.is_empty() { app } else { [PAGE, &host].concat() };
+                if name.is_empty() {
+                    return Ok(Value::Null);
+                }
                 let open = self.open.as_mut().ok_or(CLOSED)?;
-                open.apps.insert(text("app"), login);
+                open.apps.insert(name, login);
                 open.write_apps(&file)?;
                 Ok(Value::Null)
             }
+            // Something half typed, sealed like the rest, for when Stash locks in the middle of it.
+            "keep draft" => {
+                let key = self.open()?.lock.key_for(DRAFT).ok_or(CLOSED)?;
+                vault::write(&self.draft_file(), &step::seal_beside(&key, &ask["draft"]).map_err(|e| e.to_string())?)?;
+                Ok(Value::Null)
+            }
+            "draft" => {
+                let key = self.open()?.lock.key_for(DRAFT).ok_or(CLOSED)?;
+                Ok(fs::read(self.draft_file()).ok().and_then(|bytes| step::open_beside(&key, &bytes).ok()).unwrap_or_default())
+            }
+            "drop draft" => {
+                let _ = fs::remove_file(self.draft_file());
+                Ok(Value::Null)
+            }
+            // Told once.
+            "both" => Ok(json!(std::mem::take(&mut self.both))),
             "counts" => {
                 let open = self.open()?;
                 Ok(json!({"passwords": open.passwords.logins.len(), "codes": open.contents.accounts.len(), "bin": open.passwords.removed.len() + open.contents.removed.len()}))
@@ -415,17 +560,32 @@ impl Phone {
         }
     }
 
-    fn save(&mut self, entry: Entry, now: u64) -> Answer {
-        if entry.title.trim().is_empty() && entry.url.trim().is_empty() {
-            return Err("It needs a name.".into());
-        }
+    fn save(&mut self, mut entry: Entry, now: u64) -> Answer {
+        let alone = entry.key.is_empty() && entry.password.is_empty() && entry.url.trim().is_empty() && entry.notes.trim().is_empty();
+        let mut named = false;
         let code = if entry.code.trim().is_empty() {
             None
         } else if let Ok(mut import) = otp::import_text(&entry.code) {
-            Some(import.accounts.remove(0))
+            if import.accounts.len() > 1 {
+                return Err(format!("That's {} codes. Put them in one at a time.", import.accounts.len()));
+            }
+            let mut code = import.accounts.remove(0);
+            // What was typed counts, and the link says the rest.
+            if entry.title.trim().is_empty() && entry.url.trim().is_empty() && !(code.issuer.is_empty() && code.name.is_empty()) {
+                entry.title = code.title().to_owned();
+                named = true;
+            }
+            if alone && !named && !entry.title.trim().is_empty() {
+                let name = if entry.username.trim().is_empty() { code.name.clone() } else { entry.username.trim().to_owned() };
+                (code.issuer, code.name) = (entry.title.trim().to_owned(), name);
+            }
+            Some(code)
         } else {
             Some(Account::typed(&entry.title, &entry.username, &entry.code)?)
         };
+        if entry.title.trim().is_empty() && entry.url.trim().is_empty() {
+            return Err("It needs a name.".into());
+        }
         let known = if entry.key.is_empty() { None } else { Some(self.unique(&entry.key)?.clone()) };
         let new = Login::new_id()?;
         let id = self.edit(now, |contents, passwords| {
@@ -440,9 +600,11 @@ impl Phone {
             let at = match known.as_ref().map(|row| (row.login, row.code)) {
                 Some((Some(at), _)) => at,
                 // A code by itself: its name can change, and it gets a login once there's a password for it.
-                Some((None, Some(at))) if entry.password.is_empty() => {
+                Some((None, Some(at))) if entry.password.is_empty() && entry.url.trim().is_empty() && entry.notes.trim().is_empty() => {
                     let account = &mut contents.accounts[at];
-                    (account.issuer, account.name) = (entry.title.trim().to_owned(), entry.username.trim().to_owned());
+                    if entry.from.as_ref().is_none_or(|from| from.title != entry.title || from.username != entry.username) {
+                        (account.issuer, account.name) = (entry.title.trim().to_owned(), entry.username.trim().to_owned());
+                    }
                     return Ok(account.id());
                 }
                 other => {
@@ -454,11 +616,23 @@ impl Phone {
                 }
             };
             let login = &mut passwords.logins[at];
-            login.title = entry.title.trim().to_owned();
-            login.username = entry.username.trim().to_owned();
-            login.url = entry.url.trim().to_owned();
-            login.notes = entry.notes.clone();
-            login.set_password(entry.password.clone(), now);
+            // Only what was changed in the form. The PC may have changed the rest while it was open.
+            let from = entry.from.as_ref().filter(|_| login.id != new);
+            if from.is_none_or(|from| from.title != entry.title) {
+                login.title = entry.title.trim().to_owned();
+            }
+            if from.is_none_or(|from| from.username != entry.username) {
+                login.username = entry.username.trim().to_owned();
+            }
+            if from.is_none_or(|from| from.url != entry.url) {
+                login.url = entry.url.trim().to_owned();
+            }
+            if from.is_none_or(|from| *from.notes != *entry.notes) {
+                login.notes = entry.notes.clone();
+            }
+            if from.is_none_or(|from| *from.password != *entry.password) {
+                login.set_password(entry.password.clone(), now);
+            }
             if let Some(code) = code {
                 contents.links.insert(code.id(), Some(login.id.clone()));
                 if !contents.accounts.iter().any(|have| have.id() == code.id()) {
@@ -472,14 +646,22 @@ impl Phone {
 }
 
 impl Open {
+    fn sealed_book(&self, lock: &Lock) -> Result<Option<Vec<u8>>, String> {
+        let (Some(book), Some(key)) = (&self.book, lock.key_for(step::FOR)) else { return Ok(None) };
+        book.seal(&key).map(Some).map_err(|e| e.to_string())
+    }
+
+    fn sealed_apps(&self, lock: &Lock) -> Result<Option<Vec<u8>>, String> {
+        let Some(key) = lock.key_for(APPS).filter(|_| !self.apps.is_empty()) else { return Ok(None) };
+        step::seal_beside(&key, &self.apps).map(Some).map_err(|e| e.to_string())
+    }
+
     fn write_book(&self, file: &Path) -> Result<(), String> {
-        let (Some(book), Some(key)) = (&self.book, self.lock.key_for(step::FOR)) else { return Ok(()) };
-        vault::write(file, &book.seal(&key).map_err(|e| e.to_string())?)
+        self.sealed_book(&self.lock)?.map_or(Ok(()), |sealed| vault::write(file, &sealed))
     }
 
     fn write_apps(&self, file: &Path) -> Result<(), String> {
-        let Some(key) = self.lock.key_for(APPS).filter(|_| !self.apps.is_empty()) else { return Ok(()) };
-        vault::write(file, &step::seal_beside(&key, &self.apps).map_err(|e| e.to_string())?)
+        self.sealed_apps(&self.lock)?.map_or(Ok(()), |sealed| vault::write(file, &sealed))
     }
 
     fn shown(&self, row: &Row, now: u64) -> Value {
@@ -497,15 +679,20 @@ impl Open {
 
     /// What may be offered for a page or an app. For a page that's by its address alone, so a page that only looks like
     /// another gets nothing. An app can call itself anything, so it only gets what was picked for it before.
-    fn fits(&self, host: &str, app: &str) -> Vec<&Row> {
+    ///
+    /// With each comes whether it may go in without asking: only at the very address it was kept for, or where someone said yes to it
+    /// before. A neighbour under the same ending can be a stranger, as nobody knows all endings under which anyone gets a name.
+    fn fits(&self, host: &str, app: &str) -> Vec<(&Row, bool)> {
         let host = rows::whole_host(host);
         let mine = |row: &&Row| row.login.is_some_and(|at| same_owner(&rows::whole_host(&self.passwords.logins[at].url), &host));
         if !host.is_empty() {
             let mut found: Vec<&Row> = self.rows.iter().filter(mine).collect();
-            found.sort_by_key(|row| row.login.is_none_or(|at| rows::whole_host(&self.passwords.logins[at].url) != host));
-            return found;
+            let said = self.apps.get(&[PAGE, &host].concat());
+            let sure = |row: &Row| said == Some(&row.ids[0]) || row.login.is_some_and(|at| rows::whole_host(&self.passwords.logins[at].url) == host);
+            found.sort_by_key(|row| !sure(row));
+            return found.into_iter().map(|row| (row, sure(row))).collect();
         }
-        self.apps.get(app).into_iter().flat_map(|id| self.rows.iter().filter(move |row| row.ids[0] == *id)).collect()
+        self.apps.get(app).into_iter().flat_map(|id| self.rows.iter().filter(move |row| row.ids[0] == *id)).map(|row| (row, true)).collect()
     }
 }
 
@@ -516,6 +703,11 @@ const SHARED: &[&str] = &[
     "amazonaws.com", "blogspot.com", "wordpress.com", "weebly.com", "wixsite.com", "squarespace.com", "myshopify.com", "tumblr.com", "replit.app", "repl.co", "glitch.me",
     "notion.site", "ngrok.io", "ngrok.app", "ngrok-free.app", "duckdns.org", "ddns.net", "no-ip.org", "dyndns.org", "surge.sh", "render.com", "onrender.com", "fly.dev", "deno.dev",
     "r2.dev", "webflow.io", "framer.app", "carrd.co", "itch.io", "neocities.org", "altervista.org", "translate.goog", "appspot.com", "run.app", "azurestaticapps.net", "ts.net",
+    "blogspot.com.au", "blogspot.co.uk", "blogspot.de", "blogspot.fr", "blogspot.ca", "blogspot.in", "streamlit.app", "supabase.co", "pythonanywhere.com", "hf.space", "ngrok.dev",
+    "ngrok-free.dev", "square.site", "cloudapp.net", "cloudapp.azure.com", "azureedge.net", "eu.org", "uk.com", "us.com", "eu.com", "gb.net", "in.net", "eco.br", "blog.br", "firm.in",
+    "substack.com", "medium.com", "gitbook.io", "readthedocs.io", "codeberg.page", "bitbucket.io", "webcontainer.io", "stackblitz.io", "csb.app", "codesandbox.io", "railway.app",
+    "up.railway.app", "koyeb.app", "northflank.app", "wixstudio.io", "wpengine.com", "wpcomstaging.com", "myfritz.net", "synology.me", "hopto.org", "zapto.org", "sytes.net",
+    "strikingly.com", "jimdofree.com", "webador.com", "godaddysites.com", "mystrikingly.com", "livejournal.com", "bubbleapps.io", "softr.app", "typeform.com",
     "trycloudflare.com", "sharepoint.com", "zendesk.com", "atlassian.net", "lovable.app", "bolt.host", "claude.site",
 ];
 
@@ -526,7 +718,7 @@ fn owner(host: &str) -> Option<&str> {
     if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) || labels[labels.len() - 1].bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let shared = SHARED.iter().find(|end| host == **end || host.strip_suffix(**end).is_some_and(|rest| rest.ends_with('.')));
+    let shared = SHARED.iter().filter(|end| host == **end || host.strip_suffix(**end).is_some_and(|rest| rest.ends_with('.'))).max_by_key(|end| end.len());
     let ending = match shared {
         Some(end) => end.split('.').count(),
         // Under a country, a short second part is usually everyone's: com.au, co.uk, or.jp.
@@ -618,6 +810,12 @@ mod java {
     #[unsafe(no_mangle)]
     extern "system" fn Java_cc_taskbar_stash_Core_unlock(mut env: JNIEnv, _: JClass, password: JByteArray) -> jboolean {
         run(&mut env, 0, |env, phone| phone.unlock(&words(env, &password)?).map(jboolean::from))
+    }
+
+    /// When the copy that's in its place now was saved, in seconds, or 0 if the password opens none.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_rescue(mut env: JNIEnv, _: JClass, password: JByteArray, clock: jlong) -> jlong {
+        run(&mut env, 0, |env, phone| Ok(phone.rescue(&words(env, &password)?, clock as u64)?.unwrap_or(0) as jlong))
     }
 
     #[unsafe(no_mangle)]
@@ -741,6 +939,7 @@ mod tests {
         for (saved, there) in [
             ("github.com", "github.com.evil.example"), ("github.com", "evilgithub.com"), ("nab.com.au", "anz.com.au"), ("com.au", "nab.com.au"), ("sam.github.io", "eve.github.io"),
             ("github.io", "eve.github.io"), ("github.com", "github.co"), ("192.168.1.1", "192.168.1.2"), ("10.0.1.1", "10.9.1.1"), ("", ""), ("localhost", "router"), ("bbc.co.uk", "evil.co.uk"), ("eve.pages.dev", "sam.pages.dev"),
+            ("sam.streamlit.app", "eve.streamlit.app"), ("sam.blogspot.com.au", "eve.blogspot.com.au"), ("sam.up.railway.app", "eve.up.railway.app"),
         ] {
             assert!(!same_owner(saved, there), "{saved} {there}");
         }

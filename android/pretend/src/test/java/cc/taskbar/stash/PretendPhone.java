@@ -833,6 +833,412 @@ public class PretendPhone {
     }
 
     /** The pictures for the Play Store, where other people's logos have no place: every name and logo in them is made up. */
+    // ------------------------------------------------------------ what once went wrong
+
+    private static final Uri LETTER = Uri.parse("content://made.up/letter");
+
+    /** The file in Google Drive, which can be made to fail. */
+    private final class Drive {
+        byte[] there;
+        RuntimeException strange;
+        boolean cut;
+
+        Drive(byte[] there) {
+            this.there = there;
+            shadowOf(app.getContentResolver()).registerInputStreamSupplier(LETTER, () -> { if (strange != null) throw strange; return new ByteArrayInputStream(this.there); });
+            shadowOf(app.getContentResolver()).registerOutputStreamSupplier(LETTER, () -> {
+                if (strange != null) throw strange;
+                return new ByteArrayOutputStream() {
+                    @Override public synchronized void write(byte[] what, int from, int many) {
+                        super.write(what, from, cut ? 100 : many);
+                        Drive.this.there = toByteArray();
+                        if (cut) throw new java.io.UncheckedIOException(new java.io.IOException());
+                    }
+                };
+            });
+        }
+    }
+
+    private Drive linked() throws Exception {
+        Drive drive = new Drive(Files.readAllBytes(TRIAL.resolve("pair/Stash phone.step")));
+        app.go(new PcPage(app, Files.readString(TRIAL.resolve("pair/code.txt")).strip()));
+        rest();
+        press("Choose the file");
+        chosen(LETTER);
+        type("Master password from your PC", "made-up pc", true);
+        assertTrue(sees("In step"));
+        back();
+        return drive;
+    }
+
+    @Test public void a_code_that_counts_up_gives_a_new_one_each_time() throws Exception {
+        unlock();
+        String key = Core.ask("save", "key", "", "title", "Old Bank", "username", "", "password", "", "url", "", "notes", "", "code", "otpauth://hotp/Old%20Bank:alex?secret=GEZDGNBVGY3TQOJQGEZDGNBV&counter=1");
+        app.changed();
+        rest();
+        java.util.Set<String> all = new java.util.HashSet<>();
+        for (int i = 0; i < 3; i++) { press("Copy the code for Old Bank"); all.add(copied()); }
+        app.go(new EntryPage(app, key));
+        rest();
+        for (int i = 0; i < 3; i++) { press("Copy code"); all.add(copied()); }
+        assertEquals(6, all.size());
+    }
+
+    @Test public void locking_while_a_file_is_chosen() throws Exception {
+        unlock();
+        new Drive(Files.readAllBytes(TRIAL.resolve("pair/Stash phone.step")));
+        app.go(new PcPage(app, Files.readString(TRIAL.resolve("pair/code.txt")).strip()));
+        rest();
+        press("Choose the file");
+        Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+        phone.pause().stop();
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        rest();
+        phone.restart();
+        shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(LETTER));
+        rest();
+        assertTrue(!Core.open() && app.pages.size() == 1 && app.pages.get(0) instanceof Door);
+    }
+
+    @Test public void leaving_right_after_link() throws Exception {
+        unlock();
+        new Drive(Files.readAllBytes(TRIAL.resolve("pair/Stash phone.step")));
+        app.go(new PcPage(app, Files.readString(TRIAL.resolve("pair/code.txt")).strip()));
+        rest();
+        press("Choose the file");
+        // Android's own page for files is in front for a moment.
+        phone.pause().stop().restart();
+        chosen(LETTER);
+        phone.resume();
+        EditText box = box("Master password from your PC");
+        box.setText("made-up pc");
+        box.onEditorAction(EditorInfo.IME_ACTION_GO);
+        InStep.work.submit(() -> {}).get();
+        phone.pause().stop();
+        rest();
+        assertTrue(!Core.open() && app.pages.get(0) instanceof Door);
+        phone.restart().resume();
+        type("Master password", MASTER, true);
+        rest();
+        press("Passwords tab");
+        assertTrue("it was linked, so it goes on by itself", sees("Steam"));
+    }
+
+    @Test public void the_answer_about_a_finger_comes_too_late() throws Exception {
+        unlock();
+        press("Settings");
+        press("Security");
+        Page page = app.pages.get(2);
+        phone.pause().stop();
+        page.later(page::again);
+        rest();
+        assertTrue(app.pages.size() == 1 && app.pages.get(0) instanceof Door);
+    }
+
+    @Test public void every_window_locks_at_once() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        ActivityController<MainActivity> its = phone;
+        phone.pause().stop();
+        assertTrue(Core.open());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(40));
+        Intent ask = new Intent(RuntimeEnvironment.getApplication(), FillActivity.class).setAction("fill 1").putExtra("host", "netflix.com.example.org").putExtra("app", "com.brave.browser").putExtra("package", "com.brave.browser").putExtra("user", box(1)).putExtra("password", box(2));
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, ask).setup();
+        app = made.get();
+        rest();
+        assertTrue(app.pages.get(0) instanceof PickPage);
+        type("Search", "net", false);
+        assertTrue(sees("Netflix"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(25));
+        assertTrue(!Core.open() && app.pages.size() == 1 && app.pages.get(0) instanceof Door);
+        assertEquals("nothing of the page before stays", 1, java.util.stream.IntStream.range(0, app.root.getChildCount()).filter(i -> app.root.getChildAt(i) instanceof Page).count());
+        // Opened again for this one, it's closed with this one.
+        type("Master password", MASTER, true);
+        assertTrue(Core.open() && app.pages.get(0) instanceof PickPage);
+        app.finish();
+        assertFalse(Core.open());
+        made.pause().stop().destroy();
+        its.destroy();
+        phone = null;
+    }
+
+    @Test public void two_quick_presses_on_save_make_one() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("New password");
+        type("Name", "Corner Library", false);
+        View save = all().stream().filter(view -> said(view).equals("Save")).findFirst().get();
+        save.performClick();
+        save.performClick();
+        rest();
+        assertEquals(1, Core.rows("corner library", "").length());
+    }
+
+    @Test public void a_strange_answer_from_drive_ends_nothing() throws Exception {
+        unlock();
+        Drive drive = linked();
+        for (RuntimeException one : new RuntimeException[] {new IllegalArgumentException("Unknown document"), new UnsupportedOperationException(), new NullPointerException(), new SecurityException(), new IllegalStateException("made up")}) {
+            drive.strange = one;
+            InStep.trouble = null;
+            app.step();
+            rest();
+            assertEquals("The file in Google Drive can't be reached.", InStep.trouble);
+        }
+        back();
+        app.go(new BringPage(app));
+        rest();
+        press("A copy from my PC");
+        chosen(LETTER);
+        assertTrue(app.pages.get(app.pages.size() - 1) instanceof BringPage);
+        drive.strange = null;
+        app.step();
+        rest();
+        assertNull(InStep.trouble);
+    }
+
+    @Test public void cut_off_while_writing_and_a_new_code_meanwhile() throws Exception {
+        unlock();
+        Drive drive = linked();
+        // The first hundred bytes of its own letter: it writes that one again.
+        drive.cut = true;
+        Core.ask("save", "key", "", "title", "Something new", "username", "", "password", "x", "url", "", "notes", "", "code", "");
+        app.step();
+        rest();
+        assertTrue(drive.there.length == 100 && InStep.trouble != null);
+        drive.cut = false;
+        app.step();
+        rest();
+        assertTrue(drive.there.length > 1000 && InStep.trouble == null);
+        // The same again, but now the PC got there first, with a new code. That one isn't written over.
+        drive.cut = true;
+        Core.ask("save", "key", "", "title", "Something else", "username", "", "password", "y", "url", "", "notes", "", "code", "");
+        app.step();
+        rest();
+        drive.cut = false;
+        byte[] newer = Files.readAllBytes(TRIAL.resolve("pair/newer.step"));
+        drive.there = newer;
+        app.step();
+        rest();
+        assertArrayEquals(newer, drive.there);
+        assertTrue(InStep.newCode());
+    }
+
+    @Test public void what_is_half_typed_is_still_there_afterwards() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("New password");
+        String made = box("Password").getText().toString();
+        // Copied out of the box by hand, to put it in at the site first. Nothing was typed yet.
+        EditText box = box("Password");
+        box.requestFocus();
+        box.selectAll();
+        assertTrue(box.onTextContextMenuItem(android.R.id.copy));
+        assertEquals(made, copied());
+        assertTrue("it has to be cleared again", Clip.waits && Look.settings(app).contains("copied"));
+        type("Name", "Corner Library", false);
+        phone.pause().stop();
+        rest();
+        assertFalse(Core.open());
+        phone.restart().resume();
+        rest();
+        type("Master password", MASTER, true);
+        assertTrue(app.pages.size() == 2 && app.pages.get(1) instanceof EditPage);
+        assertTrue(box("Name").getText().toString().equals("Corner Library") && box("Password").getText().toString().equals(made));
+        photo("45 half typed");
+        press("Save");
+        assertEquals(1, Core.rows("corner library", "").length());
+        // Once saved, or left on purpose, it doesn't come back.
+        for (int i = 0; i < 2; i++) {
+            phone.pause().stop().restart().resume();
+            rest();
+            type("Master password", MASTER, true);
+            assertEquals(1, app.pages.size());
+            press("Passwords tab");
+            press("New password");
+            type("Name", "Not this one", false);
+            back();
+            back();
+        }
+        assertEquals(0, Core.rows("not this one", "").length());
+    }
+
+    @Test public void a_change_from_the_pc_while_the_form_is_open() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Netflix");
+        press("Change");
+        String key = Core.rows("netflix", "").optJSONObject(0).optString("key");
+        // This comes in from the PC now.
+        Core.ask("save", "key", key, "title", "Netflix", "username", "alex@example.com", "password", "newer from the PC", "url", "netflix.com", "notes", "written on the PC", "code", "");
+        type("Username", "sam@example.com", false);
+        // Also over a lock in between.
+        phone.pause().stop().restart().resume();
+        rest();
+        type("Master password", MASTER, true);
+        press("Save");
+        JSONObject now = Core.ask("entry", "key", key);
+        assertEquals("sam@example.com written on the PC newer from the PC", now.optString("username") + " " + now.optString("notes") + " " + Core.passwordOf(key));
+    }
+
+    @Test public void a_browser_page_without_an_address_always_asks() throws Exception {
+        store();
+        for (int i = 0; i < 2; i++) {
+            Intent ask = new Intent(RuntimeEnvironment.getApplication(), FillActivity.class).setAction("fill 1").putExtra("host", "").putExtra("app", "com.brave.browser 00ff").putExtra("package", "com.brave.browser").putExtra("browser", true).putExtra("user", box(1)).putExtra("password", box(2));
+            ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, ask).setup();
+            app = made.get();
+            rest();
+            type("Master password", MASTER, true);
+            assertFalse("it went in by itself", app.isFinishing());
+            type("Search", "netflix", false);
+            press("Netflix");
+            assertFalse(app.isFinishing());
+            press("Netflix");
+            assertEquals("alex@example.com", filled(made.get()).get(0));
+            made.pause().stop().destroy();
+            app = null;
+        }
+        phone = null;
+    }
+
+    @Test public void a_neighbour_asks_once() throws Exception {
+        store();
+        for (int i = 0; i < 2; i++) {
+            FillActivity over = over("help.netflix.com", "com.brave.browser", false);
+            assertEquals("only where someone said yes", i == 1, over.isFinishing());
+            if (i == 0) {
+                press("Netflix");
+                assertFalse(over.isFinishing());
+                photo("46 a neighbour");
+                press("Netflix");
+            }
+            assertEquals("alex@example.com", filled(over).get(0));
+            phone.pause().stop().destroy();
+        }
+        assertFalse(over("other.netflix.com", "com.brave.browser", false).isFinishing());
+    }
+
+    @Test public void a_browser_is_believed_only_from_a_shop() throws Exception {
+        var all = shadowOf(RuntimeEnvironment.getApplication().getPackageManager());
+        for (String shop : new String[] {"com.android.vending", "com.google.android.packageinstaller"}) {
+            var one = new android.content.pm.PackageInfo();
+            one.packageName = shop;
+            one.applicationInfo = new android.content.pm.ApplicationInfo();
+            one.applicationInfo.packageName = shop;
+            one.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+            all.installPackage(one);
+        }
+        var brave = new android.content.pm.PackageInfo();
+        brave.packageName = "com.brave.browser";
+        brave.applicationInfo = new android.content.pm.ApplicationInfo();
+        brave.applicationInfo.packageName = brave.packageName;
+        all.installPackage(brave);
+        var by = RuntimeEnvironment.getApplication();
+        assertFalse(FillService.vouched(by, brave.packageName));
+        all.setInstallSourceInfo(brave.packageName, "com.google.android.packageinstaller", "com.google.android.packageinstaller");
+        assertFalse(FillService.vouched(by, brave.packageName));
+        all.setInstallSourceInfo(brave.packageName, "com.android.vending", "com.android.vending");
+        assertTrue(FillService.vouched(by, brave.packageName));
+        assertFalse(FillService.vouched(by, "org.mozilla.firefox"));
+    }
+
+    @Test public void what_was_typed_and_not_kept_is_forgotten() throws Exception {
+        store();
+        Form<android.view.autofill.AutofillId> typed = new Form<>();
+        typed.typedPassword = "just typed";
+        FillService.typed = typed;
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, new Intent(RuntimeEnvironment.getApplication(), FillActivity.class).setAction("save 1").putExtra("host", "example.org").putExtra("app", "x").putExtra("package", "x")).setup();
+        app = made.get();
+        rest();
+        back();
+        made.pause().stop().destroy();
+        assertNull(FillService.typed);
+        app = null;
+    }
+
+    @Test public void a_backup_is_read_back_and_never_left_half_made() throws Exception {
+        unlock();
+        press("Settings");
+        press("Backup");
+        Uri file = Uri.parse("content://made.up/backup");
+        ByteArrayOutputStream wrote = new ByteArrayOutputStream();
+        boolean[] opened = {false}, loses = {true};
+        shadowOf(app.getContentResolver()).registerOutputStreamSupplier(file, () -> { opened[0] = true; wrote.reset(); return wrote; });
+        shadowOf(app.getContentResolver()).registerInputStreamSupplier(file, () -> new ByteArrayInputStream(wrote.toByteArray(), 0, loses[0] ? 50 : wrote.size()));
+        press("Save a backup");
+        chosen(file);
+        assertTrue(note().contains("Try another place"));
+        loses[0] = false;
+        press("Save a backup");
+        chosen(file);
+        assertTrue(note().startsWith("Saved"));
+        opened[0] = false;
+        press("Save a backup");
+        Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+        phone.pause().stop();
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        rest();
+        phone.restart();
+        shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(file));
+        rest();
+        assertFalse("the file was emptied for nothing", opened[0]);
+    }
+
+    /** The words at the foot. */
+    private String note() {
+        for (int i = app.root.getChildCount() - 1; i >= 0; i--) if (app.root.getChildAt(i) instanceof TextView text) return text.getText().toString();
+        return "";
+    }
+
+    @Test public void a_damaged_store_opens_from_its_copy() throws Exception {
+        unlock();
+        String key = Core.ask("save", "key", "", "title", "Corner Library", "username", "", "password", "made up", "url", "", "notes", "", "code", "");
+        phone.pause().stop();
+        Path file = new File(app.getNoBackupFilesDir(), "stash/vault.dat").toPath();
+        byte[] bytes = Files.readAllBytes(file);
+        bytes[bytes.length / 2] ^= 1;
+        Files.write(file, bytes);
+        phone.restart().resume();
+        rest();
+        type("Master password", MASTER, true);
+        assertTrue(sees("is damaged, but copies"));
+        photo("47 a damaged file");
+        press("Open the last copy");
+        photo("48 the last copy");
+        type("Master password", "something else", true);
+        assertTrue(sees("That password isn't right.") && !Core.open());
+        back();
+        assertTrue(sees("Open the last copy"));
+        press("Open the last copy");
+        type("Master password", MASTER, true);
+        assertTrue(Core.open() && note().startsWith("This is the copy from "));
+        assertEquals("made up", Core.passwordOf(key));
+        // And when it's gone altogether.
+        phone.pause().stop();
+        Files.delete(file);
+        phone.pause().stop().destroy();
+        begin(false);
+        assertTrue(sees("is gone, but copies"));
+        press("Open the last copy");
+        type("Master password", MASTER, true);
+        assertEquals("made up", Core.passwordOf(key));
+    }
+
+    @Test public void drawing_does_not_wait_for_a_key() throws Exception {
+        unlock();
+        byte[] first = MASTER.getBytes(), other = "made-up other".getBytes();
+        Core.slow = true;
+        Thread off = new Thread(() -> Core.change(first, other, Core.now()));
+        long began = System.nanoTime();
+        off.start();
+        Thread.sleep(20);
+        long before = System.nanoTime();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        long waited = System.nanoTime() - before;
+        off.join();
+        Core.slow = false;
+        assertTrue(waited + " of " + (System.nanoTime() - began), waited < (System.nanoTime() - began) / 2);
+    }
+
     @Test public void pictures_for_the_store() throws Exception {
         begin(false);
         press("Start fresh");

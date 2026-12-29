@@ -29,10 +29,16 @@ final class Door extends Page {
 
     Door(MainActivity app) {
         super(app);
-        String state = Core.state();
-        if (state.equals("locked")) locked();
-        else if (state.equals("missing")) missing();
-        else welcome();
+        first();
+    }
+
+    private void first() {
+        switch (Core.state()) {
+            case "locked" -> locked();
+            case "missing" -> copies("The file with your passwords is gone, but copies of it are still here.");
+            case "damaged" -> copies("The file with your passwords is damaged, but copies of it are still here.");
+            default -> welcome();
+        }
     }
 
     /** With the phone on its side, or the keyboard up, there's far less room. */
@@ -99,11 +105,11 @@ final class Door extends Page {
             byte[] read = null;
             try {
                 read = InStep.read(app.getContentResolver(), file);
-            } catch (IOException | SecurityException e) {
+            } catch (IOException e) {
                 app.main.post(() -> app.say("That file couldn't be opened."));
             }
             byte[] found = read;
-            if (found != null) app.main.post(() -> password("Master password from your PC", found));
+            if (found != null) app.main.post(() -> { if (app.pages.contains(this) && !Core.open()) password("Master password from your PC", found); });
         });
     }
 
@@ -141,13 +147,39 @@ final class Door extends Page {
         });
     }
 
-    private void missing() {
+    /** The store is gone or damaged. Nothing is thrown away: a damaged one is set aside. */
+    private void copies(String why) {
+        field = second = null;
+        finger = null;
+        copy = null;
+        last = false;
         LinearLayout all = middle(96);
-        TextView words = Look.words(app, "The file with your passwords is gone, but copies of it are still here.", 17, Look.TEXT);
+        TextView words = Look.words(app, why, 17, Look.TEXT);
         words.setGravity(Gravity.CENTER);
         Look.margins(Look.add(all, words, -1, 0), 0, 0, 0, 24);
+        big(all, Sign.CLOCK, Look.GREEN, "Open the last copy", "Kept on this phone", this::last);
         big(all, Sign.PC, Look.BLUE, "Open a copy from my PC", "From Google Drive or a file", () -> app.chooseFile(this::fromCopy));
     }
+
+    private void last() {
+        last = true;
+        LinearLayout all = middle(96);
+        TextView name = Look.words(app, "Type your master password", 20, Look.TEXT);
+        name.setTypeface(Look.bold);
+        name.setGravity(Gravity.CENTER);
+        Look.margins(Look.add(all, name, -1, 0), 0, 0, 0, 22);
+        field = box(all, "Master password", true, () -> open(password -> {
+            long when = Core.rescue(password, Core.now());
+            if (when > 0) from = when;
+            return when > 0;
+        }));
+        wrong(all);
+        app.showKeys(field);
+    }
+
+    /** The newest copy is what's asked for, and when that was saved. */
+    private boolean last;
+    private volatile long from;
 
     // ------------------------------------------------------------ locked
 
@@ -177,9 +209,14 @@ final class Door extends Page {
         busy = true;
         Finger.unlock(app, (open, why) -> {
             busy = false;
+            // The same as after a password: someone may have left meanwhile.
+            if (open && app.gone()) {
+                app.lock();
+                return;
+            }
             if (open) opened();
             else if (why != null) miss(why);
-            if (!Finger.enough(app)) finger.setVisibility(GONE);
+            if (finger != null && !Finger.enough(app)) finger.setVisibility(GONE);
         });
     }
 
@@ -240,12 +277,14 @@ final class Door extends Page {
             String why = null;
             try {
                 if (wait > 0) Thread.sleep(wait);
+                Core.slow = true;
                 open = how.open(password);
             } catch (IllegalStateException e) {
                 why = e.getMessage();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
+                Core.slow = false;
                 Arrays.fill(password, (byte) 0);
             }
             boolean done = open;
@@ -259,6 +298,11 @@ final class Door extends Page {
                 busy = false;
                 chest.animate().scaleX(1).scaleY(1).setDuration(Look.QUICK);
                 field.getText().clear();
+                if (!done && !last && copy == null && Core.state().equals("damaged")) {
+                    app.hideKeys();
+                    first();
+                    return;
+                }
                 if (!done) {
                     misses++;
                     miss(say == null ? "That password isn't right." : say);
@@ -280,14 +324,19 @@ final class Door extends Page {
             chest.invalidate();
         });
         lid.start();
-        app.main.postDelayed(app::entered, 160);
+        app.main.postDelayed(() -> {
+            app.entered();
+            if (from > 0 && Core.open()) app.say("This is the copy from " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(from * 1000)) + ".");
+        }, 160);
     }
 
     @Override boolean back() {
-        if (copy == null && second == null || busy) return false;
+        if (copy == null && second == null && !last || busy) return false;
         copy = null;
         second = null;
-        welcome();
+        last = false;
+        app.hideKeys();
+        first();
         return true;
     }
 }

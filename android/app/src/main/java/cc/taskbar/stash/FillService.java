@@ -61,12 +61,12 @@ public final class FillService extends AutofillService {
             back.onSuccess(null);
             return;
         }
-        Form<AutofillId> form = read(screen, app, (request.getFlags() & FillRequest.FLAG_MANUAL_REQUEST) != 0);
+        Form<AutofillId> form = read(this, screen, app, (request.getFlags() & FillRequest.FLAG_MANUAL_REQUEST) != 0);
         if (form.empty() || !form.safe) {
             back.onSuccess(null);
             return;
         }
-        Intent open = new Intent(this, FillActivity.class).setAction("fill " + ++asks).putExtra("user", form.user).putExtra("password", form.password).putExtra("code", form.code).putExtra("host", form.host).putExtra("app", name(this, app)).putExtra("package", app);
+        Intent open = new Intent(this, FillActivity.class).setAction("fill " + ++asks).putExtra("user", form.user).putExtra("password", form.password).putExtra("code", form.code).putExtra("host", form.host).putExtra("app", name(this, app)).putExtra("package", app).putExtra("browser", BROWSERS.contains(app)).putExtra("sure", form.sure);
         IntentSender sender = PendingIntent.getActivity(this, asks, open, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE).getIntentSender();
         boolean code = form.user == null && form.password == null;
         RemoteViews row = new RemoteViews(getPackageName(), R.layout.fill);
@@ -96,7 +96,7 @@ public final class FillService extends AutofillService {
         // Some ask for the name on one page and for the password on the next.
         for (FillContext context : contexts) {
             app = context.getStructure().getActivityComponent().getPackageName();
-            Form<AutofillId> form = read(context.getStructure(), app, false);
+            Form<AutofillId> form = read(this, context.getStructure(), app, false);
             if (!form.typedUser.isEmpty()) earlier = form.typedUser;
             if (!form.typedPassword.isEmpty()) found = form;
         }
@@ -106,7 +106,7 @@ public final class FillService extends AutofillService {
         }
         if (found.typedUser.isEmpty()) found.typedUser = earlier;
         typed = found;
-        Intent open = new Intent(this, FillActivity.class).setAction("save " + ++asks).putExtra("host", found.host).putExtra("app", name(this, app)).putExtra("package", app);
+        Intent open = new Intent(this, FillActivity.class).setAction("save " + ++asks).putExtra("host", found.host).putExtra("app", name(this, app)).putExtra("package", app).putExtra("browser", BROWSERS.contains(app)).putExtra("sure", found.sure);
         back.onSuccess(PendingIntent.getActivity(this, asks, open, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE).getIntentSender());
     }
 
@@ -118,16 +118,37 @@ public final class FillService extends AutofillService {
 
     // ------------------------------------------------------------ reading what's on the screen
 
-    private static Form<AutofillId> read(AssistStructure screen, String app, boolean asked) {
+    private static Form<AutofillId> read(Context context, AssistStructure screen, String app, boolean asked) {
         List<Form.Box<AutofillId>> boxes = new ArrayList<>();
-        for (int i = 0; i < screen.getWindowNodeCount(); i++) walk(screen.getWindowNodeAt(i).getRootViewNode(), "", true, BROWSERS.contains(app), boxes);
-        return Form.find(boxes, asked);
+        Set<String> unsure = new java.util.HashSet<>();
+        boolean browser = BROWSERS.contains(app) && vouched(context, app);
+        for (int i = 0; i < screen.getWindowNodeCount(); i++) walk(screen.getWindowNodeAt(i).getRootViewNode(), "", true, browser, boxes, unsure);
+        Form<AutofillId> out = Form.find(boxes, asked);
+        out.sure = !unsure.contains(out.host);
+        return out;
     }
 
-    private static void walk(AssistStructure.ViewNode node, String host, boolean safe, boolean browser, List<Form.Box<AutofillId>> into) {
+    /** Where browsers come from. A file from the internet can have any name, also that of a browser this phone doesn't have. */
+    private static final Set<String> SHOPS = Set.of("com.android.vending", "com.sec.android.app.samsungapps", "org.fdroid.fdroid", "org.fdroid.basic", "app.accrescent.client", "app.grapheneos.apps", "com.huawei.appmarket",
+        "com.xiaomi.mipicks", "com.heytap.market", "com.oppo.market", "com.amazon.venezia");
+
+    /** Came with the phone, or from a shop that knows whose name it is. From anywhere else it's an app like any other, and doesn't say which page it shows. */
+    static boolean vouched(Context context, String app) {
+        try {
+            PackageManager all = context.getPackageManager();
+            if ((all.getApplicationInfo(app, 0).flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) return true;
+            String shop = all.getInstallSourceInfo(app).getInstallingPackageName();
+            return shop != null && SHOPS.contains(shop) && (all.getApplicationInfo(shop, 0).flags & android.content.pm.ApplicationInfo.FLAG_INSTALLED) != 0;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static void walk(AssistStructure.ViewNode node, String host, boolean safe, boolean browser, List<Form.Box<AutofillId>> into, Set<String> unsure) {
         if (browser && node.getWebDomain() != null) {
             host = node.getWebDomain();
             safe = !"http".equals(node.getWebScheme());
+            if (node.getWebScheme() == null || node.getWebScheme().isEmpty()) unsure.add(host);
         }
         if (node.getAutofillId() != null && node.getAutofillType() == View.AUTOFILL_TYPE_TEXT && node.getVisibility() == View.VISIBLE && node.isEnabled()) {
             Map<String, String> html = html(node);
@@ -143,7 +164,7 @@ public final class FillService extends AutofillService {
             String typed = value != null && value.isText() ? value.getTextValue().toString() : "";
             into.add(new Form.Box<>(node.getAutofillId(), words.toString(), secret, mail, kind == InputType.TYPE_CLASS_NUMBER, node.isFocused(), host, safe, typed));
         }
-        for (int i = 0; i < node.getChildCount(); i++) walk(node.getChildAt(i), host, safe, browser, into);
+        for (int i = 0; i < node.getChildCount(); i++) walk(node.getChildAt(i), host, safe, browser, into, unsure);
     }
 
     private static Map<String, String> html(AssistStructure.ViewNode node) {

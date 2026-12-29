@@ -72,20 +72,21 @@ final class PickPage extends Page {
             // Which of two accounts it is can only be told by this.
             if (!user.isEmpty()) Look.margins(Look.add(words, Look.text(app, user, 13.5f, false, Look.QUIET), 0, 0), 0, 5, 0, 0);
             Look.fill(line, words);
-            Look.press(line, 16, () -> pick(row, belongs(row)));
+            Look.press(line, 16, () -> pick(row, near(row)));
             Look.add(card, line, -1, 68);
         }
     }
 
-    private boolean belongs(JSONObject row) {
-        for (int i = 0; i < fits.length(); i++) if (fits.optJSONObject(i).optString("key").equals(row.optString("key"))) return true;
-        return false;
+    /** The one of those for this page that it is, or nothing. */
+    private JSONObject near(JSONObject row) {
+        for (int i = 0; i < fits.length(); i++) if (fits.optJSONObject(i).optString("key").equals(row.optString("key"))) return fits.optJSONObject(i);
+        return null;
     }
 
-    private void pick(JSONObject row, boolean belongs) {
+    private void pick(JSONObject row, JSONObject near) {
         String key = row.optString("key");
-        if (belongs || key.equals(sure)) {
-            fill.picked(key);
+        if (near != null && fill.sure(near) || key.equals(sure)) {
+            fill.picked(key, near != null);
             return;
         }
         // This is how a page that only looks like the real one gets a password.

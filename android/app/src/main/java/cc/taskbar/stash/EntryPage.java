@@ -221,6 +221,8 @@ final class EntryPage extends Page {
             Clip.copy(app, entry.optString("code"));
             if (entry.optLong("period") == 0) Core.ask("next", "key", key);
             Core.ask("used", "key", key);
+            // The one that was copied is used up, so the next press gives the one after it.
+            if (entry.optLong("period") == 0) entry = Core.ask("entry", "key", key);
             ValueAnimator shown = ValueAnimator.ofFloat(0, 1, 1, 1, 1, 0).setDuration(1500);
             shown.addUpdateListener(a -> {
                 copied = (float) a.getAnimatedValue();
@@ -231,6 +233,10 @@ final class EntryPage extends Page {
     }
 
     private void tick() {
+        if (Core.slow) {
+            if (isAttachedToWindow()) postDelayed(tick, 100);
+            return;
+        }
         if (!Core.open()) return;
         long period = entry.optLong("period"), now = Core.now() / 1000;
         if (period > 0 && now / period != turn) {

@@ -74,12 +74,12 @@ final class BringPage extends Page {
             try {
                 read = InStep.read(app.getContentResolver(), from);
                 called = called(app, from);
-            } catch (IOException | SecurityException e) {
+            } catch (IOException e) {
                 app.main.post(() -> app.say("That file couldn't be opened."));
             }
             byte[] bytes = read;
             String its = called;
-            if (bytes != null) app.main.post(() -> {
+            if (bytes != null) later(() -> {
                 forget();
                 file = bytes;
                 name = its;
@@ -96,37 +96,43 @@ final class BringPage extends Page {
         InStep.work.execute(() -> {
             JSONObject got = null;
             String why = null;
+            Core.slow = true;
             try {
                 got = Core.read(name, of, word);
             } catch (IllegalStateException e) {
                 why = e.getMessage();
             } finally {
+                Core.slow = false;
                 if (word != null) Arrays.fill(word, (byte) 0);
             }
             JSONObject now = got;
             String say = why;
             app.main.post(() -> {
                 busy = false;
-                if (now == null) {
-                    app.say(say);
-                    if (found == null) forget();
-                    return;
-                }
-                if (now.optBoolean("locked") && now.optBoolean("wrong") && password != null) {
-                    app.say("That's not its password.");
-                    password.selectAll();
-                    return;
-                }
-                found = now;
-                replace = false;
-                // A copy's own groups come along. Another app's folders wait to be asked for.
-                group = now.optBoolean("own");
-                if (!now.optBoolean("locked")) wipe();
-                app.hideKeys();
-                app.quiet();
-                draw();
+                now(() -> read(now, say));
             });
         });
+    }
+
+    private void read(JSONObject now, String say) {
+        if (now == null) {
+            app.say(say);
+            if (found == null) forget();
+            return;
+        }
+        if (now.optBoolean("locked") && now.optBoolean("wrong") && password != null) {
+            app.say("That's not its password.");
+            password.selectAll();
+            return;
+        }
+        found = now;
+        replace = false;
+        // A copy's own groups come along. Another app's folders wait to be asked for.
+        group = now.optBoolean("own");
+        if (!now.optBoolean("locked")) wipe();
+        app.hideKeys();
+        app.quiet();
+        draw();
     }
 
     private void locked() {
@@ -221,6 +227,7 @@ final class BringPage extends Page {
     }
 
     private void add() {
+        if (!app.pages.contains(this)) return;
         app.tried(() -> {
             JSONObject done = Core.ask("bring in", "replace", replace, "group", group);
             int passwords = done.optInt("passwords"), codes = done.optInt("codes"), updated = done.optInt("updated"), groups = done.optInt("groups");

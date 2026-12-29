@@ -20,6 +20,10 @@ final class EditPage extends Page {
     private final ImageView eye;
     private boolean seen, warned, touched;
     private Runnable after;
+    /** What it all said at first, so that only what's changed in here is saved, and nothing that came in from the PC since is undone. */
+    private JSONObject from;
+    /** For a code by itself. */
+    private boolean bare;
 
     EditPage(MainActivity app, JSONObject entry, String name) {
         super(app);
@@ -67,7 +71,10 @@ final class EditPage extends Page {
             remove.setBackground(Look.round(0xFF2B2325, 16));
             Look.press(remove, 16, this::remove);
             Look.add(in, remove, -1, 54);
+            from = said();
         }
+        // What was just copied out of here is about to be used somewhere, so it has to be here afterwards.
+        ((Look.Box) password).copied = () -> touched = true;
         TextWatcher watch = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -80,6 +87,11 @@ final class EditPage extends Page {
     /** A code by itself, from a key that's typed or pasted. */
     EditPage(MainActivity app) {
         this(app, null, "");
+        bare();
+    }
+
+    private void bare() {
+        bare = true;
         heading.setText("New code");
         password.setText("");
         see(false);
@@ -87,6 +99,50 @@ final class EditPage extends Page {
         without(url);
         ((View) line(notes).getParent()).setVisibility(View.GONE);
         touched = false;
+    }
+
+    /** What was half typed when Stash was left. */
+    EditPage(MainActivity app, JSONObject draft) {
+        this(app, known(draft), "");
+        if (draft.optBoolean("bare")) bare();
+        title.setText(draft.optString("title"));
+        username.setText(draft.optString("username"));
+        password.setText(draft.optString("password"));
+        url.setText(draft.optString("url"));
+        notes.setText(draft.optString("notes"));
+        code.setText(draft.optString("code"));
+        // If it was removed on the PC meanwhile, it's a new one.
+        from = key.isEmpty() ? null : draft.optJSONObject("from");
+        see(false);
+        touched = true;
+    }
+
+    private static JSONObject known(JSONObject draft) {
+        if (draft.optString("key").isEmpty()) return null;
+        try {
+            return Core.ask("entry", "key", draft.optString("key"));
+        } catch (IllegalStateException gone) {
+            return null;
+        }
+    }
+
+    private JSONObject said() {
+        try {
+            return new JSONObject().put("title", title.getText().toString()).put("username", username.getText().toString()).put("password", password.getText().toString())
+                .put("url", url.getText().toString()).put("notes", notes.getText().toString());
+        } catch (org.json.JSONException never) {
+            throw new IllegalStateException(never);
+        }
+    }
+
+    /** Puts it away sealed, for when Stash is opened again. */
+    void keep() {
+        if (!touched || after != null) return;
+        try {
+            Core.ask("keep draft", "draft", said().put("key", key).put("code", code.getText().toString()).put("bare", bare).put("from", from));
+        } catch (org.json.JSONException never) {
+            throw new IllegalStateException(never);
+        }
     }
 
     private static View line(EditText of) { return (View) of.getParent(); }
@@ -156,9 +212,12 @@ final class EditPage extends Page {
     private void scanned(String text) { code.setText(text); }
 
     private void save() {
+        // It's on its way out already.
+        if (!app.pages.contains(this)) return;
         app.tried(() -> {
-            Core.ask("save", "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
+            Core.ask("save", "from", from, "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
                 "url", url.getText().toString(), "notes", notes.getText().toString(), "code", code.getText().toString());
+            if (after == null) Core.ask("drop draft");
             touched = false;
             app.close(this);
             app.changed();
@@ -167,8 +226,10 @@ final class EditPage extends Page {
     }
 
     private void remove() {
+        if (!app.pages.contains(this)) return;
         app.tried(() -> {
             Core.ask("remove", "key", key);
+            Core.ask("drop draft");
             touched = false;
             app.close(this);
             app.changed();
@@ -178,7 +239,10 @@ final class EditPage extends Page {
 
     @Override boolean back() {
         if (!touched || warned) {
-            if (after == null) return false;
+            if (after == null) {
+                app.tried(() -> Core.ask("drop draft"));
+                return false;
+            }
             after.run();
             return true;
         }

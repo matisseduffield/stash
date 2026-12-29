@@ -209,22 +209,17 @@ final class LogosPage extends Page {
         InStep.work.execute(() -> {
             String why = null;
             try {
-                Bitmap read = ImageDecoder.decodeBitmap(ImageDecoder.createSource(app.getContentResolver(), from), (decoder, info, source) -> {
-                    int wide = info.getSize().getWidth(), high = info.getSize().getHeight();
-                    float much = Math.min(1, PICTURE / (float) Math.max(wide, high));
-                    decoder.setTargetSize(Math.max(1, Math.round(wide * much)), Math.max(1, Math.round(high * much)));
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                });
+                Bitmap read = small(from);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 read.compress(Bitmap.CompressFormat.PNG, 100, out);
                 Core.logo(key, out.toByteArray(), Core.now());
-            } catch (IOException | SecurityException e) {
+            } catch (IOException e) {
                 why = "That picture couldn't be opened.";
             } catch (IllegalStateException e) {
                 why = e.getMessage();
             }
             String say = why;
-            app.main.post(() -> {
+            later(() -> {
                 if (say != null) app.say(say);
                 else {
                     app.close(this);
@@ -232,6 +227,19 @@ final class LogosPage extends Page {
                 }
             });
         });
+    }
+
+    private Bitmap small(Uri from) throws IOException {
+        try {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(app.getContentResolver(), from), (decoder, info, source) -> {
+                int wide = info.getSize().getWidth(), high = info.getSize().getHeight();
+                float much = Math.min(1, PICTURE / (float) Math.max(wide, high));
+                decoder.setTargetSize(Math.max(1, Math.round(wide * much)), Math.max(1, Math.round(high * much)));
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+        } catch (RuntimeException e) {
+            throw new IOException(e);
+        }
     }
 
     @Override protected void onSizeChanged(int width, int height, int before, int was) {

@@ -517,6 +517,7 @@ final class ListPage extends Page {
             // This one is used up with that.
             if (item.row.optLong("period") == 0) Core.ask("next", "key", item.key());
             Core.ask("used", "key", item.key());
+            if (item.row.optLong("period") == 0) fresh(item, Core.<JSONObject>ask("entry", "key", item.key()).optString("code"));
             // It has no tile to open it with.
             if (!item.row.optBoolean("login")) app.say("Hold it to open it.");
             copied = item.key();
@@ -529,6 +530,14 @@ final class ListPage extends Page {
         });
     }
 
+    private static void fresh(Item item, String code) {
+        try {
+            item.row.put("code", code);
+        } catch (JSONException never) {
+            throw new IllegalStateException(never);
+        }
+    }
+
     /** Draws the codes that can be seen again. */
     private void touch() {
         glass.invalidate();
@@ -538,6 +547,10 @@ final class ListPage extends Page {
     }
 
     private void tick() {
+        if (Core.slow) {
+            postDelayed(tick, 100);
+            return;
+        }
         if (!Core.open()) return;
         long now = Core.now() / 1000;
         if (now != second) {
@@ -553,11 +566,7 @@ final class ListPage extends Page {
                 Map<String, String> codes = new HashMap<>();
                 for (int i = 0; i < fresh.length(); i++) codes.put(fresh.optJSONObject(i).optString("key"), fresh.optJSONObject(i).optString("code"));
                 for (Object line : lines) if (line instanceof Cards cards) for (Item item : cards.items) {
-                    try {
-                        if (codes.containsKey(item.key())) item.row.put("code", codes.get(item.key()));
-                    } catch (JSONException never) {
-                        throw new IllegalStateException(never);
-                    }
+                    if (codes.containsKey(item.key())) fresh(item, codes.get(item.key()));
                 }
             });
         }

@@ -15,6 +15,8 @@ final class Form<Id> {
     String typedUser = "", typedPassword = "";
     /** A page that comes without encryption gets nothing. */
     boolean safe = true;
+    /** Without a word on whether it's encrypted, nothing goes in there without asking. */
+    boolean sure = true;
 
     private static final List<String> CODES = List.of("one-time-code", "onetimecode", "one_time", "smsotp", "2faapp", "otp", "totp", "2fa", "mfa", "twofactor", "two-factor", "two_factor", "authenticator", "verification", "verify_code", "securitycode", "passcode");
     private static final List<String> USERS = List.of("username", "user_name", "user-name", "userid", "user_id", "user-id", "login", "email", "e-mail", "emailaddress", "identifier", "account", "signin", "sign_in", "loginfmt");

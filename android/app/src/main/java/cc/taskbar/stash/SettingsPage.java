@@ -74,10 +74,10 @@ final class SettingsPage extends Page {
             LinearLayout first = card(in);
             if (Finger.possible(app)) toggle(first, Sign.FINGER, "Unlock with a finger", Finger.on(app), on -> {
                 if (!on) Finger.off(app);
-                else Finger.turnOn(app, why -> {
+                else Finger.turnOn(app, why -> now(() -> {
                     app.say(why);
                     again();
-                });
+                }));
             });
             choice(first, Sign.TIMER, "Lock", "lock", 0, new int[] {0, 60, 300}, new String[] {"When I leave", "After 1 minute", "After 5 minutes"});
             option(first, Sign.KEY, "Master password", "Change", go(), () -> app.go(new MasterPage(app)));
@@ -110,11 +110,12 @@ final class SettingsPage extends Page {
         private void save() {
             app.newFile("Stash backup " + java.time.LocalDate.now() + ".vault", to -> InStep.work.execute(() -> {
                 String said;
-                try (java.io.OutputStream out = app.getContentResolver().openOutputStream(to, "wt")) {
-                    if (out == null) throw new java.io.IOException();
-                    out.write(Core.backup());
-                    said = "Saved. It opens with your master password.";
-                } catch (java.io.IOException | SecurityException e) {
+                try {
+                    // Made before the file is touched, and read back after.
+                    byte[] sealed = Core.backup();
+                    InStep.write(app.getContentResolver(), to, sealed, 0);
+                    said = Arrays.equals(sealed, InStep.read(app.getContentResolver(), to)) ? "Saved. It opens with your master password." : "It wasn't kept there as it should be. Try another place.";
+                } catch (java.io.IOException e) {
                     said = "It couldn't be saved there.";
                 } catch (IllegalStateException e) {
                     said = e.getMessage();
@@ -245,11 +246,13 @@ final class SettingsPage extends Page {
             InStep.work.execute(() -> {
                 String why = "That's not the one you have now.";
                 boolean done = false;
+                Core.slow = true;
                 try {
                     done = Core.change(was, now, Core.now());
                 } catch (IllegalStateException e) {
                     why = e.getMessage();
                 } finally {
+                    Core.slow = false;
                     Arrays.fill(was, (byte) 0);
                     Arrays.fill(now, (byte) 0);
                 }
@@ -258,15 +261,17 @@ final class SettingsPage extends Page {
                 app.main.post(() -> {
                     busy = false;
                     if (!changed) { app.say(say); return; }
-                    for (EditText one : new EditText[] {old, first, second}) one.getText().clear();
-                    Finger.typed(app);
-                    // What a finger opened was the old one's.
+                    // What a finger opened was the old one's. Also if Stash was left meanwhile.
                     boolean finger = Finger.on(app);
+                    Finger.typed(app);
                     Finger.off(app);
-                    app.close(this);
-                    app.again();
-                    if (finger) Finger.turnOn(app, problem -> app.again());
-                    else app.say("Changed.");
+                    now(() -> {
+                        for (EditText one : new EditText[] {old, first, second}) one.getText().clear();
+                        app.close(this);
+                        app.again();
+                        if (finger) Finger.turnOn(app, problem -> app.again());
+                        else app.say("Changed.");
+                    });
                 });
             });
         }

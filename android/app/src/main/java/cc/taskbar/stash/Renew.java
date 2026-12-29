@@ -141,7 +141,7 @@ final class Renew {
                 if (code <= code(app)) Files.deleteIfExists(file(app).toPath());
                 // Not on someone's mobile data without asking.
                 else if (!file(app).exists() && !app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered()) fetch(app, now, 0);
-            } catch (IOException | JSONException | SecurityException | PackageManager.NameNotFoundException e) {
+            } catch (IOException | JSONException | RuntimeException | PackageManager.NameNotFoundException e) {
                 trouble = "GitHub can't be reached just now.";
             } catch (Wrong e) {
                 trouble = "The new version isn't right, so it was thrown away.";
@@ -385,6 +385,8 @@ final class Renew {
         File file = file(app);
         right(app, file);
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
+        // What Android still says about those doesn't count any more.
+        mine = 0;
         for (PackageInstaller.SessionInfo old : installer.getMySessions()) {
             try {
                 installer.abandonSession(old.getSessionId());

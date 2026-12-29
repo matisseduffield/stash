@@ -24,6 +24,14 @@ abstract class Page extends FrameLayout {
     /** Something may have changed, here or on the PC. */
     void again() {}
 
+    /** For what comes back later, from Android or from off to the side: only if this page is still there, and Stash still open. */
+    void later(Runnable what) { app.main.post(() -> now(what)); }
+
+    void now(Runnable what) { if (app.pages.contains(this)) app.open(what); }
+
+    /** One that's on its way out takes no more presses, or the last one would count twice. */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent touch) { return !isEnabled() || super.dispatchTouchEvent(touch); }
+
     /** Back was pressed. True if the page did something with it itself. */
     boolean back() { return false; }
 

@@ -76,7 +76,7 @@ final class Look {
 
     /** Somewhere to type. The keyboard is asked not to learn from it, which most keyboards keep to. */
     static EditText field(Context context, String hint, boolean secret) {
-        EditText out = new EditText(context);
+        EditText out = new Box(context, secret);
         dress(out, 16, false, TEXT);
         out.setHint(hint);
         out.setHintTextColor(FAINT);
@@ -90,6 +90,28 @@ final class Look {
         // Nothing of it goes to the state Android keeps when it closes an app.
         out.setSaveEnabled(false);
         return out;
+    }
+
+    /** What's copied out of a secret one by hand is cleared again too, like everything else that Stash copies. */
+    static final class Box extends EditText {
+        private final boolean secret;
+        Runnable copied = () -> {};
+
+        Box(Context context, boolean secret) {
+            super(context);
+            this.secret = secret;
+        }
+
+        @Override public boolean onTextContextMenuItem(int id) {
+            if (!secret || id != android.R.id.copy && id != android.R.id.cut) return super.onTextContextMenuItem(id);
+            int from = Math.min(getSelectionStart(), getSelectionEnd()), to = Math.max(getSelectionStart(), getSelectionEnd());
+            // Not while it can't be seen: Android doesn't offer it then either.
+            if (from < 0 || from == to || getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod) return true;
+            Clip.copy(getContext(), getText().subSequence(from, to).toString());
+            if (id == android.R.id.cut) getText().delete(from, to); else setSelection(to);
+            copied.run();
+            return true;
+        }
     }
 
     static GradientDrawable round(int colour, float radius) {

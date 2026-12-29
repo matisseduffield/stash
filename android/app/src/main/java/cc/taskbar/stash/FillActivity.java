@@ -15,7 +15,7 @@ import org.json.JSONObject;
 public final class FillActivity extends MainActivity {
     private String host, app, label;
     private AutofillId user, password, code;
-    private boolean save, was, done;
+    private boolean save, was, done, browser, sure;
 
     @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle state) {
@@ -26,6 +26,9 @@ public final class FillActivity extends MainActivity {
         user = asked.getParcelableExtra("user");
         password = asked.getParcelableExtra("password");
         code = asked.getParcelableExtra("code");
+        // A browser without the address of its page could be showing any.
+        browser = asked.getBooleanExtra("browser", false);
+        sure = asked.getBooleanExtra("sure", true);
         save = asked.getAction() != null && asked.getAction().startsWith("save");
         super.onCreate(state);
     }
@@ -52,14 +55,25 @@ public final class FillActivity extends MainActivity {
         super.start();
     }
 
+    /** Whoever opens it from here on does it for this, so it's closed again with this. */
+    @Override void door() {
+        was = false;
+        super.door();
+    }
+
+    private JSONArray fits() { return Core.ask("fits", "host", host, "app", browser ? "" : app); }
+
+    /** May this one go in without asking? Only at the very address it's for, or where someone said yes to it before. */
+    boolean sure(JSONObject row) { return sure && row.optBoolean("sure"); }
+
     /** It's open now. */
     @Override void home() {
         if (save) { keep(); return; }
-        JSONArray fits = Core.ask("fits", "host", host, "app", app);
+        JSONArray fits = fits();
         JSONArray good = new JSONArray();
         // For a box that wants a code, only what has one.
         for (int i = 0; i < fits.length(); i++) if (!codeOnly() || fits.optJSONObject(i).has("code")) good.put(fits.optJSONObject(i));
-        if (good.length() == 1) fill(good.optJSONObject(0).optString("key"));
+        if (good.length() == 1 && sure(good.optJSONObject(0))) fill(good.optJSONObject(0).optString("key"));
         else only(new PickPage(this, good));
     }
 
@@ -87,10 +101,9 @@ public final class FillActivity extends MainActivity {
         });
     }
 
-    /** One that was picked by hand. For an app it's remembered; for a page never, as there the address decides. */
-    void picked(String key) {
-        if (page()) { fill(key); return; }
-        if (!app.isEmpty()) tried(() -> Core.ask("remember app", "key", key, "app", app));
+    /** One that was picked by hand. For an app it's remembered, and for a page if it's one of the same owner. Otherwise the address decides every time. */
+    void picked(String key, boolean near) {
+        if (page() ? near && sure : !browser && !app.isEmpty()) tried(() -> Core.ask("remember app", "key", key, "app", app, "host", host));
         fill(key);
     }
 
@@ -99,7 +112,7 @@ public final class FillActivity extends MainActivity {
         FillService.typed = null;
         if (typed == null) { finish(); return; }
         JSONObject same = null;
-        JSONArray fits = Core.ask("fits", "host", host, "app", app);
+        JSONArray fits = fits();
         for (int i = 0; i < fits.length(); i++) {
             JSONObject entry = Core.ask("entry", "key", fits.optJSONObject(i).optString("key"));
             if (typed.typedUser.isEmpty() ? fits.length() == 1 : entry.optString("username").equalsIgnoreCase(typed.typedUser)) same = entry;
@@ -122,6 +135,12 @@ public final class FillActivity extends MainActivity {
         if (!done && !was && Core.open()) Core.close();
         done = true;
         super.finish();
+    }
+
+    @Override protected void onDestroy() {
+        // What was typed there isn't kept if nobody wanted it kept.
+        if (save && isFinishing()) FillService.typed = null;
+        super.onDestroy();
     }
 
     @Override boolean closes() { return !was; }

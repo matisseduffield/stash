@@ -28,6 +28,8 @@ final class Core {
     static native void take(byte[] copy, byte[] password, long clock);
     static native boolean unlock(byte[] password);
     static native boolean unlockKeys(byte[] keys);
+    /** Puts the newest copy that opens with this in the place of a store that's damaged or gone. When it was saved, in seconds, or 0 if none opens. */
+    static native long rescue(byte[] password, long clock);
     static native byte[] keys();
     static native boolean change(byte[] old, byte[] password, long clock);
     private static native void lock();
@@ -47,6 +49,8 @@ final class Core {
     private static final LruCache<Integer, Bitmap> icons = new LruCache<>(300);
     /** Goes up with every change, so pages know to look again. */
     static volatile int changes;
+    /** It's making a key from a password, which takes a moment. Whatever only draws doesn't wait for it. */
+    static volatile boolean slow;
     /** For tests, which need the time to stand still. */
     static long pretend;
 

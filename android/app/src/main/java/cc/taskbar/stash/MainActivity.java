@@ -21,6 +21,8 @@ import android.window.OnBackInvokedDispatcher;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** The app's one window. Its pages lie on top of each other. */
 public class MainActivity extends Activity {
@@ -84,8 +86,26 @@ public class MainActivity extends Activity {
 
     void home() {
         only(new ListPage(this));
+        tried(() -> {
+            JSONObject draft = Core.ask("draft");
+            if (draft == null) return;
+            go(new EditPage(this, draft));
+            say("This wasn't saved yet.");
+        });
         step();
         Renew.look(this);
+    }
+
+    /** What's half typed on a page is sealed and put away, so that leaving for a moment, or Stash locking, doesn't lose it. */
+    void draft() {
+        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof EditPage edit) tried(edit::keep);
+    }
+
+    /** Runs something that needs Stash to be open. If it was locked meanwhile, that's what shows. */
+    boolean open(Runnable what) {
+        if (Core.open()) return tried(what);
+        if (!isDestroyed() && (pages.isEmpty() || !(pages.get(0) instanceof Door))) door();
+        return false;
     }
 
     /** The store was just opened. */
@@ -97,17 +117,29 @@ public class MainActivity extends Activity {
     void step() {
         InStep.now(this, changed -> {
             if (changed) again();
+            both();
             // On that very page it already says so.
             if (InStep.newCode() && !told && !pages.isEmpty() && !(pages.get(pages.size() - 1) instanceof PcPage)) say("Your PC has a new code. Link it again in the settings.");
             told = InStep.newCode();
         });
     }
 
+    /** A password that was changed on both sides at once: the later one counts, and the other isn't lost. */
+    void both() {
+        JSONArray[] all = {null};
+        if (!Core.open() || !tried(() -> all[0] = Core.ask("both"))) return;
+        JSONArray names = all[0];
+        if (names.length() > 0) say((names.length() == 1 ? names.optString(0) + " was" : names.length() + " passwords were") + " changed on your PC too. The other one is under Earlier passwords.");
+    }
+
     /** Something was changed here. */
     void changed() {
         Core.changes++;
         again();
-        InStep.soon(this, this::again);
+        InStep.soon(this, () -> {
+            again();
+            both();
+        });
     }
 
     void again() {
@@ -129,6 +161,11 @@ public class MainActivity extends Activity {
         pages.clear();
         pages.add(page);
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        if (page instanceof Door) {
+            // Nothing of what was there stays on for even a moment, or could still be typed in.
+            old.forEach(root::removeView);
+            old.clear();
+        }
         page.setAlpha(old.isEmpty() ? 1 : 0);
         page.animate().alpha(1).setDuration(Look.SMOOTH).withEndAction(() -> old.forEach(root::removeView));
     }
@@ -209,9 +246,13 @@ public class MainActivity extends Activity {
 
     void lock() {
         main.removeCallbacks(shut);
-        if (Core.state().equals("open")) Core.close();
-        if (pages.isEmpty() || !(pages.get(0) instanceof Door)) door();
+        for (MainActivity one : there) one.draft();
+        if (Core.open()) Core.close();
+        doors();
     }
+
+    /** It's locked, so no window shows anything any more. */
+    static void doors() { for (MainActivity one : new ArrayList<>(there)) if (!one.isFinishing() && !one.isDestroyed() && one.root != null && (one.pages.isEmpty() || !(one.pages.get(0) instanceof Door))) one.door(); }
 
     /** Someone left while the password was still being looked at, when there was nothing to lock yet. */
     boolean gone() { return isDestroyed() || left != 0 && lockAfter(this) == 0; }
@@ -224,6 +265,7 @@ public class MainActivity extends Activity {
         if (isChangingConfigurations()) return;
         if (!away) Renew.left(this);
         left = Core.now();
+        draft();
         int after = away ? 120 : lockAfter(this);
         if (after == 0) lock(); else main.postDelayed(shut, after * 1000L);
     }
@@ -275,7 +317,10 @@ public class MainActivity extends Activity {
         there.remove(this);
         unregisterReceiver(dark);
         main.removeCallbacksAndMessages(null);
-        if (isFinishing() && closes() && Core.open()) Core.close();
+        if (isFinishing() && closes() && Core.open()) {
+            Core.close();
+            doors();
+        }
         super.onDestroy();
     }
 
@@ -291,7 +336,24 @@ public class MainActivity extends Activity {
     }
 
     private void choose(Intent ask, Consumer<Uri> then) {
-        chosen = then;
+        Page by = pages.get(pages.size() - 1);
+        boolean made = Intent.ACTION_CREATE_DOCUMENT.equals(ask.getAction());
+        chosen = file -> {
+            // Stash may have locked meanwhile, and then the page that asked is gone.
+            if (pages.contains(by)) {
+                tried(() -> then.accept(file));
+                return;
+            }
+            say("Stash was locked meanwhile. Open it and try again.");
+            // Android made an empty file already.
+            if (made) InStep.work.execute(() -> {
+                try {
+                    android.provider.DocumentsContract.deleteDocument(getContentResolver(), file);
+                } catch (java.io.IOException | RuntimeException e) {
+                    // Then it stays, empty.
+                }
+            });
+        };
         away = true;
         try {
             startActivityForResult(ask, 1);
@@ -313,7 +375,8 @@ public class MainActivity extends Activity {
             then.accept(true);
             return;
         }
-        allowed = then;
+        Page by = pages.get(pages.size() - 1);
+        allowed = yes -> { if (pages.contains(by)) then.accept(yes); };
         away = true;
         requestPermissions(new String[] {what}, 2);
     }

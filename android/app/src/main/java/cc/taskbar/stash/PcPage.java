@@ -39,11 +39,11 @@ final class PcPage extends Page {
     }
 
     @Override void again() {
+        Object heard = Core.ask("linked");
         removeAllViews();
         LinearLayout all = whole();
         head(all, "Your PC");
         LinearLayout in = scroll(all);
-        Object heard = Core.ask("linked");
         boolean linked = heard != null, file = InStep.on(app), well = linked && file && InStep.trouble == null && !anew && code == null;
         anew |= linked && (code != null || InStep.newCode());
 
@@ -111,12 +111,12 @@ final class PcPage extends Page {
             byte[] read = null;
             try {
                 read = InStep.read(app.getContentResolver(), uri);
-            } catch (IOException | SecurityException e) {
+            } catch (IOException e) {
                 // The one from before may be gone. Then it's chosen by hand.
                 if (!uri.equals(InStep.file(app))) app.main.post(() -> app.say("That file couldn't be opened."));
             }
             byte[] found = read;
-            if (found != null) app.main.post(() -> {
+            if (found != null) later(() -> {
                 letter = found;
                 file = uri;
                 again();
@@ -132,30 +132,38 @@ final class PcPage extends Page {
         field.getText().clear();
         InStep.work.execute(() -> {
             String why = null;
+            Core.slow = true;
             try {
                 if (!Core.link(code, password, called(), letter)) why = "It didn't open. Check the password, and that it's the file from this PC.";
             } catch (IllegalStateException e) {
                 why = e.getMessage();
             } finally {
+                Core.slow = false;
                 Arrays.fill(password, (byte) 0);
             }
             String say = why;
             app.main.post(() -> {
                 busy = false;
                 if (say != null) {
-                    app.say(say);
+                    // If it's locked by now, there's nothing to say about it.
+                    now(() -> app.say(say));
                     return;
                 }
-                code = null;
-                letter = null;
-                anew = false;
-                InStep.trouble = null;
-                app.hideKeys();
-                app.quiet();
+                // It's linked, so the file belongs with it even if Stash was left right after.
                 if (!file.equals(InStep.file(app))) app.tried(() -> InStep.choose(app, file));
-                look();
+                now(this::linked);
             });
         });
+    }
+
+    private void linked() {
+        code = null;
+        letter = null;
+        anew = false;
+        InStep.trouble = null;
+        app.hideKeys();
+        app.quiet();
+        look();
     }
 
     /** What this phone goes by, for the PC to show. */
@@ -191,6 +199,7 @@ final class PcPage extends Page {
         InStep.now(app, changed -> {
             busy = false;
             app.again();
+            app.both();
         });
     }
 

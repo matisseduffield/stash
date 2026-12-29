@@ -139,6 +139,174 @@ fn pages_and_apps_get_only_their_own() {
     assert_eq!(fits(&mut phone, "", "com.github.android 1"), ["GitHub"]);
     // The same name, signed by someone else.
     assert!(fits(&mut phone, "", "com.github.android 2").is_empty());
+    // A neighbour is offered, but nothing goes in there before someone said yes, and that holds for that very page only.
+    let sure = |phone: &mut Phone, host: &str| ask(phone, "fits", json!({"host": host, "app": ""}))[0]["sure"].clone();
+    assert_eq!((sure(&mut phone, "www.github.com"), sure(&mut phone, "gist.github.com")), (json!(true), json!(false)));
+    ask(&mut phone, "remember app", json!({"key": github, "app": "com.brave.browser 1", "host": "gist.github.com"}));
+    assert_eq!((sure(&mut phone, "gist.github.com"), sure(&mut phone, "other.github.com")), (json!(true), json!(false)));
+    assert!(fits(&mut phone, "", "com.brave.browser 1").is_empty() && fits(&mut phone, "", "").is_empty());
+    // Not even a yes takes it to someone else's page.
+    ask(&mut phone, "remember app", json!({"key": github, "app": "", "host": "github.com.example.org"}));
+    assert!(fits(&mut phone, "github.com.example.org", "").is_empty());
+}
+
+/// A phone with one login that's linked, and its PC.
+fn linked(folder: &Folder) -> (Phone, Notebook, Contents, Passwords, Vec<u8>, String) {
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let key = ask(&mut phone, "save", json!({"title": "GitHub", "username": "alex", "password": "first", "url": "github.com"})).as_str().unwrap().to_owned();
+    let mut pc = Notebook::new("on the PC").unwrap();
+    let (mut contents, mut open) = (Contents::default(), Passwords::default());
+    let letter = pc.step(None, &mut contents, &mut open, NOW * 1000).unwrap().letter.unwrap();
+    assert!(phone.link(&pc.code(), "on the PC", "Pixel", &letter).unwrap());
+    let letter = phone.step(Some(&letter), NOW * 1000).unwrap().letter.unwrap();
+    pc.step(Some(&letter), &mut contents, &mut open, (NOW + 1) * 1000).unwrap();
+    (phone, pc, contents, open, letter, key)
+}
+
+#[test]
+fn a_form_that_was_open_changes_only_what_was_changed_in_it() {
+    let folder = Folder::new("form");
+    let (mut phone, mut pc, mut contents, mut open, letter, key) = linked(&folder);
+    let from = json!({"title": "GitHub", "username": "alex", "password": "first", "url": "github.com", "notes": ""});
+    // The form is open when this comes in from the PC.
+    open.logins[0].set_password(Zeroizing::new("newer".into()), NOW + 5);
+    open.logins[0].notes = Zeroizing::new("from the PC".into());
+    let letter = pc.step(Some(&letter), &mut contents, &mut open, (NOW + 5) * 1000).unwrap().letter.unwrap();
+    phone.step(Some(&letter), (NOW + 6) * 1000).unwrap();
+    phone.call("save", &json!({"key": key, "title": "GitHub", "username": "alex2", "password": "first", "url": "github.com", "notes": "", "from": from}), (NOW + 9) * 1000).unwrap();
+    let letter = phone.step(Some(&letter), (NOW + 10) * 1000).unwrap().letter.unwrap();
+    pc.step(Some(&letter), &mut contents, &mut open, (NOW + 11) * 1000).unwrap();
+    let login = &open.logins[0];
+    assert_eq!((login.username.as_str(), login.password.as_str(), login.notes.as_str()), ("alex2", "newer", "from the PC"));
+    // What was changed in it counts, and the one from the PC is among the earlier ones.
+    phone.call("save", &json!({"key": key, "title": "GitHub", "username": "alex2", "password": "mine", "url": "github.com", "notes": "", "from": from}), (NOW + 12) * 1000).unwrap();
+    assert_eq!(phone.password(&key).unwrap().as_str(), "mine");
+    assert_eq!(phone.earlier(&key, 0).unwrap().as_str(), "newer");
+}
+
+#[test]
+fn a_password_changed_on_both_sides_is_told_once() {
+    let folder = Folder::new("both");
+    let (mut phone, mut pc, mut contents, mut open, letter, key) = linked(&folder);
+    open.logins[0].set_password(Zeroizing::new("from the PC".into()), NOW + 5);
+    let theirs = pc.step(Some(&letter), &mut contents, &mut open, (NOW + 5) * 1000).unwrap().letter.unwrap();
+    phone.call("save", &json!({"key": key, "title": "GitHub", "password": "from the phone"}), (NOW + 6) * 1000).unwrap();
+    phone.step(Some(&theirs), (NOW + 7) * 1000).unwrap();
+    assert_eq!(ask(&mut phone, "both", json!({})), json!(["GitHub"]));
+    assert_eq!(ask(&mut phone, "both", json!({})), json!([]));
+    assert_eq!((phone.password(&key).unwrap().as_str(), phone.earlier(&key, 0).unwrap().as_str()), ("from the phone", "from the PC"));
+}
+
+#[test]
+fn a_new_master_password_is_all_or_nothing() {
+    let folder = Folder::new("change");
+    let (mut phone, .., key) = linked(&folder);
+    ask(&mut phone, "remember app", json!({"key": key, "app": "com.github.android 1"}));
+    let is_linked = |phone: &mut Phone| ask(phone, "linked", json!({})).is_u64() && !ask(phone, "fits", json!({"host": "", "app": "com.github.android 1"})).as_array().unwrap().is_empty();
+    // No room for one of the files: a folder is in its way.
+    for blocked in ["step.dat.new.tmp", "apps.dat.new.tmp", "vault.dat.tmp"] {
+        fs::create_dir_all(folder.0.join(blocked)).unwrap();
+        assert!(phone.change_password("made up", "newer", NOW + 1).is_err(), "{blocked}");
+        fs::remove_dir(folder.0.join(blocked)).unwrap();
+        assert_eq!(phone.password(&key).unwrap().as_str(), "first");
+        phone.lock();
+        assert!(!phone.unlock("newer").unwrap() && phone.unlock("made up").unwrap() && is_linked(&mut phone), "{blocked}");
+    }
+    // Cut off right after the store was saved, so the rest still waits beside the old ones.
+    let old = ["step.dat", "apps.dat"].map(|name| (folder.0.join(name), fs::read(folder.0.join(name)).unwrap()));
+    assert!(phone.change_password("made up", "newer", NOW + 2).unwrap());
+    phone.lock();
+    for (file, bytes) in &old {
+        fs::rename(file, file.with_extension("dat.new")).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    assert!(!phone.unlock("made up").unwrap() && phone.unlock("newer").unwrap() && is_linked(&mut phone));
+    phone.lock();
+    assert!(phone.unlock("newer").unwrap() && is_linked(&mut phone));
+    assert!(old.iter().all(|(file, _)| !file.with_extension("dat.new").exists()));
+}
+
+#[test]
+fn a_damaged_store_comes_back_from_its_copies() {
+    let folder = Folder::new("damaged");
+    let (mut phone, .., key) = linked(&folder);
+    let file = vault::file(&folder.0);
+    let good = fs::read(&file).unwrap();
+    assert!(phone.rescue("made up", NOW * 1000).is_err());
+    // In the middle, in the salt, empty, and full of zeros.
+    let spoil = |at: usize| { let mut bytes = good.clone(); bytes[at] ^= 1; bytes };
+    for (n, bad) in [spoil(good.len() / 2), spoil(12), Vec::new(), vec![0; good.len()]].into_iter().enumerate() {
+        phone.lock();
+        fs::write(&file, &bad).unwrap();
+        assert!(phone.unlock("made up").unwrap_err().contains("damaged"), "{n}");
+        assert_eq!(phone.state(), "damaged");
+        assert_eq!(phone.rescue("something else", (NOW + 10) * 1000).unwrap(), None);
+        assert_eq!(fs::read(&file).unwrap(), bad);
+        assert!(phone.rescue("made up", (NOW + 20 + n as u64) * 1000).unwrap().is_some());
+        assert_eq!((phone.state(), phone.password(&key).unwrap().as_str()), ("open", "first"));
+        assert!(ask(&mut phone, "linked", json!({})).is_u64());
+        // The damaged one is still there.
+        assert!(bad.is_empty() || vault::spares(&folder.0).iter().any(|spare| fs::read(&spare.path).unwrap() == bad), "{n}");
+        phone.lock();
+        assert!(phone.unlock("made up").unwrap());
+    }
+    // Gone altogether, along with the latest copy: the one from earlier that day comes back, and what was written down since with it.
+    phone.call("save", &json!({"title": "Spotify", "password": "p3"}), (NOW + 86_400) * 1000).unwrap();
+    phone.call("save", &json!({"title": "Netflix", "password": "p4"}), (NOW + 86_460) * 1000).unwrap();
+    phone.lock();
+    fs::remove_file(&file).unwrap();
+    fs::remove_file(vault::backups(&folder.0).join("vault latest.dat")).unwrap();
+    assert_eq!(phone.state(), "missing");
+    assert!(phone.rescue("made up", (NOW + 90_000) * 1000).unwrap().is_some());
+    assert_eq!(ask(&mut phone, "counts", json!({}))["passwords"], 3);
+    phone.lock();
+    assert!(phone.unlock("made up").unwrap());
+    assert_eq!(ask(&mut phone, "counts", json!({}))["passwords"], 3);
+    // A fine one is never replaced, whatever is typed.
+    phone.lock();
+    assert!(!phone.unlock("wrong").unwrap() && phone.state() == "locked" && phone.rescue("wrong", NOW * 1000).is_err() && phone.take(&good, "made up", NOW).is_err());
+}
+
+#[test]
+fn a_draft_waits_sealed() {
+    let folder = Folder::new("draft");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    assert_eq!(ask(&mut phone, "draft", json!({})), Value::Null);
+    let draft = json!({"title": "Corner Library", "password": "half typed"});
+    ask(&mut phone, "keep draft", json!({"draft": draft}));
+    let bytes = fs::read(folder.0.join("draft.dat")).unwrap();
+    assert!(!bytes.windows(4).any(|w| w == b"half" || w == b"Corn"));
+    phone.lock();
+    assert!(phone.call("draft", &json!({}), 0).is_err() && phone.call("keep draft", &json!({"draft": draft}), 0).is_err());
+    assert!(phone.unlock("made up").unwrap());
+    assert_eq!(ask(&mut phone, "draft", json!({})), draft);
+    ask(&mut phone, "drop draft", json!({}));
+    assert_eq!(ask(&mut phone, "draft", json!({})), Value::Null);
+}
+
+#[test]
+fn nothing_typed_beside_a_code_is_dropped() {
+    let folder = Folder::new("beside");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    // The name that was typed counts, and what the link knows fills in the rest.
+    let link = "otpauth://totp/Discord:alexplays?secret=JBSWY3DPEHPK3PXP&issuer=Discord";
+    let key = ask(&mut phone, "save", json!({"title": "My games", "password": "", "code": link}));
+    let entry = ask(&mut phone, "entry", json!({"key": key}));
+    assert_eq!((&entry["title"], &entry["username"], &entry["login"]), (&json!("My games"), &json!("alexplays"), &json!(false)));
+    // Notes on it make it a login, with the same code.
+    let from = json!({"title": "My games", "username": "alexplays", "password": "", "url": "", "notes": ""});
+    let key = ask(&mut phone, "save", json!({"key": key, "title": "My games", "username": "alexplays", "password": "", "url": "discord.com", "notes": "backup code 1234", "from": from}));
+    let entry = ask(&mut phone, "entry", json!({"key": key}));
+    assert_eq!((&entry["title"], &entry["notes"], &entry["url"], entry["code"].is_string()), (&json!("My games"), &json!("backup code 1234"), &json!("discord.com"), true));
+    assert_eq!(ask(&mut phone, "rows", json!({})).as_array().unwrap().len(), 1);
+    // Two codes aren't quietly one, and a link by itself brings its own name.
+    let other = "otpauth://totp/Two:b?secret=GEZDGNBVGY3TQOJQ&issuer=Two";
+    assert!(phone.call("save", &json!({"title": "GitHub", "password": "one", "code": format!("{link}\n{other}")}), NOW * 1000).unwrap_err().contains("2 codes"));
+    let key = ask(&mut phone, "save", json!({"title": "", "password": "", "code": other}));
+    assert_eq!(ask(&mut phone, "entry", json!({"key": key}))["title"], "Two");
 }
 
 fn vault_of(password: &str, logins: Vec<Login>, contents: Contents) -> Vec<u8> {

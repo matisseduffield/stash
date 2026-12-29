@@ -17,6 +17,7 @@ import android.util.Base64;
 import java.security.GeneralSecurityException;
 import java.security.ProviderException;
 import java.security.KeyStore;
+import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
 import java.util.function.Consumer;
 import javax.crypto.Cipher;
@@ -106,13 +107,19 @@ final class Finger {
             KeyStore store = KeyStore.getInstance(STORE);
             store.load(null);
             cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, (SecretKey) store.getKey(NAME, null), new GCMParameterSpec(128, Base64.decode(kept[0], Base64.NO_WRAP)));
+            SecretKey key = (SecretKey) store.getKey(NAME, null);
+            if (key == null) throw new UnrecoverableKeyException();
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(kept[0], Base64.NO_WRAP)));
         } catch (KeyPermanentlyInvalidatedException e) {
             off(activity);
             done.done(false, "The fingers on this phone changed. Type your master password.");
             return;
-        } catch (GeneralSecurityException | java.io.IOException | RuntimeException e) {
+        } catch (UnrecoverableKeyException e) {
             off(activity);
+            done.done(false, "Type your master password this time.");
+            return;
+        } catch (GeneralSecurityException | java.io.IOException | RuntimeException e) {
+            // The chip may only refuse for now, as after the phone was opened with a face. The finger stays on for the next time.
             done.done(false, "Type your master password this time.");
             return;
         }
