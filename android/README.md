@@ -11,7 +11,7 @@
 ## Get it
 
 1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.2.3/Stash.apk)** and open it. Android asks once whether your browser may install apps.
-2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer. The first time Android may ask you.
+2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer once you leave Stash, or at once when you press **Update**. Android closes Stash for that, and may ask whether it can show a notice when it's done.
 
 Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
 
