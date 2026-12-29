@@ -38,6 +38,8 @@ import org.json.JSONObject;
  * the name Stash and an address, as with any download. What comes back only goes in if it's signed with the very key this app is.
  */
 final class Renew {
+    /** Not in the one for the Play Store: there the store renews it, and app/src/store has a Renew that does nothing. */
+    static final boolean HERE = true;
     /** Says which version is the newest. It's changed last, once the app itself can be downloaded. */
     static String text = "https://raw.githubusercontent.com/matisseduffield/stash/main/android/newest.json";
     static String place = "https://github.com/matisseduffield/stash/releases/download/android-v%s/Stash.apk";

@@ -145,11 +145,13 @@ final class SettingsPage extends Page {
             LinearLayout card = card(in);
             String found = Renew.found(app);
             if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.busy() ? "One moment" : "Update", Renew.busy() ? null : go(), Renew.busy() ? null : () -> Renew.now(app));
-            toggle(card, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
+            if (Renew.HERE) toggle(card, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
                 Renew.turn(app, on, () -> app.say(Renew.how(app)));
                 soon(this::again);
             });
-            option(card, Sign.OUT, "GitHub page", null, go(), () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/matisseduffield/stash/tree/main/android"))));
+            option(card, Sign.SHIELD, "Privacy", null, go(), () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse("https://taskbar.cc/stash/privacy/"))));
+            // Someone who has it from the store shouldn't be led to another copy of it.
+            if (Renew.HERE) option(card, Sign.OUT, "GitHub page", null, go(), () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/matisseduffield/stash/tree/main/android"))));
         }
     }
 

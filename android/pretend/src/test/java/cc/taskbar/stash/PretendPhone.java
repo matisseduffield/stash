@@ -481,9 +481,7 @@ public class PretendPhone {
         back();
         press("About");
         photo("29 about");
-        assertTrue(sees("Version ") && sees("Update by itself, off"));
-        press("GitHub page");
-        assertEquals("github.com", shadowOf(app).getNextStartedActivity().getData().getHost());
+        assertTrue(sees("Version ") && sees("Update by itself, off") == Renew.HERE);
         back();
         press("Security");
         press("Lock now");
@@ -769,6 +767,26 @@ public class PretendPhone {
         press("Passwords tab");
         press("New password");
         assertTrue(box("Password").getText().toString().matches("[A-Za-z0-9]{31}"));
+    }
+
+    /** What Android is asked for. The one for the Play Store can't go online, and says nothing of GitHub. */
+    @Test public void the_one_for_the_store_stays_offline() throws Exception {
+        List<String> asks = List.of(RuntimeEnvironment.getApplication().getPackageManager().getPackageInfo("cc.taskbar.stash", android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions);
+        assertEquals(Renew.HERE, asks.contains("android.permission.INTERNET"));
+        assertEquals(Renew.HERE, asks.contains("android.permission.REQUEST_INSTALL_PACKAGES"));
+        unlock();
+        assertFalse(sees("Update by itself?"));
+        press("Settings");
+        press("About");
+        photo("51 about" + (Renew.HERE ? "" : " in the store"));
+        assertEquals(Renew.HERE, sees("Update by itself"));
+        assertEquals(Renew.HERE, sees("GitHub page"));
+        if (Renew.HERE) {
+            press("GitHub page");
+            assertEquals("github.com", shadowOf(app).getNextStartedActivity().getData().getHost());
+        }
+        press("Privacy");
+        assertEquals("https://taskbar.cc/stash/privacy/", shadowOf(app).getNextStartedActivity().getDataString());
     }
 
     // ------------------------------------------------------------ a new version
