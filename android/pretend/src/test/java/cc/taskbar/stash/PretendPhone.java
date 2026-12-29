@@ -378,6 +378,48 @@ public class PretendPhone {
         assertTrue(sees("Spotify") && app.pages.size() == 1);
     }
 
+    @Test public void passwords_as_a_list_with_usernames() throws Exception {
+        unlock();
+        // Codes stay as they are.
+        assertFalse(sees("Show a list with usernames"));
+        press("Passwords tab");
+        photo("40 tiles");
+        press("Show a list with usernames");
+        photo("41 list");
+        assertTrue(sees("Discord, alexplays"));
+        assertFalse(sees("GitHub 1"));
+        for (View view : all()) assertFalse(said(view), said(view).contains("••"));
+        press("Show tiles");
+        for (View view : all()) assertFalse(said(view), said(view).contains("alexplays"));
+        press("Show a list with usernames");
+        press("Discord, alexplays");
+        assertTrue(app.pages.get(1) instanceof EntryPage);
+        app.onBackPressed();
+        rest();
+        press("Look for something");
+        type("Search", "net", false);
+        assertTrue(sees("Netflix, ") && !sees("Discord, "));
+        photo("42 list, one found");
+        app.onBackPressed();
+        rest();
+        press("Codes tab");
+        assertFalse(sees("Show tiles"));
+        for (View view : all()) assertFalse(said(view), said(view).contains("alexplays"));
+        // It's still that way the next time.
+        phone.pause().stop().destroy();
+        unlock();
+        press("Passwords tab");
+        assertTrue(sees("Discord, alexplays"));
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 1.3f) public void the_list_on_a_small_phone_with_large_letters() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Show a list with usernames");
+        photo("43 list, small");
+        assertTrue(sees("Discord, alexplays"));
+    }
+
     private void drag(float from, float to) throws Exception {
         View page = app.pages.get(0);
         long at = android.os.SystemClock.uptimeMillis();

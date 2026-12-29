@@ -12,6 +12,7 @@ import java.util.List;
 
 /** Small line drawings on a grid of 24 by 24, the same as on the PC. "o" is a circle, "O" a filled one and "r" a rounded box. */
 final class Sign extends Drawable {
+    static final String LINES = "M9.600 6.400 H20 M9.600 12 H20 M9.600 17.600 H20 O 5 6.400 1.300 O 5 12 1.300 O 5 17.600 1.300";
     static final String GROUPS = "r 4 4 6.800 6.800 1.800 r 13.200 4 6.800 6.800 1.800 r 4 13.200 6.800 6.800 1.800 r 13.200 13.200 6.800 6.800 1.800",
         SHIELD = "M12 3.600 L19 6.200 V11.400 C19 15.800 16.200 18.900 12 20.600 C7.800 18.900 5 15.800 5 11.400 V6.200 Z M8.800 12 L11.200 14.400 L15.400 9.800",
         PICTURE = "r 3.600 4.600 16.800 14.800 2.600 M4 16.400 L9 11.600 L13.200 15.600 L15.600 13.400 L20 17.200 O 15.400 9 1.500", UP = "M12 15.400 V5 M7.600 9.200 L12 4.800 L16.400 9.200 M5.400 19 H18.600", INFO = "o 12 12 8.400 M12 11.200 V16 O 12 8 1.100", CLOSE = "M7 7 L17 17 M17 7 L7 17";

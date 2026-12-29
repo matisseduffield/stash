@@ -31,8 +31,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The main page, with two tabs: codes to copy on coloured cards, and a tile for every login. Usernames and passwords are
- * never on it, only inside.
+ * The main page, with two tabs: codes to copy on coloured cards, and a tile for every login, or a line with whose it is for
+ * those who'd rather have that. Passwords are never on it, only inside, and usernames only in that list.
  */
 final class ListPage extends Page {
     private final EditText search;
@@ -41,7 +41,7 @@ final class ListPage extends Page {
     private final TextView title;
     private final LinearLayout top, looking;
     private final Tab codes, logins;
-    private final ImageView plus;
+    private final ImageView plus, way;
     private final LinearLayout strip;
     /** The groups, to see only one of them. */
     private final HorizontalScrollView groups;
@@ -49,15 +49,21 @@ final class ListPage extends Page {
     private String group = "";
     /** The tab that's open, and how far down each one was. */
     private boolean onLogins;
+    /** Lines with usernames instead of tiles. */
+    private boolean inLines;
     private final int[] first = new int[2], down = new int[2];
     private float startX, startY;
     private boolean swiping;
-    /** What's on the page from top to bottom: a line of cards or a line of tiles. */
+    /** What's on the page from top to bottom: a line of cards, a line of tiles or one login. */
     private final List<Object> lines = new ArrayList<>();
     private record Cards(List<Item> items) {}
     private record Tiles(List<Item> items, int across) {}
+    private record Line(Item item, boolean first, boolean last) {}
     private record Item(JSONObject row, String name) {
         String key() { return row.optString("key"); }
+        String user() { return row.optString("user"); }
+        /** Beside whose it is, two with the same name need no number. */
+        String called() { return user().isEmpty() ? name : row.optString("name"); }
         Integer icon() { return row.isNull("icon") ? null : row.optInt("icon"); }
     }
     private String copied;
@@ -70,11 +76,16 @@ final class ListPage extends Page {
         @Override public int getCount() { return lines.size(); }
         @Override public Object getItem(int at) { return lines.get(at); }
         @Override public long getItemId(int at) { return at; }
-        @Override public int getViewTypeCount() { return 2; }
-        @Override public int getItemViewType(int at) { return lines.get(at) instanceof Cards ? 0 : 1; }
+        @Override public int getViewTypeCount() { return 3; }
+        @Override public int getItemViewType(int at) { return lines.get(at) instanceof Cards ? 0 : lines.get(at) instanceof Tiles ? 1 : 2; }
         @Override public boolean isEnabled(int at) { return false; }
         @Override public View getView(int at, View old, ViewGroup in) {
             Object line = lines.get(at);
+            if (line instanceof Line one) {
+                Slip slip = old instanceof Slip there ? there : new Slip(app);
+                slip.show(one);
+                return slip;
+            }
             LinearLayout out = old instanceof LinearLayout row ? row : Look.row(app);
             if (line instanceof Cards cards) fill(out, cards.items, cardsAcross, 10, 88, () -> new Card(app));
             else if (line instanceof Tiles tiles) fill(out, tiles.items, tilesAcross, 10, 114, () -> new Tile(app));
@@ -104,11 +115,14 @@ final class ListPage extends Page {
         super(app);
         LinearLayout all = whole();
         onLogins = Look.settings(app).getBoolean("logins", false);
+        inLines = Look.settings(app).getBoolean("lines", false);
         FrameLayout bar = new FrameLayout(app);
         top = Look.row(app);
         Look.pad(top, 22, 0, 8, 0);
         title = Look.text(app, "", 27, true, Look.TEXT);
         Look.fill(top, title);
+        way = Look.button(app, Sign.LINES, 24, 0xFFB4B8BC, "", this::otherWay);
+        Look.add(top, way, 48, 48);
         Look.add(top, Look.button(app, Sign.SEARCH, 24, 0xFFB4B8BC, "Look for something", () -> look(true)), 48, 48);
         Look.add(top, Look.button(app, Sign.GEAR, 24, 0xFFB4B8BC, "Settings", () -> app.go(new SettingsPage(app))), 48, 48);
         bar.addView(top, new FrameLayout.LayoutParams(-1, -1));
@@ -234,6 +248,29 @@ final class ListPage extends Page {
         }
     }
 
+    /** From tiles to lines with usernames and back, with the same ones on the screen. */
+    private void otherWay() {
+        int at = list.getFirstVisiblePosition() * (inLines ? 1 : tilesAcross);
+        inLines = !inLines;
+        Look.settings(app).edit().putBoolean("lines", inLines).apply();
+        again();
+        list.setSelection(at / (inLines ? 1 : tilesAcross));
+        list.animate().cancel();
+        list.setAlpha(0);
+        list.setScaleX(.97f);
+        list.setScaleY(.97f);
+        list.animate().alpha(1).scaleX(1).scaleY(1).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
+    }
+
+    /** Large letters on a small phone leave less room beside the three buttons. */
+    private void fit() {
+        float room = getWidth() - Look.dp(22 + 8 + 4) - Look.dp(48) * (way.getVisibility() == VISIBLE ? 3 : 2);
+        title.setTextSize(27);
+        if (getWidth() == 0) return;
+        float wide = title.getPaint().measureText(title.getText().toString());
+        if (wide > room) title.setTextSize(27 * room / wide);
+    }
+
     /** A swipe to the side opens the other tab too. */
     @Override public boolean onInterceptTouchEvent(MotionEvent touch) {
         switch (touch.getActionMasked()) {
@@ -268,7 +305,13 @@ final class ListPage extends Page {
         JSONArray[] found = {new JSONArray()};
         app.tried(() -> found[0] = rows(onLogins));
         lines.clear();
-        split(named(found[0]), onLogins ? tilesAcross : cardsAcross, !onLogins);
+        List<Item> items = named(found[0]);
+        if (onLogins && inLines) for (int i = 0; i < items.size(); i++) lines.add(new Line(items.get(i), i == 0, i == items.size() - 1));
+        else split(items, onLogins ? tilesAcross : cardsAcross, !onLogins);
+        way.setVisibility(onLogins && !(lines.isEmpty() && group.isEmpty()) ? VISIBLE : GONE);
+        way.setImageDrawable(new Sign(inLines ? Sign.GROUPS : Sign.LINES, 24, 0xFFB4B8BC));
+        way.setContentDescription(inLines ? "Show tiles" : "Show a list with usernames");
+        fit();
         adapter.notifyDataSetChanged();
         empty.removeAllViews();
         renewed();
@@ -451,6 +494,7 @@ final class ListPage extends Page {
 
     @Override protected void onSizeChanged(int width, int height, int before, int was) {
         super.onSizeChanged(width, height, before, was);
+        post(this::fit);
         // A tablet or a phone on its side has room for more.
         float room = width / Look.density;
         int tiles = Math.max(3, Math.round(room / 137)), cards = Math.max(1, Math.round(room / 410));
@@ -491,11 +535,13 @@ final class ListPage extends Page {
 
         abstract void show(Item item);
 
-        void name(Canvas canvas, float x, float y, float room, float size, boolean strong, int colour) {
+        void name(Canvas canvas, float x, float y, float room, float size, boolean strong, int colour) { words(canvas, item.name, x, y, room, size, strong, colour); }
+
+        void words(Canvas canvas, String what, float x, float y, float room, float size, boolean strong, int colour) {
             letters.setTypeface(strong ? Look.bold : Look.medium);
             letters.setTextSize(Look.sp(size));
             letters.setColor(colour);
-            canvas.drawText(TextUtils.ellipsize(item.name, letters, room, TextUtils.TruncateAt.END).toString(), x, y, letters);
+            canvas.drawText(TextUtils.ellipsize(what, letters, room, TextUtils.TruncateAt.END).toString(), x, y, letters);
         }
     }
 
@@ -567,6 +613,60 @@ final class ListPage extends Page {
             logo.draw(canvas);
             letters.setTextAlign(Paint.Align.CENTER);
             name(canvas, getWidth() / 2f, Look.dp(91), getWidth() - Look.dp(12), 13.5f, true, 0xFFD5D8DA);
+        }
+    }
+
+    /** A login with whose it is under its name, to open. All of them lie on one card, with a thin line in between. */
+    private final class Slip extends Box {
+        private final android.graphics.Path card = new android.graphics.Path();
+        private boolean first, last;
+
+        Slip(Context context) {
+            super(context);
+            setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, Look.dp(66)));
+            Look.press(this, 18, () -> open(item));
+        }
+
+        void show(Line line) {
+            first = line.first;
+            last = line.last;
+            show(line.item);
+        }
+
+        @Override void show(Item now) {
+            item = now;
+            logo = Look.logo(now.icon(), now.name, 38);
+            setContentDescription(now.user().isEmpty() ? now.called() : now.called() + ", " + now.user());
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (item == null) return;
+            float wide = getWidth(), high = getHeight(), up = first ? Look.dp(18) : 0, low = last ? Look.dp(18) : 0, left = Look.dp(70);
+            card.rewind();
+            card.addRoundRect(0, 0, wide, high, new float[] {up, up, up, up, low, low, low, low}, android.graphics.Path.Direction.CW);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Look.CARD);
+            canvas.drawPath(card, paint);
+            if (!first) {
+                paint.setColor(Look.LINE);
+                canvas.drawRect(left, 0, wide, Math.max(1, Look.dp(1) / 2), paint);
+            }
+            int size = Look.dp(38), top = (int) (high - size) / 2;
+            logo.setBounds(Look.dp(16), top, Look.dp(16) + size, top + size);
+            logo.draw(canvas);
+            float x = wide - Look.dp(22), y = high / 2;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Look.dp(2));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(0xFF6D7277);
+            canvas.drawLine(x - Look.dp(5), y - Look.dp(5), x, y, paint);
+            canvas.drawLine(x - Look.dp(5), y + Look.dp(5), x, y, paint);
+            float room = wide - left - Look.dp(42);
+            boolean alone = item.user().isEmpty();
+            float name = y + (alone ? Look.sp(16.5f) * .36f : -Look.sp(3.5f));
+            words(canvas, item.called(), left, name, room, 16.5f, true, Look.TEXT);
+            if (!alone) words(canvas, item.user(), left, name + Look.sp(20.5f), room, 14, false, Look.QUIET);
         }
     }
 
