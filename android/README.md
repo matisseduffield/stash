@@ -1,4 +1,4 @@
-<p align="center"><img src="../docs/android-pages.webp" alt="Stash for Android: codes, passwords and one entry, with made-up accounts"></p>
+<p align="center"><img src="../docs/android-pages.webp" alt="Stash for Android: codes, passwords with their groups, and the check-up, with made-up accounts"></p>
 
 <h1 align="center">Stash for Android</h1>
 
@@ -10,7 +10,7 @@
 
 ## Get it
 
-1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.1.1/Stash.apk)** and open it. Android asks once whether your browser may install apps.
+1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.2.0/Stash.apk)** and open it. Android asks once whether your browser may install apps.
 2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer. The first time Android may ask you.
 
 Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
