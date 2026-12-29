@@ -3,6 +3,7 @@
 use crate::{
     bring,
     otp::{Account, Algorithm, Kind},
+    own,
     rows,
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,12 @@ pub struct Passwords {
     /// Newest first.
     #[serde(default)]
     pub removed: Vec<Login>,
+    /// Logos of someone's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logos: Vec<own::Logo>,
+    /// Those that were removed, so that the folder doesn't bring them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logos_gone: Vec<String>,
 }
 
 impl Login {

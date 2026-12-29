@@ -48,6 +48,11 @@ struct Menu {
 }
 
 impl Draft {
+    #[cfg(test)]
+    pub fn icon(&self) -> &Option<String> {
+        &self.now.icon
+    }
+
     fn new(app: &App, row: Option<Row>, id: Option<String>, fields: Fields) -> Self {
         let groups: BTreeSet<usize> = (0..app.contents.groups.len()).filter(|&i| row.as_ref().is_some_and(|row| app.contents.groups[i].has(row))).collect();
         Self {

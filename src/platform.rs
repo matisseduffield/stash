@@ -297,17 +297,23 @@ mod windows {
     /// Windows counts every change of the clipboard; this is the count after ours.
     static COPY_NUMBER: AtomicU32 = AtomicU32::new(0);
 
-    struct OpenClip;
+    /// Opened by a window of its own, for as long as it's open, so that nothing else has it meanwhile.
+    struct OpenClip(HWND);
 
     impl OpenClip {
         /// Another program may be using it for a moment.
         fn new() -> Option<Self> {
-            (0..10).find_map(|attempt| {
+            let window = unsafe { CreateWindowExW(0, wide("STATIC").as_ptr(), ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, ptr::null_mut(), ptr::null_mut(), ptr::null()) };
+            let open = (0..10).any(|attempt| {
                 if attempt > 0 {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                (unsafe { OpenClipboard(ptr::null_mut()) } != 0).then(|| Self)
-            })
+                unsafe { OpenClipboard(window) != 0 }
+            });
+            if !open {
+                unsafe { DestroyWindow(window) };
+            }
+            open.then_some(Self(window))
         }
 
         fn put(&self, format: u32, data: &[u8]) -> bool {
@@ -344,7 +350,10 @@ mod windows {
 
     impl Drop for OpenClip {
         fn drop(&mut self) {
-            unsafe { CloseClipboard() };
+            unsafe {
+                CloseClipboard();
+                DestroyWindow(self.0);
+            }
         }
     }
 
@@ -388,8 +397,8 @@ mod windows {
         let mut copied = COPIED.lock().unwrap();
         let Some((text, _)) = &*copied else { return true };
         let Some(clip) = OpenClip::new() else { return false };
-        if clip.holds(text) {
-            unsafe { EmptyClipboard() };
+        if clip.holds(text) && unsafe { EmptyClipboard() } == 0 {
+            return false;
         }
         *copied = None;
         COPY_NUMBER.store(0, Relaxed);
@@ -429,6 +438,23 @@ mod windows {
     pub fn free() -> Option<i32> {
         let screen = here();
         Some(screen.free(&screen.aim(None, anchor()))).filter(|free| *free > 0)
+    }
+
+    /// The popup is on its way: since when, and since when it has the size of what's on it now. The app gives it that as soon as it draws,
+    /// which can take longer than usual on a busy PC. Seen before that, its lower end would be cut off.
+    #[derive(Clone, Copy)]
+    struct Coming { asked: u64, sized: Option<(u64, (i32, i32))> }
+
+    static COMING: Mutex<Option<Coming>> = Mutex::new(None);
+
+    impl Coming {
+        /// Not yet to be seen. The picture comes a moment after the size, and an app that never says a size isn't waited for any longer.
+        fn waits(self, now: u64) -> bool {
+            match self.sized {
+                Some((at, _)) => now.saturating_sub(at) < 20,
+                None => now.saturating_sub(self.asked) < 1500,
+            }
+        }
     }
 
     /// The popup. The handle may cross threads.
@@ -483,6 +509,7 @@ mod windows {
         }
 
         pub fn hide(self) {
+            *COMING.lock().unwrap() = None;
             if self.visible() {
                 HIDDEN_AT.store(unsafe { GetTickCount64() }, Relaxed);
             }
@@ -587,6 +614,7 @@ mod windows {
         pub fn spread(self) {
             unsafe {
                 SPREAD.store(true, Relaxed);
+                *COMING.lock().unwrap() = None;
                 CENTRED.store(false, Relaxed);
                 self.cloak(true);
                 // The taskbar only looks at what kind of window it is when it appears.
@@ -624,6 +652,7 @@ mod windows {
                 self.ordinary(false);
                 ShowWindow(self.hwnd(), SW_SHOW);
                 self.place(None);
+                *COMING.lock().unwrap() = Some(Coming { asked: GetTickCount64(), sized: None });
                 self.front();
                 self.uncloak_in(90);
             }
@@ -642,7 +671,28 @@ mod windows {
                 if size.is_none() || (now.left, now.top, now.right - now.left, now.bottom - now.top) != (x, y, w, h) {
                     SetWindowPos(self.hwnd(), HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
                 }
+                if size.is_some()
+                    && let Some(coming) = COMING.lock().unwrap().as_mut()
+                {
+                    let since = coming.sized.map_or_else(|| GetTickCount64(), |(since, _)| since);
+                    coming.sized = Some((since, (w, h)));
+                }
             }
+        }
+
+        /// Whether the popup can be seen from now on. If its old size came back in between, as both threads place it, it gets its own again.
+        fn is_sized(self) -> bool {
+            let Some(coming) = *COMING.lock().unwrap() else { return true };
+            if coming.waits(unsafe { GetTickCount64() }) {
+                return false;
+            }
+            *COMING.lock().unwrap() = None;
+            if let Some((_, size)) = coming.sized
+                && !SPREAD.load(Relaxed)
+            {
+                self.place(Some(size));
+            }
+            true
         }
     }
 
@@ -1166,6 +1216,9 @@ mod windows {
                 SetTimer(hwnd, w, l as u32, None);
             },
             WM_TIMER if w == WATCH => look(hwnd, shell),
+            WM_TIMER if w == UNCLOAK && !shell.window.is_sized() => unsafe {
+                SetTimer(hwnd, UNCLOAK, 15, None);
+            },
             WM_TIMER if w == UNCLOAK => {
                 unsafe { KillTimer(hwnd, UNCLOAK) };
                 shell.window.cloak(false);
@@ -1449,7 +1502,7 @@ mod windows {
         remove_value(RUN, name) == 0 && was_on
     }
 
-    /// With windows made for the purpose. None of them touch the clipboard, the registry or the bar.
+    /// With windows made for the purpose. None of them touch the clipboard, the registry or the bar, unless it says so.
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1574,6 +1627,63 @@ mod windows {
                 DestroyWindow(hwnd);
             }
             assert_eq!(MINIMISED.load(Relaxed), 0);
+        }
+
+        #[test]
+        fn a_popup_that_is_slow_to_draw_is_only_seen_once_it_has_its_size() {
+            let start = Coming { asked: 1000, sized: None };
+            assert!(start.waits(1090) && start.waits(2400) && !start.waits(2500), "for a while, but not for ever");
+            let sized = Coming { sized: Some((1500, (304, 386))), ..start };
+            assert!(sized.waits(1510) && !sized.waits(1520));
+
+            let _turn = TURN.lock();
+            let Some(popup) = made_elsewhere("a slow popup", 1).pop() else { return };
+            let high = || unsafe {
+                let mut rect: RECT = std::mem::zeroed();
+                GetWindowRect(popup.hwnd(), &mut rect);
+                rect.bottom - rect.top
+            };
+            *COMING.lock().unwrap() = Some(Coming { asked: unsafe { GetTickCount64() }, sized: None });
+            popup.place(None);
+            assert!(!popup.is_sized(), "the app hasn't drawn it yet");
+            assert_eq!(high(), 50);
+            popup.place(Some((304, 386)));
+            // The other thread was still busy with the old size.
+            unsafe { SetWindowPos(popup.hwnd(), ptr::null_mut(), 0, 0, 304, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+            assert!(soon(|| popup.is_sized()), "now it can be seen");
+            assert_eq!(high(), 386, "all of it");
+        }
+
+        /// `cargo test --locked reads_along -- --ignored`
+        #[test]
+        #[ignore = "it uses the real clipboard"]
+        fn a_program_that_reads_along_changes_nothing() {
+            use std::sync::atomic::AtomicBool;
+            static DONE: AtomicBool = AtomicBool::new(false);
+            // It names no window, as many don't.
+            let other = std::thread::spawn(|| {
+                let mut got = 0;
+                while !DONE.load(Relaxed) {
+                    unsafe {
+                        if OpenClipboard(ptr::null_mut()) != 0 {
+                            got += 1;
+                            GetClipboardData(CF_UNICODETEXT.into());
+                            CloseClipboard();
+                        }
+                    }
+                    std::thread::sleep(Duration::from_micros(300));
+                }
+                got
+            });
+            let (mut lost, mut stayed) = (0, 0);
+            for _ in 0..300 {
+                lost += usize::from(copy_secret("made up", 60).is_err());
+                while !forget_copied() {}
+                stayed += usize::from(unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.into()) } != 0);
+            }
+            DONE.store(true, Relaxed);
+            assert!(other.join().unwrap() > 0, "the other one never had a turn");
+            assert_eq!((lost, stayed), (0, 0), "none is left out, and none stays");
         }
 
         #[test]

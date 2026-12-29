@@ -23,7 +23,7 @@ fn folder(name: &str) -> PathBuf {
 
 fn some(many: usize) -> Passwords {
     let login = |i: usize| Login { id: i.to_string(), title: format!("Site {i}"), password: Zeroizing::new(format!("password {i}")), ..Default::default() };
-    Passwords { logins: (0..many).map(login).collect(), removed: Vec::new() }
+    Passwords { logins: (0..many).map(login).collect(), ..Default::default() }
 }
 
 /// A store as the app has it, with as many passwords as it's told to have.

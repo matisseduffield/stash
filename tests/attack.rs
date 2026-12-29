@@ -14,7 +14,7 @@ fn store() -> (Contents, Passwords) {
         id: "a1".into(), title: WORDS[0].into(), username: WORDS[1].into(), password: Zeroizing::new(WORDS[2].into()), url: WORDS[3].into(),
         notes: Zeroizing::new(WORDS[4].into()), ..Default::default()
     };
-    (Contents { accounts: vec![Account::from_key(WORDS[0], WORDS[1], WORDS[5]).unwrap()], ..Default::default() }, Passwords { logins: vec![login], removed: vec![] })
+    (Contents { accounts: vec![Account::from_key(WORDS[0], WORDS[1], WORDS[5]).unwrap()], ..Default::default() }, Passwords { logins: vec![login], ..Default::default() })
 }
 
 fn base64(bytes: &[u8]) -> String {

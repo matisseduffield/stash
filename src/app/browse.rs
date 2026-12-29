@@ -37,7 +37,7 @@ pub struct Browse {
     afresh: bool,
     copied: Option<(Part, Instant)>,
     /// The colour of each logo that has been looked at.
-    colours: HashMap<u16, Option<Color32>>,
+    pub colours: HashMap<u16, Option<Color32>>,
 }
 
 #[cfg(test)]

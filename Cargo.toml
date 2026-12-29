@@ -3,7 +3,7 @@ members = [".", "renew"]
 
 [package]
 name = "stash"
-version = "1.2.2"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A small popup for your passwords and two-factor codes"
@@ -33,7 +33,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rqrr = { version = "0.11", default-features = false }
 qrcodegen = "1.8"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
+base64 = "0.22"
 arboard = "3.7"
 rfd = "0.18"
 

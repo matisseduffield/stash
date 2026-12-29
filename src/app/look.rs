@@ -25,6 +25,7 @@ pub enum Sign {
     Person,
     Globe,
     Pencil,
+    Back,
 }
 
 /// `turn` is how far round it is, in whole turns, or how far open an eye is.
@@ -69,6 +70,7 @@ pub fn sign(painter: &Painter, which: Sign, spot: Rect, ink: Color32, turn: f32)
             painter.add(egui::epaint::EllipseShape::stroke(at(12.0, 12.0), vec2(3.8, 8.8) * k, pen));
             path(&[(3.4, 12.0), (20.6, 12.0)]);
         }
+        Sign::Back => path(&[(14.6, 5.6), (8.4, 12.0), (14.6, 18.4)]),
         Sign::Pencil => {
             painter.add(Shape::closed_line(vec![at(4.4, 19.6), at(5.6, 14.6), at(15.4, 4.8), at(19.2, 8.6), at(9.4, 18.4)], pen));
             path(&[(13.0, 7.2), (16.8, 11.0)]);

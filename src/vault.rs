@@ -84,6 +84,9 @@ pub struct Contents {
     /// Which login a code goes with, where someone has chosen.
     #[serde(default)]
     pub links: crate::rows::Links,
+    /// Logos of someone's own that the codes are shown with, and none that say more than the codes do. See `own::sort`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logos: Vec<crate::own::Logo>,
     /// How many passwords there are, for when they're locked. Counted again whenever they're saved.
     #[serde(default)]
     pub logins: usize,

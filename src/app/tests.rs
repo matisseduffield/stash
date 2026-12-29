@@ -57,7 +57,7 @@ impl Screen {
         // So that every frame shows how things end up. `moving` is for the rest.
         app.settings.still = true;
         motion::settle(true);
-        app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, removed: Vec::new() }), lock);
+        app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, ..Default::default() }), lock);
         app.go(Page::List);
         app.save().unwrap();
         let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, dropped: Vec::new(), delay: Duration::MAX, high: f32::INFINITY };
@@ -165,7 +165,7 @@ impl Screen {
         self.wait(1);
     }
 
-    fn write(&mut self, text: &str) {
+    pub fn write(&mut self, text: &str) {
         for c in text.chars() {
             self.frame(vec![E::Text(c.into())]);
         }
@@ -1860,6 +1860,161 @@ fn an_icon_can_be_picked_and_stays() {
     s.click("Save");
     s.wait(1);
     assert_eq!(icon(&s.app), icons::find("Google", ""));
+}
+
+/// A picture of one colour, as a file.
+fn picture(shade: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::RgbaImage::from_pixel(80, 80, image::Rgba([shade, 120, 220, 255])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+impl Screen {
+    /// Until the pictures that were given to it are taken in.
+    fn logos_in(&mut self) {
+        for _ in 0..500 {
+            self.wait(1);
+            if self.app.coming.is_none() {
+                return self.wait(2);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it's still busy");
+    }
+
+    fn put_file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.app.folder.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+
+#[test]
+fn a_logo_of_ones_own() {
+    let mut s = mixed();
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.write("Pebble Bakery");
+    s.click("Change the icon");
+    assert!(s.sees("Add your own logo") && !s.sees("Yours"));
+    // Something that isn't a picture is said right there.
+    let path = s.put_file("picked/a.png", b"no picture");
+    s.app.logo_from_file(path);
+    s.logos_in();
+    assert!(s.sees("That doesn't work") && s.app.picker.is_some() && s.app.passwords.as_ref().unwrap().logos.is_empty());
+    // One that is becomes its icon, named after it, and the menu goes.
+    let path = s.put_file("picked/x1.png", &picture(1));
+    s.app.logo_from_file(path);
+    s.logos_in();
+    assert!(s.app.picker.is_none());
+    s.click("Save");
+    let open = s.app.passwords.clone().unwrap();
+    assert_eq!(open.logos.len(), 1);
+    assert_eq!(open.logos[0].name, "Pebble Bakery");
+    let made = open.logins.iter().find(|l| l.title == "Pebble Bakery").unwrap();
+    assert_eq!(made.icon, Some(format!("own:{}", open.logos[0].id)));
+    assert!(icons::is_own(s.app.rows.iter().find(|r| r.name == "Pebble Bakery").unwrap().icon.unwrap()));
+    // It's in the file, and not where it could be read without the master password.
+    let (contents, kept, _) = vault::open(&vault::read(&s.app.vault_path()).unwrap(), "correct horse").unwrap();
+    assert!(kept.logos == open.logos && contents.logos.is_empty());
+    // Locked, there's nothing of it left in here.
+    s.app.lock_up(false);
+    assert!(icons::all_own().is_empty() && s.app.pictures.keys().all(|icon| !icons::is_own(*icon)));
+}
+
+#[test]
+fn what_ones_own_logo_goes_with() {
+    let mut s = Screen::with(vec![login("Till", "sam", "x"), login("Office", "sam", "y")], Vec::new(), Vec::new());
+    let new = own::Logo::make(&picture(3), "Pebble").unwrap();
+    s.app.edit(|contents, passwords| assert!(own::add(contents, passwords, new)));
+    let icon = |s: &Screen, name: &str| s.app.rows.iter().find(|r| r.name == name).unwrap().icon.filter(|i| icons::is_own(*i));
+    assert_eq!(icon(&s, "Till"), None);
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.click("Change the icon");
+    s.click("Change Pebble");
+    assert!(s.sees("Your logo"));
+    s.click("Also for");
+    s.write("till, office");
+    s.click("Done");
+    assert!(s.sees("Yours") && s.app.picker.is_some());
+    assert!(icon(&s, "Till").is_some() && icon(&s, "Office").is_some());
+    // Escape first leaves this page, then the menu.
+    s.click("Change Pebble");
+    s.keys(&[Key::Escape]);
+    assert!(s.app.picker.as_ref().is_some_and(|menu| menu.change.is_none()));
+    s.click("Change Pebble");
+    s.click("Remove");
+    assert_eq!(icons::all_own().len(), 1);
+    s.click("Yes, remove it");
+    assert!(icons::all_own().is_empty() && icon(&s, "Till").is_none() && s.sees("Add your own logo"));
+}
+
+#[test]
+fn logos_from_the_folder_come_once() {
+    let mut s = Screen::with(vec![login("Acme", "sam", "x")], vec![code("Fern Garden", "sam", KEYS[0])], Vec::new());
+    s.put_file("logos/Acme, acme.example.png", &picture(5));
+    s.put_file("logos/Fern Garden.png", &picture(6));
+    s.app.lock_up(false);
+    let unlock = |s: &mut Screen| {
+        s.app.first = Zeroizing::new("correct horse".into());
+        assert!(s.app.unlock());
+        s.logos_in();
+    };
+    unlock(&mut s);
+    assert!(s.note().contains("2 logos from your folder"), "{}", s.note());
+    assert!(s.app.rows.iter().all(|row| row.icon.is_some_and(icons::is_own)));
+    let saved = s.app.contents.saved;
+    // The code's is still there while the passwords are locked, and only that one.
+    s.app.lock_up(false);
+    assert_eq!((s.app.rows.len(), icons::all_own().len()), (1, 1));
+    assert!(s.app.rows[0].icon.is_some_and(icons::is_own));
+    // Nothing new, so nothing is saved.
+    unlock(&mut s);
+    assert_eq!(s.app.contents.saved, saved);
+    // One that's removed stays away, although its file is still there.
+    let id = s.app.passwords.as_ref().unwrap().logos.iter().find(|l| l.name == "Acme").unwrap().id.clone();
+    s.app.edit(|contents, passwords| own::remove(contents, passwords, &id));
+    s.app.lock_up(false);
+    unlock(&mut s);
+    assert_eq!(s.app.passwords.as_ref().unwrap().logos.len(), 1);
+}
+
+#[test]
+fn it_locks_while_a_picture_is_on_its_way() {
+    let mut s = mixed();
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.click("Change the icon");
+    let path = s.put_file("picked/a.png", &picture(7));
+    s.app.logo_from_file(path);
+    s.app.remember = false;
+    s.app.lock_up(true);
+    s.logos_in();
+    assert!(s.app.lock.is_none() && s.app.picker.is_none() && icons::all_own().is_empty());
+}
+
+#[test]
+fn the_arrows_go_through_ones_own_as_well() {
+    let mut s = mixed();
+    for i in 0..11 {
+        let new = own::Logo::make(&picture(10 + i), &format!("Mine {i}")).unwrap();
+        s.app.edit(|contents, passwords| assert!(own::add(contents, passwords, new)));
+    }
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.write("Something");
+    s.click("Change the icon");
+    // The place to add one, the first of them, the row under it, whose end is short, and then the plain ones.
+    s.keys(&[Key::ArrowDown, Key::ArrowRight, Key::ArrowRight, Key::ArrowRight, Key::ArrowRight, Key::ArrowDown]);
+    s.keys(&[Key::ArrowDown, Key::ArrowUp, Key::ArrowUp]);
+    s.keys(&[Key::ArrowDown, Key::Enter]);
+    assert!(s.app.picker.is_none());
+    let Page::Entry(draft) = &s.app.page else { panic!() };
+    // Eleven of them after the place to add one: the last is the third on its row.
+    let kept = draft.icon().clone().unwrap();
+    assert_eq!(icons::chosen(&kept).and_then(icons::own).unwrap().name, "Mine 0");
 }
 
 #[test]

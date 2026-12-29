@@ -13,6 +13,8 @@ pub enum For {
     Copies,
     SaveBackup,
     SaveTable,
+    /// A picture for a logo of someone's own.
+    Logo,
 }
 
 /// The file window that's open. There's never more than one.
@@ -92,6 +94,7 @@ impl App {
             For::Copies => self.keep_copies_in(path),
             For::SaveBackup => self.save_backup_as(path),
             For::SaveTable => self.save_table_as(&path),
+            For::Logo => self.logo_from_file(path),
         }
     }
 }

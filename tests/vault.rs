@@ -19,7 +19,7 @@ fn contents() -> Contents {
     let removed = vec![Account::from_key("Ünï & \"Co\"", "kate\n", "MFRGGZDFMZTWQ2LK").unwrap()];
     let groups = vec![Group { name: "Work".into(), colour: 2, members: [account.id()].into() }];
     let links = [(account.id(), Some("a login".into())), ("another code".into(), None)].into();
-    Contents { uses: [(account.id(), 3)].into(), accounts: vec![account], groups, removed, links, logins: 0, saved: 0 }
+    Contents { uses: [(account.id(), 3)].into(), accounts: vec![account], groups, removed, links, logins: 0, saved: 0, logos: Vec::new() }
 }
 
 fn login(title: &str, password: &str) -> Login {
@@ -29,7 +29,7 @@ fn login(title: &str, password: &str) -> Login {
 }
 
 fn passwords() -> Passwords {
-    let mut all = Passwords { logins: vec![login("Netflix", "pw é ✓ \\ \" \u{0} 🔑"), login("Example", "hunter2hunter2")], removed: vec![login("Gone", "x")] };
+    let mut all = Passwords { logins: vec![login("Netflix", "pw é ✓ \\ \" \u{0} 🔑"), login("Example", "hunter2hunter2")], removed: vec![login("Gone", "x")], ..Default::default() };
     // The same every time, so two of these can be compared.
     for (i, login) in all.logins.iter_mut().chain(&mut all.removed).enumerate() {
         login.id = format!("id {i}");
@@ -319,7 +319,7 @@ fn dates() {
 #[test]
 fn sizes_say_little() {
     let lock = Lock::new("correct horse").unwrap();
-    let size = |password: &str| seal(&contents(), Some(&Passwords { logins: vec![login("Example", password)], removed: vec![] }), &lock).unwrap().bytes.len();
+    let size = |password: &str| seal(&contents(), Some(&Passwords { logins: vec![login("Example", password)], ..Default::default() }), &lock).unwrap().bytes.len();
     assert_eq!(size("a"), size("a much longer password than that"));
     assert_eq!((size("a") - HEADER - 4 - 2 * 40) % 1024, 0);
 }

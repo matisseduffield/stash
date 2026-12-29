@@ -10,6 +10,7 @@ pub mod keepass;
 pub mod logins;
 pub mod make;
 pub mod otp;
+pub mod own;
 pub mod qr;
 pub mod rows;
 pub mod signs;

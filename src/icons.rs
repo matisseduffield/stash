@@ -1,8 +1,8 @@
 //! Company logos, built in so nothing has to be fetched. See `assets/LOGO-CREDITS.txt` for where they come from.
 //! `assets/logos.txt` has a line per logo: where its picture (lossless WebP) lies, its name, its other names and its sites (tests/make_icons.py).
 
-use crate::{groups::COLOURS, signs};
-use std::{collections::HashMap, sync::OnceLock};
+use crate::{groups::COLOURS, own::{self, Shelf}, signs};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, sync::OnceLock};
 
 pub const SIZE: usize = 52;
 
@@ -18,10 +18,18 @@ const SHARED: &[&str] = &["google", "microsoft", "apple", "amazon", "facebook", 
 
 static LOGOS: &[u8] = include_bytes!("../assets/logos.bin");
 
+/// From here on come those of someone's own.
+const OWN: u16 = 40_000;
+const _: () = assert!(own::MOST * 2 < (PLAIN - OWN) as usize);
 /// From here on come the plain ones from `signs`, each in every colour.
 const PLAIN: u16 = 50_000;
 /// What a chosen plain one is kept as starts with this, which no logo's name does.
 const PLAIN_NAME: &str = "plain:";
+
+thread_local! {
+    /// Those of someone's own, for as long as they're open. Only what draws needs them, which is all on one thread.
+    static SHELF: RefCell<Shelf> = RefCell::default();
+}
 
 struct Set {
     /// What each logo is called, and where to find it by that.
@@ -73,7 +81,33 @@ fn set() -> &'static Set {
     })
 }
 
-fn squash(text: &str) -> String {
+/// Puts these in the place of the ones of someone's own there were. True if they aren't the same: then nothing that was drawn counts.
+pub fn put(logos: Vec<own::Logo>) -> bool {
+    SHELF.with_borrow_mut(|shelf| {
+        let new = shelf.logos != logos;
+        if new {
+            *shelf = Shelf::new(logos);
+        }
+        new
+    })
+}
+
+pub fn is_own(icon: u16) -> bool {
+    (OWN..PLAIN).contains(&icon)
+}
+
+/// Someone's own, in the order they're kept in.
+pub fn all_own() -> Vec<u16> {
+    (0..SHELF.with_borrow(|shelf| shelf.logos.len())).map(|at| OWN + at as u16).collect()
+}
+
+/// The one of someone's own that this is.
+pub fn own(icon: u16) -> Option<own::Logo> {
+    let at = usize::from(icon.checked_sub(OWN).filter(|_| is_own(icon))?);
+    SHELF.with_borrow(|shelf| shelf.logos.get(at).cloned())
+}
+
+pub fn squash(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
@@ -95,6 +129,19 @@ fn site_name(host: &str) -> Option<u16> {
 /// The icon for a login, by its title and its site ("my.nab.com.au"; just "nab" also does). When in doubt there's none: a letter
 /// is better than someone else's logo.
 pub fn find(name: &str, host: &str) -> Option<u16> {
+    let (title, bare, words) = parts(name);
+    let own = |find: &dyn Fn(&Shelf) -> Option<usize>| SHELF.with_borrow(find).map(|at| OWN + at as u16);
+    own(&|shelf| shelf.find(&title, &bare, host.trim().to_lowercase().trim_end_matches('.'))).or_else(|| built_in(name, host)).or_else(|| own(&|shelf| shelf.begins(&words)))
+}
+
+/// A title in small letters, the same without the words that say nothing, and each word.
+pub fn parts(name: &str) -> (String, String, Vec<String>) {
+    let words: Vec<String> = name.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’').map(squash).filter(|w| !w.is_empty()).collect();
+    let bare = words.iter().filter(|w| !EXTRA.contains(&w.as_str()) && w.parse::<u32>().is_err()).map(String::as_str).collect();
+    (squash(name), bare, words)
+}
+
+fn built_in(name: &str, host: &str) -> Option<u16> {
     let names = &set().names;
     let host = host.trim().to_lowercase();
     // Some exports use the address as the title, or an Android app's name, which is an address backwards.
@@ -108,7 +155,7 @@ pub fn find(name: &str, host: &str) -> Option<u16> {
         let backwards = labels.len() > 2 && ["com", "au", "org", "net", "io", "co", "tv", "me"].contains(&labels[0]);
         Some(if backwards { labels.into_iter().rev().collect::<Vec<_>>().join(".") } else { text.to_owned() })
     };
-    let title = squash(name);
+    let (title, bare, words) = parts(name);
     let exact = names.get(title.as_str()).copied();
     let from_site = address(&host).as_deref().and_then(site);
     // Without a title of its own a login is called after its address, which then says nothing more.
@@ -120,8 +167,6 @@ pub fn find(name: &str, host: &str) -> Option<u16> {
         (None, Some(site)) if !set().shared.contains(&site) => return Some(site),
         _ => {}
     }
-    let words: Vec<String> = name.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’').map(squash).filter(|w| !w.is_empty()).collect();
-    let bare: String = words.iter().filter(|w| !EXTRA.contains(&w.as_str()) && w.parse::<u32>().is_err()).map(String::as_str).collect();
     names.get(bare.as_str()).map(|(at, _)| *at)
         .or_else(|| (1..words.len()).rev().map(|n| words[..n].concat()).filter(|start| start.len() >= 4).find_map(|start| names.get(start.as_str()).filter(|(_, starts)| *starts).map(|(at, _)| *at)))
         .or(from_site)
@@ -147,6 +192,9 @@ pub fn many() -> usize {
 
 /// What a chosen icon is kept as. Places among the logos change when there are more, but this doesn't.
 pub fn kept_as(icon: u16) -> String {
+    if let Some(own) = own(icon) {
+        return format!("{}{}", own::KEPT, own.id);
+    }
     match is_plain(icon) {
         Some((which, colour)) => format!("{PLAIN_NAME}{}:{colour}", signs::about(which).map_or("", |(name, _)| name)),
         None => set().own.get(usize::from(icon)).copied().unwrap_or_default().to_owned(),
@@ -155,16 +203,24 @@ pub fn kept_as(icon: u16) -> String {
 
 /// The icon that was kept as this. None if this version doesn't have it.
 pub fn chosen(kept: &str) -> Option<u16> {
-    let Some(rest) = kept.strip_prefix(PLAIN_NAME) else { return set().at.get(kept).copied() };
+    let own = |find: &dyn Fn(&Shelf) -> Option<usize>| SHELF.with_borrow(find).map(|at| OWN + at as u16);
+    if let Some(id) = kept.strip_prefix(own::KEPT) {
+        return own(&|shelf| shelf.by_id(id));
+    }
+    // A logo that isn't built in any more may be one of someone's own by now.
+    let Some(rest) = kept.strip_prefix(PLAIN_NAME) else { return set().at.get(kept).copied().or_else(|| own(&|shelf| shelf.by_name(kept))) };
     let (name, colour) = rest.split_once(':')?;
     Some(plain(signs::called(name)?, colour.parse().ok()?))
 }
 
 /// What to call it.
-pub fn label(icon: u16) -> &'static str {
+pub fn label(icon: u16) -> Cow<'static, str> {
+    if let Some(own) = own(icon) {
+        return own.name.into();
+    }
     match is_plain(icon) {
-        Some((which, _)) => signs::about(which).map_or("", |(name, _)| name),
-        None => set().own.get(usize::from(icon)).copied().unwrap_or_default(),
+        Some((which, _)) => signs::about(which).map_or("", |(name, _)| name).into(),
+        None => set().own.get(usize::from(icon)).copied().unwrap_or_default().into(),
     }
 }
 
@@ -191,6 +247,13 @@ pub fn search(text: &str) -> Vec<u16> {
     found.into_iter().map(|(.., at)| at).filter(|at| seen.insert(*at)).collect()
 }
 
+/// Someone's own with this in one of their names, or all of them.
+pub fn search_own(text: &str) -> Vec<u16> {
+    let text = squash(text);
+    let fits = |icon: &u16| own(*icon).is_some_and(|own| text.is_empty() || std::iter::once(&own.name).chain(&own.also).any(|name| squash(name).contains(&text)));
+    all_own().into_iter().filter(fits).collect()
+}
+
 /// The address of the site a logo belongs to, if it's known.
 pub fn home(icon: u16) -> Option<&'static str> {
     set().homes.get(&icon).copied()
@@ -198,6 +261,9 @@ pub fn home(icon: u16) -> Option<&'static str> {
 
 /// The logo's pixels as RGBA, `SIZE` by `SIZE`.
 pub fn pixels(icon: u16) -> Option<Vec<u8>> {
+    if let Some(own) = own(icon) {
+        return own.pixels();
+    }
     if let Some((which, colour)) = is_plain(icon) {
         return signs::pixels(which, colour);
     }
@@ -212,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_chosen_icon_is_found_again() {
-        assert!(many() < usize::from(PLAIN));
+        assert!(many() < usize::from(OWN));
         for icon in [find("Google", "").unwrap(), find("Discord", "").unwrap(), plain(9, 5), plain(signs::MANY - 1, 7)] {
             assert_eq!(chosen(&kept_as(icon)), Some(icon));
             assert!(pixels(icon).is_some());

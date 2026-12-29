@@ -12,6 +12,10 @@ One program, no installer, and online only to look for new versions if that's sw
 - **Groups:** type a group's whole name and only its logins show. Backspace leaves it. Groups are made in the settings.
 - **Settings** (the cog): add, change and remove passwords and codes, groups, import and backup, locking, how the popup looks and
   opens, your own keys to open it, and what new passwords are made of. Rarer ones are under "Advanced options" in each section.
+- **Your own logos:** press the icon at the top of a password or code, then "Add your own logo", or drop or paste a picture there. PNG, JPG,
+  WebP, BMP and ICO work. It comes by itself for everything with that name. Its small pencil says what else it goes with, such as a
+  second name or a site, and removes it. Or put pictures in `%APPDATA%\Stash\logos`, named after what they're for
+  (`Acme, Acme Shop, acme.example.png`): they're added the next time you unlock your passwords.
 - **Matching:** a code goes on the same line as the password for the same site and account. Unclear ones wait under Settings, Codes.
 
 ## Bringing things in
@@ -27,6 +31,9 @@ and exports that anyone could read are offered for deletion afterwards.
 - Codes and passwords are sealed separately. "Keep codes unlocked on this PC" stores only the key to the codes, protected by your Windows
   account. Saved passwords always need the master password, and lock again after 15 minutes without use (1 to 60), when Windows
   locks, or when Stash closes. They can also lock each time the popup closes.
+- Your own logos are in there too, made small and drawn anew, so they're in every backup. The part with the codes only has the ones a code is
+  shown with. Pictures in the `logos` folder stay as they are: anyone who can open your files can see them, and once they're added you can delete them.
+  Versions before 1.3.0 open the same file, but leave these logos out when they save it.
 - Before the first change each day the file is copied to `backups` beside it; the last 10 days are kept, and the first
   and last of each month for a year. The last save is there as well. "Earlier copies" goes back to one. "Save a backup" makes a copy
   anywhere you like. Keep one somewhere other than this PC:

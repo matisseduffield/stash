@@ -9,6 +9,7 @@ mod entry;
 mod grouping;
 mod imports;
 mod look;
+mod mine;
 mod motion;
 pub(crate) mod notice;
 mod paint;
@@ -41,6 +42,7 @@ use stash::{
     sounds::{Sound, Volume},
     logins::{Login, Passwords},
     otp::{self, Account, Kind},
+    own,
     qr,
     rows::{self, Row},
     vault::{self, Contents, Lock},
@@ -430,6 +432,8 @@ pub struct App {
     why_locked: String,
     /// The menu of icons, while it's open.
     picker: Option<picker::Picker>,
+    /// Pictures on their way to being logos.
+    coming: Option<mine::Coming>,
     /// A copy that's being written to the folder picked for them, and whether the last one failed.
     aside: Option<mpsc::Receiver<Result<(), String>>>,
     second_problem: bool,
@@ -479,7 +483,7 @@ impl App {
     fn is_free(&self) -> bool {
         let typed = [&self.first, &self.second, &self.third].iter().any(|typed| !typed.is_empty()) || !self.query.is_empty();
         let kept = self.unfinished.is_some() || self.waiting_import.is_some() || self.backup.is_some() || self.note.as_ref().is_some_and(|note| note.undo.is_some());
-        let busy = self.asking.is_some() || self.scan.is_some() || self.aside.is_some() || self.picker.is_some() || self.listening || self.copied.is_some();
+        let busy = self.asking.is_some() || self.scan.is_some() || self.aside.is_some() || self.picker.is_some() || self.coming.is_some() || self.listening || self.copied.is_some();
         matches!(self.page, Page::List | Page::Locked | Page::News | Page::Settings | Page::Keys) && !typed && !kept && !busy && !platform::holds_secret()
     }
 
@@ -559,6 +563,7 @@ impl App {
             by_key: false,
             why_locked: String::new(),
             picker: None,
+            coming: None,
             aside: None,
             second_problem: false,
             door_at: None,
@@ -686,6 +691,7 @@ impl App {
         self.rebuild();
         self.last_touch = Instant::now();
         self.why_locked.clear();
+        self.logos_from_folder();
         if self.lock.as_ref().is_some_and(|lock| vault::is_behind(&self.folder, &self.contents, lock)) {
             self.warn("This file is older than your last save. The newer one is under Settings, Backup, Earlier copies.");
         }
@@ -809,6 +815,9 @@ impl App {
         let before = (self.contents.clone(), self.passwords.clone());
         change(&mut self.contents, self.passwords.as_mut());
         self.keep_together();
+        if let Some(open) = &mut self.passwords {
+            own::sort(&mut self.contents, open);
+        }
         let saved = self.save();
         if let Err(why) = &saved {
             (self.contents, self.passwords) = before;
@@ -850,6 +859,10 @@ impl App {
     }
 
     fn rebuild(&mut self) {
+        if icons::put(own::all(&self.contents, self.passwords.as_ref())) {
+            self.pictures.retain(|icon, _| !icons::is_own(*icon));
+            self.browse.colours.retain(|icon, _| !icons::is_own(*icon));
+        }
         self.rows = rows::build(self.logins(), &self.contents.accounts, &self.contents.links, &self.contents.uses);
         if self.settings.order == Order::Name {
             self.rows.sort_by_cached_key(|row| (row.name.to_lowercase(), row.user.to_lowercase()));
@@ -893,6 +906,7 @@ impl App {
         self.peek = false;
         self.listening = false;
         self.shut_picker();
+        self.picker = None;
         self.page = page;
         self.moved = true;
         self.visit = self.visit.wrapping_add(1);
@@ -1266,6 +1280,7 @@ impl App {
 
     fn take_events(&mut self) {
         self.copied_aside();
+        self.hear_logos();
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Opened => {
@@ -1436,6 +1451,9 @@ impl App {
             ours
         });
         for event in pasted {
+            if matches!(&event, egui::Event::PasteImage(picture) if self.logo_pasted(picture)) {
+                continue;
+            }
             if !matches!(self.page, Page::Entry(_)) && self.unsaved() {
                 break;
             }
@@ -1465,6 +1483,9 @@ impl App {
 impl App {
     /// Each file has pages of its own to go through, so of several only the first is opened, and that's said.
     fn take_dropped(&mut self, ctx: &egui::Context, files: &[egui::DroppedFileHandle]) {
+        if self.logos_dropped(files) {
+            return;
+        }
         let Some(file) = files.first() else { return };
         if self.unsaved() {
             return;
