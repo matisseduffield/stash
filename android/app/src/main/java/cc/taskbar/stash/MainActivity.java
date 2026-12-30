@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -68,6 +69,9 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(Look.BACK);
         root.setFilterTouchesWhenObscured(true);
+        // The chest's room goes on behind the bars at the top and the foot.
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets room = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             view.setPadding(room.left, room.top, room.right, room.bottom);
@@ -77,6 +81,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
         registerReceiver(dark, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         start();
+        Spot.look(this, () -> { for (MainActivity one : there) if (!one.pages.isEmpty() && one.pages.get(0) instanceof Door door) door.requestLayout(); });
     }
 
     static final List<MainActivity> there = new ArrayList<>();
@@ -107,6 +112,37 @@ public class MainActivity extends Activity {
         });
         step();
         Renew.look(this);
+        // Once the page itself is there.
+        main.postDelayed(() -> ask(false), 350);
+    }
+
+    /** What asks for a new version, on top of everything else. */
+    private Newer newer;
+
+    boolean asks() { return newer != null; }
+
+    /** Shows that there's a new version, how far it is, or that it's in. Without a press for it only on the first page, and never while something is looked for. */
+    void ask(boolean pressed) {
+        if (newer != null) newer.again();
+        else if (seen && rise == null && Core.open() && !(this instanceof FillActivity) && !pages.isEmpty() && (pressed || Renew.news(this) && !(Renew.going() && put) && pages.size() == 1 && pages.get(0) instanceof ListPage list && !list.looking())) {
+            hideKeys();
+            newer = new Newer(this);
+            ((ViewGroup) root.getParent()).addView(newer, new FrameLayout.LayoutParams(-1, -1));
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+    }
+
+    /** It was put away while it's still going. The codes can be used meanwhile, and it comes back for the end. */
+    private boolean put;
+
+    /** The sheet is on its way out, or gone at once when Stash locks. */
+    void asked(boolean atOnce) {
+        if (newer == null) return;
+        Newer old = newer;
+        newer = null;
+        put = Renew.going() && Renew.stops();
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (atOnce) ((ViewGroup) root.getParent()).removeView(old); else old.leave();
     }
 
     /** What's half typed on a page is sealed and put away, so that leaving for a moment, or Stash locking, doesn't lose it. */
@@ -121,8 +157,34 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** The store was just opened. */
-    void entered() { if (Core.open()) home(); }
+    /** The store was just opened, and this is where the chest is and how large. Straight in for whoever would rather have that, and where something waits to be filled in. */
+    void entered(float[] chest) {
+        if (!Core.open()) return;
+        atOnce = true;
+        if (chest != null && opens()) {
+            rise = new Rise(this, chest);
+            ((ViewGroup) root.getParent()).addView(rise, new FrameLayout.LayoutParams(-1, -1));
+        }
+        home();
+        atOnce = false;
+        if (rise == null) Real.drop();
+    }
+
+    /** Is the chest seen opening at all? */
+    boolean opens() { return !(this instanceof FillActivity) && Look.moves(this) && !Look.settings(this).getBoolean("straight", false); }
+
+    /** The chest while it opens, over the first page. */
+    private Rise rise;
+    /** The next page is there without fading in. */
+    private boolean atOnce;
+
+    void risen(Rise one) {
+        if (rise != one || one == null) return;
+        rise = null;
+        ((ViewGroup) root.getParent()).removeView(one);
+        Real.drop();
+        ask(false);
+    }
 
     /** Joins with the PC, if it's linked. */
     private static boolean told;
@@ -165,7 +227,9 @@ public class MainActivity extends Activity {
 
     private void renewed() {
         shown = Renew.changes;
+        if (!Renew.going() || !Renew.stops()) put = false;
         if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof ListPage || page instanceof SettingsPage || page instanceof SettingsPage.AboutPage) page.again();
+        ask(false);
     }
 
     void only(Page page) {
@@ -174,12 +238,20 @@ public class MainActivity extends Activity {
         pages.clear();
         pages.add(page);
         // One that's still sliding away isn't among the pages any more.
-        if (page instanceof Door) root.removeAllViews();
+        if (page instanceof Door) {
+            root.removeAllViews();
+            asked(true);
+            risen(rise);
+        }
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         if (page instanceof Door) {
             // Nothing of what was there stays on for even a moment, or could still be typed in.
             old.forEach(root::removeView);
             old.clear();
+        }
+        if (atOnce) {
+            old.forEach(root::removeView);
+            return;
         }
         page.setAlpha(old.isEmpty() ? 1 : 0);
         page.animate().alpha(1).setDuration(Look.SMOOTH).withEndAction(() -> old.forEach(root::removeView));
@@ -209,6 +281,8 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (pages.isEmpty()) { finish(); return; }
+        if (rise != null) { risen(rise); return; }
+        if (newer != null) { newer.outside(); return; }
         Page top = pages.get(pages.size() - 1);
         if (top.back()) return;
         if (pages.size() > 1) close(top); else finish();
@@ -289,11 +363,11 @@ public class MainActivity extends Activity {
         Renew.seen--;
         draft();
         if (isChangingConfigurations()) return;
-        if (!away) Renew.left(this);
         left = since = Core.now();
         int after = away ? 120 : lockAfter(this);
         until = since + after * 1000L;
         if (after == 0) lock(); else clock.postDelayed(shut, after * 1000L);
+        if (there.stream().noneMatch(one -> one.seen)) Real.drop();
     }
 
     @Override protected void onStart() {

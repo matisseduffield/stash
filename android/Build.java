@@ -15,9 +15,9 @@ import java.util.zip.*;
  * so it has no part that goes online. The key is then the one the store knows us by, not the one phones look at.
  */
 public class Build {
-    static final String VERSION = "0.2.8";
+    static final String VERSION = "0.2.9";
     /** Odd ones are the app from GitHub. The store's has the even one after it, so that it goes over the same version from GitHub. */
-    static final int CODE = 17;
+    static final int CODE = 19;
     static int code = CODE;
     static final boolean WINDOWS = File.separatorChar == '\\';
     static Path here = Path.of("").toAbsolutePath(), made = here.resolve("made");
@@ -150,6 +150,8 @@ public class Build {
     }
 
     static void put(ZipOutputStream to, String name, byte[] what, boolean stored) throws IOException {
+        // On Windows aapt2 names a file in a folder of the assets so that no phone finds it. They all lie side by side.
+        if (name.indexOf('\\') >= 0) throw new IllegalStateException("No phone would find " + name);
         ZipEntry entry = new ZipEntry(name);
         entry.setTime(315619200000L);
         quiet(name, what);

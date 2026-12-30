@@ -58,6 +58,7 @@ public class PretendPhone {
     }
 
     @After public void away() {
+        held(false);
         if (phone != null && !app.isDestroyed()) phone.pause().stop().destroy();
         if (app != null && Core.open()) Core.close();
     }
@@ -97,6 +98,12 @@ public class PretendPhone {
         // What's on top only, as someone would see it.
         Page top = app.pages.get(app.pages.size() - 1);
         all(top, out);
+        // The sheet for a new version lies over all of it.
+        ViewGroup whole = (ViewGroup) app.root.getParent();
+        for (int i = 0; i < whole.getChildCount(); i++) if (whole.getChildAt(i) instanceof Newer sheet) {
+            out.clear();
+            all(sheet, out);
+        }
         return out;
     }
 
@@ -590,6 +597,8 @@ public class PretendPhone {
         assertTrue(sees("Off"));
         press("Fill in passwords");
         assertFalse(sees("Open Brave's settings"));
+        rest();
+        photo("29 fill in, off");
         press("In apps, off");
         assertEquals(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, shadowOf(app).getNextStartedActivity().getAction());
         shadowOf(fill).setAutofillServiceComponentName(new android.content.ComponentName(app, FillService.class));
@@ -605,7 +614,7 @@ public class PretendPhone {
         unlock();
         press("Settings");
         photo("16 settings");
-        for (String no : new String[] {"Save a backup", "Clear what", "Update by itself", "Master password"}) assertFalse("too much on the first page", sees(no));
+        for (String no : new String[] {"Save a backup", "Clear what", "Look for updates", "Master password"}) assertFalse("too much on the first page", sees(no));
         press("Security");
         photo("29 security");
         press("Clear what was copied");
@@ -621,7 +630,7 @@ public class PretendPhone {
         back();
         press("About");
         photo("29 about");
-        assertTrue(sees("Version ") && sees("Update by itself, off") == Renew.HERE);
+        assertTrue(sees("Version ") && sees("Look for updates, off") == Renew.HERE);
         back();
         press("Security");
         press("Lock now");
@@ -788,10 +797,18 @@ public class PretendPhone {
         assertTrue(sees("4 to look at"));
         press("Security");
         press("Short");
-        assertTrue(sees("Reused: 2") && sees("Short: 1") && sees("Easy to guess: 1"));
+        assertTrue(sees(" are good") && sees("Netflix, Spotify, Same password") && sees("Reddit, Too short") && sees("Twitch, Easy to guess"));
+        rest();
         photo("38 check-up");
         assertFalse("a password on it", sees("summer") || sees("abc12"));
-        press("Netflix");
+        // Which of the two it's for shows once it's opened up.
+        press("Netflix, Spotify, Same password");
+        assertTrue(sees("Close"));
+        photo("38 check-up, opened up");
+        View one = null;
+        for (View view : all()) if (said(view).startsWith("Netflix, ") && !said(view).contains("Same password")) one = view;
+        one.performClick();
+        rest();
         assertTrue(sees("Used on 2 sites"));
         press("Earlier passwords");
         assertFalse(sees(before[0]));
@@ -1390,8 +1407,14 @@ public class PretendPhone {
         assertTrue(note().contains("Try another place"));
         loses[0] = false;
         press("Save a backup");
-        chosen(file);
-        assertTrue(note().startsWith("Saved"));
+        // The logos go into the chest then, and the made-up clock runs ahead for that, so it's looked at right after it's said.
+        Intent second = shadowOf(app).getNextStartedActivityForResult().intent;
+        shadowOf(app).receiveResult(second, android.app.Activity.RESULT_OK, new Intent().setData(file));
+        InStep.work.submit(() -> {}).get();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(note(), note().startsWith("Saved"));
+        for (int i = 0; i < 6; i++) rest();
+        photo("29 backup, saved");
         opened[0] = false;
         press("Save a backup");
         Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
@@ -1571,11 +1594,11 @@ public class PretendPhone {
         assertEquals(Renew.HERE, asks.contains("android.permission.INTERNET"));
         assertEquals(Renew.HERE, asks.contains("android.permission.REQUEST_INSTALL_PACKAGES"));
         unlock();
-        assertFalse(sees("Update by itself?"));
+        assertFalse(sees("Look for updates?"));
         press("Settings");
         press("About");
         photo("51 about" + (Renew.HERE ? "" : " in the store"));
-        assertEquals(Renew.HERE, sees("Update by itself"));
+        assertEquals(Renew.HERE, sees("Look for updates"));
         assertEquals(Renew.HERE, sees("GitHub page"));
         if (Renew.HERE) {
             press("GitHub page");
@@ -1583,6 +1606,12 @@ public class PretendPhone {
         }
         press("Privacy");
         assertEquals("https://taskbar.cc/stash/privacy/", shadowOf(app).getNextStartedActivity().getDataString());
+    }
+
+    /** Holds the clock of everything that moves, or it all runs on to its end by itself. */
+    private static void held(boolean on) {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(on);
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(on ? 15 : 1));
     }
 
     // ------------------------------------------------------------ a new version
@@ -1659,6 +1688,7 @@ public class PretendPhone {
         if (Renew.going()) RuntimeEnvironment.getApplication().sendBroadcast(new Intent(RuntimeEnvironment.getApplication(), Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
         shadowOf(Looper.getMainLooper()).idle();
         // The next test has a phone of its own.
+        Renew.later(RuntimeEnvironment.getApplication());
         Renew.seen = 0;
         MainActivity.there.clear();
         Clip.waits = false;
@@ -1670,10 +1700,10 @@ public class PretendPhone {
         unlock();
         renewed();
         photo("30 update by itself");
-        assertTrue(sees("Update by itself?") && asked.isEmpty());
+        assertTrue(sees("Look for updates?") && asked.isEmpty());
         press("Not now");
         renewed();
-        assertFalse(sees("Update by itself?"));
+        assertFalse(sees("Look for updates?"));
         assertTrue(asked.isEmpty());
         press("Settings");
         press("About");
@@ -1681,32 +1711,187 @@ public class PretendPhone {
         assertTrue(asked.isEmpty());
     }
 
-    @Test public void a_new_version_goes_in_when_stash_is_left() throws Exception {
+    @Test public void a_new_version_asks_and_never_goes_in_by_itself() throws Exception {
         github(99, "9.0.0", NEWER, sum(NEWER));
-        Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").commit();
+        Look.settings(RuntimeEnvironment.getApplication()).edit().remove("renew").putInt("lock", 300).commit();
         unlock();
         press("Turn on");
         renewed();
         assertEquals(List.of("/newest.json Stash", "/android-v9.0.0/Stash.apk Stash"), asked);
         assertArrayEquals(NEWER, Files.readAllBytes(newer().toPath()));
-        // Not while it's in use, and not again the same day.
+        assertTrue(sees("A new Stash is here") && sees(" \u2192  9.0.0") && sees("Update") && sees("Maybe later"));
+        // Not again the same day.
         Renew.look(app);
         renewed();
         assertEquals(2, asked.size());
-        assertTrue(sessions().isEmpty());
-        // Not before a copied code is cleared.
-        Clip.waits = true;
         phone.pause().stop();
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5));
         renewed();
         assertTrue(sessions().isEmpty());
-        Clip.waits = false;
-        Renew.left(app);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        phone.restart().resume();
+        rest();
+        assertTrue(sees("A new Stash is here"));
+    }
+
+    /** "Later" holds for some days, and leaves a dot at the settings, where it can be had at any time. */
+    @Test public void later_is_later() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        unlock();
+        assertFalse(sees("Settings, new version"));
+        Renew.turn(app, true, () -> {});
         renewed();
-        assertEquals(1, sessions().size());
-        assertEquals("cc.taskbar.stash", sessions().get(0).getAppPackageName());
-        phone.start().resume();
+        press("Maybe later");
+        assertFalse(app.asks());
+        assertTrue(sees("Settings, new version") && sees("Codes"));
+        app.lock();
+        type("Master password", MASTER, true);
+        rest();
+        assertFalse(app.asks());
+        press("Settings, new version");
+        press("About");
+        press("Stash 9.0.0");
+        assertTrue(sees("A new Stash is here"));
+        // Back is "Later" too, and closes only that.
+        app.onBackPressed();
+        rest();
+        assertTrue(!app.asks() && sees("Look for updates"));
+        app.onBackPressed();
+        app.onBackPressed();
+        rest();
+        // Four days on it asks again.
+        Look.settings(app).edit().putLong("newLater", System.currentTimeMillis() - 4 * 86_400_000L).commit();
+        app.lock();
+        type("Master password", MASTER, true);
+        rest();
+        assertTrue(sees("A new Stash is here"));
+        // Nothing of it stays once Stash is locked.
+        app.lock();
+        assertFalse(app.asks());
+        assertEquals(1, ((ViewGroup) app.root.getParent()).getChildCount());
+    }
+
+    /** It never comes between someone and what they're looking for. */
+    @Test public void nothing_is_asked_while_something_is_looked_for() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        unlock();
+        EditText search = null;
+        for (View one : all()) if (one instanceof EditText box) search = box;
+        search.setText("net");
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(app.asks());
+        assertTrue(sees("Settings, new version"));
+    }
+
+    /** Four fifths of it are here, and the rest hangs. */
+    @Test public void the_bar_shows_how_far_it_is() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_MOBILE, 0, true, android.net.NetworkInfo.State.CONNECTED));
+        java.util.concurrent.CountDownLatch hangs = new java.util.concurrent.CountDownLatch(1);
+        github.createContext("/android-v9.0.0/", ask -> {
+            ask.sendResponseHeaders(200, NEWER.length);
+            ask.getResponseBody().write(NEWER, 0, 17);
+            ask.getResponseBody().flush();
+            try { hangs.await(); } catch (InterruptedException e) { }
+            ask.getResponseBody().write(NEWER, 17, NEWER.length - 17);
+            ask.close();
+        });
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        photo("32 a new version, mobile data");
+        tap("Update");
+        for (int i = 0; i < 100 && Renew.part() < .6f; i++) Thread.sleep(20);
+        assertEquals(.8f * 17 / NEWER.length, Renew.part(), .001f);
+        // Drawn anew for each step of the clock, as a phone would.
+        for (int i = 0; i < 40; i++) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50));
+            photo("33 downloading");
+        }
+        assertTrue(sees("Downloading, 60 percent") && sees("Stop") && !sees("Maybe later"));
+        assertTrue(sessions().isEmpty());
+        tap("Stop");
+        hangs.countDown();
+        for (int i = 0; i < 3; i++) renewed();
+        assertTrue(sessions().isEmpty() && !newer().exists() && sees("Maybe later"));
+    }
+
+    /** Stopped while it's still downloading: nothing of it stays, and it can be pressed again. */
+    @Test public void it_can_be_stopped() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        tap("Update");
+        assertTrue(Renew.going());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(450));
+        tap("Stop");
+        for (int i = 0; i < 3; i++) renewed();
+        assertTrue(!Renew.going() && !Renew.busy() && !handed());
+        assertTrue(sessions().isEmpty());
+        assertTrue(sees("Update") && sees("Maybe later"));
+        press("Update");
+        renewed();
+        assertTrue(handed() && !sees("Stop"));
+    }
+
+    /** Put away while it's going, the codes can be used, and it's back before Stash closes. */
+    @Test public void it_goes_on_behind_the_codes() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        tap("Update");
+        app.onBackPressed();
+        assertTrue(!app.asks() && Renew.going());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        assertTrue(!app.asks() && sees("Codes"));
+        for (int i = 0; i < 3; i++) renewed();
+        assertTrue(handed() && app.asks() && sees("Updating Stash"));
+        // Now it's Android's, and there's no way back.
+        app.onBackPressed();
+        assertTrue(app.asks());
+    }
+
+    @Test public void what_went_wrong_is_on_the_sheet() throws Exception {
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        newer().delete();
+        github.stop(0);
+        press("Update");
+        renewed();
+        assertTrue(sees("That didn't work") && sees("It couldn't be downloaded. Nothing has changed.") && sees("Try again"));
+        photo("34 it didn't work");
+        press("Maybe later");
+        assertTrue(!app.asks() && Renew.wrong() == null);
+    }
+
+    /** The first time the new one is opened it says so, once. A Stash that was the newest already doesn't. */
+    @Test public void the_new_one_says_that_it_is_in() throws Exception {
+        github(MINE, "0.0.9", NEWER, sum(NEWER));
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        assertFalse(app.asks());
+        // What the version before wrote down, also one that knew nothing of all this.
+        Look.settings(app).edit().putBoolean("renew", true).putInt("newCode", MINE).remove("newSeen").commit();
+        app.lock();
+        type("Master password", MASTER, true);
+        rest();
+        assertTrue(sees("You're up to date") && !sees("Maybe later"));
+        photo("34 the new one is in");
+        press("Done");
+        assertFalse(app.asks());
+        app.lock();
+        type("Master password", MASTER, true);
+        rest();
+        assertFalse(app.asks());
     }
 
     @Test public void one_that_is_not_right_is_thrown_away() throws Exception {
@@ -1781,27 +1966,26 @@ public class PretendPhone {
         Renew.turn(app, true, () -> {});
         renewed();
         assertEquals(1, asked.size());
-        assertTrue(sees("Stash 9.0.0") && sees("A new version is out"));
+        assertTrue(sees("A new Stash is here"));
         shadowOf(app).grantPermissions("android.permission.POST_NOTIFICATIONS");
         press("Update");
         renewed();
         assertEquals(1, sessions().size());
-        // Android wants to ask first, so from now on this one waits for a press.
+        // Android wants to ask first.
         app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, new Intent("made.up.QUESTION")));
         renewed();
-        assertFalse(Renew.alone(app));
         assertEquals("made.up.QUESTION", shadowOf(app).getNextStartedActivity().getAction());
         assertTrue(sees("Update") && !Renew.going());
     }
 
-    /** One press, a ring to see it by, and a notice afterwards: Android closes an app that's renewed. */
+    /** One press, a bar to see it by, and a notice afterwards: Android closes an app that's renewed. */
     @Test public void a_press_puts_the_new_version_in() throws Exception {
         github(99, "9.0.0", NEWER, sum(NEWER));
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
         unlock();
         Renew.turn(app, true, () -> {});
         renewed();
-        assertTrue(newer().exists() && sees("Stash 9.0.0") && sees("A new version is out"));
+        assertTrue(newer().exists() && sees("A new Stash is here") && sees(" \u2192  9.0.0"));
         assertTrue(sessions().isEmpty());
         photo("32 a new version");
         // What was copied can't be cleared once Android has ended Stash.
@@ -1811,7 +1995,7 @@ public class PretendPhone {
         renewed();
         assertNull(copied());
         assertEquals(1, sessions().size());
-        assertTrue(Renew.going() && sees("Updating. Closes for a moment") && !sees("Update"));
+        assertTrue(Renew.going() && sees("It closes for a moment at the end") && !sees("Update"));
         photo("33 updating");
         // Leaving meanwhile doesn't start it a second time.
         int id = sessions().get(0).getSessionId();
@@ -1898,7 +2082,7 @@ public class PretendPhone {
         says(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED, null);
         phone.restart().resume();
         rest();
-        assertTrue(sees("Update") && !sees("Updating. Closes for a moment"));
+        assertTrue(sees("Update") && !sees("It closes for a moment at the end"));
         // Its question waits until Stash is in front again.
         press("Update");
         renewed();
@@ -1939,30 +2123,10 @@ public class PretendPhone {
         }
         renewed();
         assertFalse(handed());
-        assertTrue(sees("Update"));
-        press("Update");
+        assertTrue(sees("The file for your PC doesn't answer. Nothing has changed."));
+        press("Try again");
         renewed();
         assertTrue(handed());
-    }
-
-    @Test public void by_itself_it_waits_for_what_is_typed_too() throws Exception {
-        github(99, "9.0.0", NEWER, sum(NEWER));
-        unlock();
-        Look.settings(app).edit().putInt("lock", 300).commit();
-        Renew.turn(app, true, () -> {});
-        renewed();
-        app.go(new EditPage(app, null, null));
-        phone.pause().stop();
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-        renewed();
-        assertTrue(sessions().isEmpty());
-        phone.restart().resume();
-        app.close(app.pages.get(app.pages.size() - 1));
-        phone.pause().stop();
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-        renewed();
-        assertEquals(1, sessions().size());
-        phone.restart().resume();
     }
 
     @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void a_new_version_with_the_largest_letters() throws Exception {
@@ -1972,11 +2136,11 @@ public class PretendPhone {
         Renew.turn(app, true, () -> {});
         renewed();
         photo("34 a new version, largest letters");
-        assertTrue(sees("Stash 9.0.0"));
+        assertTrue(sees("A new Stash is here"));
         press("Update");
         renewed();
         photo("34 updating, largest letters");
-        assertTrue(sees("Updating. Closes for a moment"));
+        assertTrue(sees("It closes for a moment at the end"));
     }
 
     /** Android's question about notices comes once, and whatever the answer, the new version goes in. */
@@ -1992,7 +2156,7 @@ public class PretendPhone {
         phone.pause();
         app.onRequestPermissionsResult(2, new String[] {"android.permission.POST_NOTIFICATIONS"}, new int[] {-1});
         phone.resume();
-        assertTrue(sees("Updating. Closes for a moment") && !sees("Update"));
+        assertTrue(sees("It closes for a moment at the end") && !sees("Update"));
         renewed();
         assertEquals(1, sessions().size());
         app.sendBroadcast(new Intent(app, Renew.Answer.class).putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED));
@@ -2914,7 +3078,7 @@ public class PretendPhone {
         dots(560);
         phone.restart().start().resume();
         rest();
-        assertEquals(Look.dp(104), ((View) of(app.pages.get(0), "chest")).getWidth());
+        assertEquals(Look.dp(250), ((float[]) of(of(app.pages.get(0), "stage"), "to"))[2], 1);
         type("Master password", MASTER, true);
         assertEquals(Look.dp(48), one("Settings").getWidth());
     }
@@ -3265,7 +3429,7 @@ public class PretendPhone {
         phone.pause().stop();
         app.say("Something that was said.");
         dots(560);
-        assertEquals(Look.dp(104), ((View) of(app.pages.get(0), "chest")).getWidth());
+        assertEquals(Look.dp(250), ((float[]) of(of(app.pages.get(0), "stage"), "to"))[2], 1);
     }
 
     /** The check-up waits for a picture that Google Drive takes its time with. The codes go on meanwhile. */
@@ -3319,5 +3483,291 @@ public class PretendPhone {
         press("Save");
         assertFalse("it can't be saved any more", app.pages.get(app.pages.size() - 1) instanceof GroupsPage.One);
         assertEquals(2, Core.<org.json.JSONArray>ask("rows", "search", "", "only", "", "group", "Trips").length());
+    }
+
+    // ------------------------------------------------------------ the chest where Stash is locked
+
+    /** Makes a finger enough, as far as Stash can tell. The phone's own chip isn't here, so asking for one always ends with the password. */
+    private void finger() {
+        android.content.Context here = RuntimeEnvironment.getApplication();
+        org.robolectric.shadows.ShadowBiometricManager phone = org.robolectric.shadow.api.Shadow.extract(here.getSystemService(android.hardware.biometrics.BiometricManager.class));
+        phone.setCanAuthenticate(true);
+        phone.setAuthenticatorType(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG);
+        shadowOf(here.getSystemService(android.app.KeyguardManager.class)).setIsDeviceSecure(true);
+        Look.settings(here).edit().putString("finger", "made up").commit();
+        Finger.typed(here);
+        assertTrue(Finger.enough(here));
+    }
+
+    /** Locked, and seen before Android's own question is there. */
+    private float[] locked() throws Exception {
+        unlock();
+        finger();
+        phone.pause().stop();
+        phone.restart().start();
+        rest();
+        assertTrue(!Core.open() && app.pages.get(0) instanceof Door);
+        return (float[]) of(of(app.pages.get(0), "stage"), "to");
+    }
+
+    private static void spot(float down) { Look.settings(RuntimeEnvironment.getApplication()).edit().putFloat("spot own", down).commit(); }
+
+    @Test public void the_lock_is_where_the_phone_wants_the_finger() throws Exception {
+        spot(.74f);
+        float[] at = locked();
+        int high = app.getWindow().getDecorView().getHeight();
+        assertEquals(app.getWindow().getDecorView().getWidth() / 2f, at[0], 1);
+        assertEquals(.74f * high, at[1], 1);
+        assertTrue(sees("Use your finger") && sees("Use password"));
+        assertFalse("the field is there too", all().stream().anyMatch(one -> one instanceof EditText));
+        // What's pressed is right on the lock.
+        View lock = (View) of(app.pages.get(0), "finger");
+        int[] in = new int[2];
+        lock.getLocationInWindow(in);
+        assertEquals(at[1], in[1] + lock.getHeight() / 2f, 2);
+        photo("40 locked");
+        // Without an answer from the finger the chest makes room for the password.
+        phone.resume();
+        rest();
+        assertTrue(box("Master password").isShown() && at[1] < .5f * high && at[2] <= Look.dp(250));
+        assertTrue(sees("Type your master password this time."));
+        photo("41 the password instead");
+        type("Master password", MASTER, true);
+        assertTrue(Core.open() && app.pages.get(0) instanceof ListPage);
+    }
+
+    @Test public void use_password() throws Exception {
+        locked();
+        app.here = true;
+        press("Use password");
+        assertTrue(box("Master password").isShown());
+        type("Master password", "not that one", true);
+        assertTrue(sees("That password isn't right."));
+        photo("41 not that one");
+        type("Master password", MASTER, true);
+        assertTrue(Core.open());
+    }
+
+    /** A phone that wants the finger almost at the foot of its screen, like many OnePlus ones. */
+    @Test public void a_very_low_spot() throws Exception {
+        spot(.906f);
+        float[] at = locked();
+        int high = app.getWindow().getDecorView().getHeight();
+        assertEquals(.906f * high, at[1], 1);
+        View use = (View) of(app.pages.get(0), "use");
+        int[] in = new int[2];
+        use.getLocationInWindow(in);
+        assertTrue("it lies on the chest", in[1] + use.getHeight() <= at[1] - Real.ABOVE * at[2]);
+        assertTrue("it's off the screen", in[1] > 84);
+        photo("40 locked, a very low spot");
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void locked_on_a_small_phone() throws Exception {
+        float[] at = locked();
+        assertTrue("the lock isn't at the finger", at[1] > .7f * app.getWindow().getDecorView().getHeight() && sees("Use password"));
+        photo("40 locked, small and largest letters");
+        phone.resume();
+        rest();
+        EditText box = box("Master password");
+        assertTrue(box.isShown());
+        CharSequence hint = box.getHint();
+        float part = 1;
+        if (hint instanceof android.text.Spanned small) for (var one : small.getSpans(0, hint.length(), android.text.style.RelativeSizeSpan.class)) part = one.getSizeChange();
+        assertTrue("its hint is cut off", part * box.getPaint().measureText(hint.toString()) <= box.getWidth());
+        photo("41 the password, small and largest letters");
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void nothing_is_cut_off_on_the_first_page() throws Exception {
+        begin(false);
+        photo("01 new, small and largest letters");
+        int seen = 0;
+        for (View view : all()) if (view instanceof android.widget.TextView words && words.getLayout() != null) {
+            for (int line = 0; line < words.getLineCount(); line++) assertEquals(words.getText() + " is cut off", 0, words.getLayout().getEllipsisCount(line));
+            seen++;
+        }
+        assertTrue(sees("Open a copy from my PC") && seen >= 5);
+        whole("From Google Drive or a file");
+        whole("Or link your PC after this");
+        press("Start fresh");
+        assertTrue(box("Once more").isShown());
+        photo("02 choosing, small and largest letters");
+    }
+
+    /** Once it was scrolled to, all of it is on the screen. */
+    private void whole(String words) {
+        View one = all().stream().filter(view -> said(view).equals(words)).findFirst().get();
+        one.requestRectangleOnScreen(new Rect(0, 0, one.getWidth(), one.getHeight()), true);
+        Rect seen = new Rect();
+        assertTrue(words + " isn't on the screen", one.getGlobalVisibleRect(seen));
+        assertEquals(words + " is cut off", one.getHeight(), seen.height());
+        assertTrue(one.getHeight() >= ((TextView) one).getLayout().getHeight());
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi") public void a_new_small_phone() throws Exception {
+        begin(false);
+        photo("01 new, small");
+        whole("From Google Drive or a file");
+        whole("Or link your PC after this");
+        press("Start fresh");
+        assertTrue(box("Once more").isShown());
+    }
+
+    /** The same tiles, under words that take even more room. */
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void a_missing_file_on_a_small_phone() throws Exception {
+        unlock();
+        Core.ask("save", "key", "", "title", "Corner Library", "username", "", "password", "made up", "url", "", "notes", "", "code", "");
+        phone.pause().stop();
+        Files.delete(new File(app.getNoBackupFilesDir(), "stash/vault.dat").toPath());
+        phone.destroy();
+        begin(false);
+        assertTrue(sees("is gone, but copies"));
+        photo("01 gone, small and largest letters");
+        whole("Kept on this phone");
+        whole("From Google Drive or a file");
+        press("Open the last copy");
+        assertTrue(box("Master password").isShown());
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w892dp-h412dp-land-night-420dpi") public void locked_on_its_side() throws Exception {
+        locked();
+        assertTrue(box("Master password").isShown() && sees("Use your finger"));
+        photo("40 locked, on its side");
+    }
+
+    @Test public void what_the_phones_say_about_the_spot() {
+        android.content.Context here = RuntimeEnvironment.getApplication();
+        android.view.Display.Mode mode = here.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0).getMode();
+        java.util.Map<String, String> says = new java.util.HashMap<>();
+        Spot.Says phone = name -> says.getOrDefault(name.replace("persist.vendor.fingerprint.", ""), "");
+        assertEquals(0, Spot.ask(here, phone), 0);
+        says.put("sensor_type", "ultrasonic");
+        says.put("optical.iconlocation", "" + mode.getPhysicalHeight() / 4);
+        assertEquals(.75f, Spot.ask(here, phone), .001f);
+        // Nothing that could be true.
+        says.put("optical.iconlocation", "99999");
+        assertEquals(0, Spot.ask(here, phone), 0);
+        says.put("optical.iconlocation", "none");
+        says.put("optical.sensorlocation", mode.getPhysicalWidth() / 2 + "::" + mode.getPhysicalHeight() * 8 / 10 + "::4630946|1::1");
+        assertEquals(.8f, Spot.ask(here, phone), .001f);
+        says.put("sensor_type", "side");
+        assertEquals(-1, Spot.ask(here, phone), 0);
+    }
+
+    private Object rising() throws Exception { return of(app, "rise"); }
+
+    /** Types the password and stops as soon as the chest begins to open. */
+    private void opens() throws Exception {
+        EditText box = box("Master password");
+        box.setText(MASTER);
+        box.onEditorAction(EditorInfo.IME_ACTION_GO);
+        for (int i = 0; i < 40 && !(app.pages.get(0) instanceof ListPage); i++) {
+            InStep.work.submit(() -> {}).get();
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertTrue(Core.open() && app.pages.get(0) instanceof ListPage);
+    }
+
+    @Test public void the_chest_opens() throws Exception {
+        spot(.74f);
+        locked();
+        // Its pictures are read off to the side.
+        for (int i = 0; i < 200 && pictures()[15] == null; i++) Thread.sleep(20);
+        // As if the finger had been right.
+        Door door = (Door) app.pages.get(0);
+        Core.unlock(MASTER.getBytes());
+        java.lang.reflect.Method opened = Door.class.getDeclaredMethod("opened");
+        opened.setAccessible(true);
+        held(true);
+        opened.invoke(door);
+        assertNotNull(rising());
+        int steps = 0;
+        for (int now : new int[] {0, 30, 60, 90, 150, 210, 270, 330, 400, 480, 560, 640}) {
+            while (rising() != null && (float) of(rising(), "now") < now) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(15));
+                steps++;
+            }
+            assertNotNull("over too soon", rising());
+            photo("42 opening " + (now < 100 ? now < 10 ? "00" : "0" : "") + now);
+        }
+        for (; rising() != null; steps++) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(15));
+        assertTrue("it takes too long: " + steps * 15, steps * 15 <= 800);
+        assertNull("its pictures are still there", pictures()[16]);
+        assertEquals(1, ((ViewGroup) app.root.getParent()).getChildCount());
+    }
+
+    private static Object[] pictures() throws Exception {
+        java.lang.reflect.Field all = Real.class.getDeclaredField("pictures");
+        all.setAccessible(true);
+        return (Object[]) all.get(null);
+    }
+
+    @Test public void a_press_ends_the_opening() throws Exception {
+        begin(true);
+        held(true);
+        opens();
+        assertNotNull(rising());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
+        app.onBackPressed();
+        assertNull(rising());
+        assertTrue("it left with that", !app.isFinishing() && Core.open());
+    }
+
+    @Test public void locked_again_while_it_opens() throws Exception {
+        begin(true);
+        held(true);
+        opens();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        app.lock();
+        assertNull(rising());
+        assertTrue(!Core.open() && app.pages.get(0) instanceof Door && app.root.getChildCount() == 1);
+        assertEquals(1, ((ViewGroup) app.root.getParent()).getChildCount());
+    }
+
+    /** The switch in the settings, and Android's own for all animations. */
+    @Test public void straight_in() throws Exception {
+        unlock();
+        press("Settings");
+        press("Security");
+        photo("29 security");
+        press("Skip the chest opening");
+        app.lock();
+        rest();
+        opens();
+        assertNull(rising());
+        assertEquals(1, app.pages.get(0).getAlpha(), 0);
+        assertEquals(1, app.root.getChildCount());
+        assertNull(pictures()[1]);
+        Look.settings(app).edit().remove("straight").commit();
+        app.lock();
+        rest();
+        animations(0);
+        try {
+            opens();
+            assertNull(rising());
+        } finally {
+            animations(1);
+        }
+    }
+
+    @Test public void moving_the_lock() throws Exception {
+        unlock();
+        finger();
+        press("Settings");
+        press("Security");
+        assertFalse(sees("Move the lock"));
+        press("Advanced options");
+        photo("29 security, advanced");
+        press("Move the lock");
+        View place = app.pages.get(app.pages.size() - 1);
+        place = ((ViewGroup) place).getChildAt(0);
+        place.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, place.getWidth() / 2f, place.getHeight() * .8f, 0));
+        photo("43 moving the lock");
+        press("Save");
+        int high = app.getWindow().getDecorView().getHeight();
+        assertEquals((place.getHeight() * .8f + 84) / high, Spot.down(app), .002f);
+        assertTrue(sees("Moved"));
+        press("Move the lock");
+        press("Let my phone decide");
+        assertFalse(Spot.own(app));
     }
 }

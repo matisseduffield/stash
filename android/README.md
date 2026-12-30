@@ -11,7 +11,7 @@
 ## Get it
 
 1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.2.8/Stash.apk)** and open it. Android asks once whether your browser may install apps.
-2. Open Stash and press **Turn on** at "Update by itself?". New versions then come from here, by themselves on Android 12 and newer once you leave Stash, or at once when you press **Update**. Android closes Stash for that, and may ask whether it can show a notice when it's done.
+2. Open Stash and press **Turn on** at "Look for updates?". When there's a new version, Stash asks, and one press puts it in. Android closes Stash for that, and may ask whether it can show a notice when it's done.
 
 Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
 
@@ -26,7 +26,7 @@ Coming from 0.2.0 or older? Download it once by hand and open it. Your passwords
 - **A check-up** that finds passwords you used twice, short ones and ones that are easy to guess, on the phone itself.
 - **Earlier passwords** stay with their entry, and every entry can have another logo or a picture of your own.
 - **Fills in** passwords and codes in apps, Brave and Chrome.
-- **Encrypted** the same way as on Windows, and opens with your master password or a finger.
+- **Encrypted** the same way as on Windows, and opens with your master password or a finger. The lock is a chest that opens, and it can be told to skip that.
 - **In step with your PC** through a locked file in your own Google Drive. This needs Stash 1.5.1 or newer on Windows.
 
 ## Build it yourself

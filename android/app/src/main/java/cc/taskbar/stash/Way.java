@@ -8,14 +8,14 @@ import android.graphics.RectF;
 import android.text.TextPaint;
 import android.view.View;
 
-/** The way to a file in Google Drive, as four little phones that show where to press in Android's own list of files. */
-final class Way extends View {
+/** The way to something in another app, as four little phones that show where to press. This one is to a file in Google Drive, in Android's own list of files. */
+class Way extends View {
     private static final float INSIDE = 82, HIGH = 148, GAP = 8;
     /** Where Google Drive is in logos.txt, counted from 0. */
     static final int DRIVE = 2478;
 
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final TextPaint letters = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    final TextPaint letters = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF spot = new RectF();
     private final String last;
     private final String[] names;
@@ -27,6 +27,14 @@ final class Way extends View {
         names = new String[] {"Three lines", "Drive", "My Drive", name};
         letters.setTypeface(Look.bold);
         setContentDescription("Press the three lines at the top left, then Drive, then My Drive, then " + last + ".");
+    }
+
+    Way(Context context, String[] names, String said) {
+        super(context);
+        last = "";
+        this.names = names;
+        letters.setTypeface(Look.bold);
+        setContentDescription(said);
     }
 
     /** Two by two on a small screen or with large letters. */
@@ -67,7 +75,7 @@ final class Way extends View {
     }
 
     /** What's on one of the phones, `wide` across. */
-    private void screen(Canvas canvas, int which, float wide) {
+    void screen(Canvas canvas, int which, float wide) {
         letters.setTextAlign(Paint.Align.LEFT);
         switch (which) {
             case 0 -> {
@@ -119,19 +127,19 @@ final class Way extends View {
     }
 
     /** The one to press. */
-    private void here(Canvas canvas, float y, float wide, float half) {
+    void here(Canvas canvas, float y, float wide, float half) {
         paint.setColor(Look.BLUE);
         canvas.drawRoundRect(5, y - half, wide - 5, y + half, 8, 8, paint);
     }
 
     /** Something else in the list. */
-    private void line(Canvas canvas, float y, float wide, int which) {
+    void line(Canvas canvas, float y, float wide, int which) {
         paint.setColor(0xFF2F3337);
         canvas.drawRoundRect(10, y - 6, 22, y + 6, 4, 4, paint);
         bar(canvas, 28, y, (wide - 40) * (which % 2 == 0 ? 1 : .7f));
     }
 
-    private void bar(Canvas canvas, float x, float y, float length) {
+    void bar(Canvas canvas, float x, float y, float length) {
         paint.setColor(0xFF3A3F44);
         canvas.drawRoundRect(x, y - 3, x + length, y + 3, 3, 3, paint);
     }
@@ -143,18 +151,19 @@ final class Way extends View {
     }
 
     /** Google Drive's own logo, unchanged as Google asks, from the ones Stash has for logins. */
-    private void drive(Canvas canvas, float x, float y) {
-        Bitmap logo = Core.picture(DRIVE);
+    private void drive(Canvas canvas, float x, float y) { logo(canvas, Core.picture(DRIVE), x, y, 6.5f); }
+
+    void logo(Canvas canvas, Bitmap logo, float x, float y, float half) {
         if (logo == null) return;
         // It's drawn at a fifth of its size, which is rough without this.
         logo.setHasMipMap(true);
         paint.setColor(0xFFFFFFFF);
-        spot.set(x - 6.5f, y - 6.5f, x + 6.5f, y + 6.5f);
+        spot.set(x - half, y - half, x + half, y + half);
         canvas.drawBitmap(logo, null, spot, paint);
     }
 
     /** On the line at `y`, and smaller if there's too little room. */
-    private void write(Canvas canvas, String what, float x, float y, float size, float room) {
+    void write(Canvas canvas, String what, float x, float y, float size, float room) {
         letters.setColor(0xFFF3F4F5);
         letters.setTextSize(size);
         letters.setTextSize(size * Math.min(1, room / letters.measureText(what)));

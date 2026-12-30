@@ -420,6 +420,9 @@ fn the_checkup_names_them_but_tells_no_password() {
     let found = ask(&mut phone, "checkup", json!({}));
     let names = |all: &Value| all.as_array().unwrap().iter().map(|one| one["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     assert_eq!((names(&found["reused"][0]), names(&found["short"]), names(&found["easy"])), (vec!["One".into(), "Two".into()], vec!["Three".into()], vec!["Four".into()]));
+    // Out of all that have a password at all.
+    ask(&mut phone, "save", json!({"title": "Six", "username": "alex", "password": "", "code": "JBSWY3DPEHPK3PXP"}));
+    assert_eq!((found["all"].clone(), ask(&mut phone, "checkup", json!({}))["all"].clone()), (json!(5), json!(5)));
     assert!(!found.to_string().contains("Rk7#") && !found.to_string().contains("abc12"));
 }
 

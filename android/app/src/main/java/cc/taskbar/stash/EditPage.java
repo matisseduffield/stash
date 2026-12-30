@@ -294,8 +294,8 @@ final class EditPage extends Page {
         line.setMinimumHeight(Look.dp(58));
         Look.pad(line, 17, 0, 8, 0);
         TextView words = Look.text(app, name, 15, false, Look.QUIET);
-        // With large letters the name goes above, or there'd be room for neither.
-        boolean above = Look.tight(app) && Look.wide(words) > 84;
+        // With large letters the name goes above, or there'd be room for neither. All of them do then, so it looks even.
+        boolean above = Look.tight(app) && Look.wide(Look.text(app, "Username", 15, false, Look.QUIET)) > 84;
         LinearLayout both = above ? Look.column(app) : line;
         Look.margins(Look.add(both, words, above ? -1 : 84, 0), 0, above ? 12 : 0, 8, 0);
         EditText out = Look.field(app, hint, secret);

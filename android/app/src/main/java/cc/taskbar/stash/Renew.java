@@ -37,7 +37,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Gets new versions of Stash from its own page on GitHub, and does nothing at all until that's switched on. This is the only
+ * Gets new versions of Stash from its own page on GitHub, and does nothing at all until that's switched on. Nothing goes in without a press. This is the only
  * part of the app that ever goes online. It asks for one small text a day and for the app itself, and sends nothing: GitHub sees
  * the name Stash and an address, as with any download. What comes back only goes in if it's signed with the very key this app is, or with a new one that key has signed for.
  */
@@ -63,6 +63,13 @@ final class Renew {
         changed.run();
     }
     private static volatile boolean busy;
+    /** What went wrong after a press, until someone has seen it. */
+    private static volatile String wrong;
+    /** Someone changed their mind. That counts until Android has it. */
+    private static volatile boolean stop, sent;
+    /** What it's doing, for under the bar. */
+    private static volatile String doing = "";
+    private static long pressed;
     /** Android wants a press for it, and this shows what to press. */
     private static Intent ask;
 
@@ -70,6 +77,46 @@ final class Renew {
     static boolean on(Context context) { return Look.settings(context).getBoolean("renew", false); }
     static boolean asked(Context context) { return Look.settings(context).contains("renew"); }
     static boolean busy() { return busy; }
+    static String wrong() { return wrong; }
+    static String doing() { return doing; }
+
+    /** Nothing is asked again for that long after a "Later". */
+    private static final long LATER = 3 * 24 * 3600_000L;
+
+    /** Is there something to ask or to tell without anyone having pressed for it? */
+    static boolean news(Context context) {
+        if (going() || wrong != null || came(context)) return true;
+        SharedPreferences settings = Look.settings(context);
+        long since = System.currentTimeMillis() - settings.getLong("newLater", 0);
+        return !busy && found(context) != null && (settings.getInt("newLaterCode", 0) != settings.getInt("newCode", 0) || since > LATER || since < 0);
+    }
+
+    static void later(Context context) {
+        wrong = null;
+        Look.settings(context).edit().putInt("newLaterCode", Look.settings(context).getInt("newCode", 0)).putLong("newLater", System.currentTimeMillis()).apply();
+        tell();
+    }
+
+    /** This one was the new version, and nobody has said "Done" to that yet. */
+    static boolean came(Context context) {
+        SharedPreferences settings = Look.settings(context);
+        return on(context) && settings.getInt("newCode", 0) == code(context) && settings.getInt("newSeen", 0) != code(context);
+    }
+
+    static void seen(Context context) { Look.settings(context).edit().putInt("newSeen", code(context)).apply(); }
+
+    /** How much there is still to download, in MB, or 0 if it's here already. */
+    static int size(Context context) { return ready(context) ? 0 : (int) Math.round(Look.settings(context).getLong("newSize", 0) / 1e6); }
+
+    /** Back to how it was, as long as Android doesn't have it yet. */
+    static void stop() {
+        if (going() && !sent) stop = true;
+    }
+
+    static boolean stops() { return going() && !sent; }
+
+    /** It was stopped. */
+    private static final class Stopped extends RuntimeException {}
 
     /** Someone pressed for it, and until when that counts: Android ends Stash once it's in, or says why not. */
     private static volatile long until;
@@ -81,6 +128,7 @@ final class Renew {
     private static void over(Context app) {
         until = 0;
         part = 0;
+        sent = stop = false;
         Look.settings(app).edit().remove("newTell").apply();
     }
 
@@ -93,13 +141,11 @@ final class Renew {
     /** It's here, looked over, and waits to go in. */
     static boolean ready(Context context) { return found(context) != null && !busy && file(context).exists(); }
 
-    /** Will it go in by itself once nobody is looking? */
-    static boolean alone(Context context) { return Build.VERSION.SDK_INT >= 31 && !Look.settings(context).getBoolean("newPress", false); }
-
     private static File file(Context context) { return new File(context.getNoBackupFilesDir(), "new.apk"); }
 
     static void turn(Context context, boolean on, Runnable then) {
-        Look.settings(context).edit().putBoolean("renew", on).remove("newCode").remove("newName").remove("newPress").remove("newLooked").apply();
+        wrong = null;
+        Look.settings(context).edit().putBoolean("renew", on).remove("newCode").remove("newName").remove("newLaterCode").remove("newLooked").apply();
         File file = file(context);
         if (!on) work.execute(file::delete);
         else look(context, true, then);
@@ -135,9 +181,10 @@ final class Renew {
                 SharedPreferences settings = Look.settings(app);
                 if (code != settings.getInt("newCode", 0)) {
                     Files.deleteIfExists(file(app).toPath());
-                    settings.edit().remove("newPress").apply();
+                    // It's the newest one already, and wasn't put in from here.
+                    if (code == code(app)) seen(app);
                 }
-                settings.edit().putInt("newCode", code).putString("newName", name).putLong("newLooked", System.currentTimeMillis()).apply();
+                settings.edit().putInt("newCode", code).putString("newName", name).putLong("newSize", now.optLong("size")).putLong("newLooked", System.currentTimeMillis()).apply();
                 if (code <= code(app)) Files.deleteIfExists(file(app).toPath());
                 // Not on someone's mobile data without asking.
                 else if (!file(app).exists() && !app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered()) fetch(app, now, 0);
@@ -173,19 +220,27 @@ final class Renew {
         Context app = by.getApplicationContext();
         busy = true;
         part = 0;
-        until = SystemClock.elapsedRealtime() + LONG;
+        wrong = null;
+        stop = sent = false;
+        pressed = SystemClock.elapsedRealtime();
+        until = pressed + LONG;
+        doing = file(app).exists() ? "Getting it ready" : "Downloading";
         tell();
         work.execute(() -> {
             try {
                 boolean here = file(app).exists();
                 if (!here) fetch(app, new JSONObject(new String(get(text, 1 << 14), StandardCharsets.UTF_8)), .8f);
+                doing = "Getting it ready";
                 int id = write(app, here ? 0 : .8f);
-                main.post(() -> last(app, id));
+                // It may all have been here already. Stash closes at the end, so there's a moment to see that coming.
+                main.postDelayed(() -> last(app, id), Math.max(0, pressed + 1200 - SystemClock.elapsedRealtime()));
+            } catch (Stopped e) {
+                stopped(app);
             } catch (IOException | JSONException | RuntimeException | PackageManager.NameNotFoundException e) {
-                failed(app, "It couldn't be downloaded. Try again later.");
+                failed(app, app.getSystemService(ConnectivityManager.class).getActiveNetwork() == null ? "There's no internet just now." : "It couldn't be downloaded.");
             } catch (Wrong e) {
                 file(app).delete();
-                failed(app, "The new version isn't right, so it was thrown away.");
+                failed(app, "The file wasn't right, so it was thrown away.");
             }
         });
     }
@@ -195,14 +250,35 @@ final class Renew {
     private static void failed(Context app, String why) {
         busy = false;
         over(app);
+        wrong = why;
         main.post(() -> {
-            if (front != null) front.say(why);
             tell();
+            if (front != null && !front.asks()) front.say(why);
         });
+    }
+
+    private static void stopped(Context app) {
+        busy = false;
+        over(app);
+        main.post(Renew::tell);
+    }
+
+    /** Nothing of it stays with Android either. */
+    private static void drop(Context app, int id) {
+        try {
+            app.getPackageManager().getPackageInstaller().abandonSession(id);
+        } catch (SecurityException gone) {
+            // It ended by itself.
+        }
     }
 
     /** From here on Android ends Stash. So not while something is typed, and nothing copied stays behind. */
     private static void last(Context app, int id) {
+        if (stop) {
+            drop(app, id);
+            stopped(app);
+            return;
+        }
         until = SystemClock.elapsedRealtime() + LONG;
         if (!MainActivity.idle()) {
             main.postDelayed(() -> last(app, id), 1000);
@@ -213,15 +289,18 @@ final class Renew {
         main.postDelayed(() -> {
             if (over[0]) return;
             over[0] = true;
-            failed(app, "The file for your PC doesn't answer. Try again later.");
+            failed(app, "The file for your PC doesn't answer.");
         }, 30_000);
         InStep.work.execute(() -> main.post(() -> {
             if (over[0]) return;
             over[0] = true;
-            if (!MainActivity.idle()) {
+            if (stop || !MainActivity.idle()) {
                 last(app, id);
                 return;
             }
+            sent = true;
+            doing = "Putting it in";
+            tell();
             Clip.wipe(app);
             Look.settings(app).edit().putBoolean("newTell", true).commit();
             until = SystemClock.elapsedRealtime() + 60_000;
@@ -236,49 +315,11 @@ final class Renew {
                     commit(app, id);
                     busy = false;
                 } catch (IOException | RuntimeException e) {
-                    failed(app, "It didn't work. Try again later.");
+                    failed(app, "Android didn't take the new version.");
                 }
             });
         }));
     }
-
-    /** The last window went, or what was copied is cleared. If nobody is using Stash for anything, this is the moment. */
-    static void left(Context context) {
-        Context app = context.getApplicationContext();
-        if (!ready(app) || !alone(app) || going()) return;
-        // What's still being saved for the PC goes first.
-        main.postDelayed(() -> InStep.work.execute(() -> main.post(() -> {
-            if (used() || busy || going() || !ready(app) || !alone(app)) return;
-            busy = true;
-            work.execute(() -> {
-                try {
-                    int id = write(app, 0);
-                    // Someone may have come back meanwhile. Then it's for the next time.
-                    main.post(() -> {
-                        if (used()) {
-                            busy = false;
-                            tell();
-                        } else work.execute(() -> {
-                            try {
-                                commit(app, id);
-                            } catch (IOException | RuntimeException e) {
-                                file(app).delete();
-                            } finally {
-                                busy = false;
-                            }
-                        });
-                    });
-                } catch (IOException | RuntimeException | PackageManager.NameNotFoundException | Wrong e) {
-                    // The next time it's got anew.
-                    file(app).delete();
-                    busy = false;
-                }
-            });
-        })), 1500);
-    }
-
-    /** Someone sees it, something copied waits to be cleared, or something is half done. */
-    private static boolean used() { return seen > 0 || Clip.waits || !MainActivity.idle(); }
 
     // ------------------------------------------------------------ getting it
 
@@ -332,6 +373,7 @@ final class Renew {
                     sum.update(some, 0, n);
                     out.write(some, 0, n);
                     if (much > 0) Renew.part = much * got / size;
+                    if (much > 0 && stop) throw new Stopped();
                 }
             } finally {
                 there.disconnect();
@@ -408,6 +450,7 @@ final class Renew {
                     out.write(some, 0, n);
                     gone += n;
                     part = from + (.9f - from) * gone / size;
+                    if (stop) throw new Stopped();
                 }
                 session.fsync(out);
             }
@@ -453,8 +496,6 @@ final class Renew {
             until = 0;
             // After Android's own question it can still go in.
             if (how != PackageInstaller.STATUS_PENDING_USER_ACTION) over(context);
-            // From now on this version waits for a press.
-            Look.settings(context).edit().putBoolean("newPress", true).apply();
             if (how == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 @SuppressWarnings("deprecation") Intent question = answer.getParcelableExtra(Intent.EXTRA_INTENT);
                 // Pressed for, it's asked as soon as Stash is in front again. By itself it only waits for a press.
@@ -462,7 +503,8 @@ final class Renew {
                 if (front != null) show(front);
             } else if (how != PackageInstaller.STATUS_FAILURE_ABORTED) {
                 file(context).delete();
-                if (front != null) front.say("Android didn't take the new version.");
+                failed(context, "Android didn't take the new version.");
+                return;
             }
             tell();
         }

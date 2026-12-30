@@ -56,13 +56,16 @@ final class GroupsPage extends Page {
             Look.margins(Look.add(in, Look.button(app, "New group", false, () -> app.go(new One(app, null, of))), -1, 52), 14, 0, 14, 0);
             return;
         }
+        if (of == null) {
+            folders(in, groups);
+            return;
+        }
         LinearLayout card = card(in);
         for (int i = 0; i < groups.length(); i++) {
             JSONObject group = groups.optJSONObject(i);
             String name = group.optString("name");
             int colour = colour(group.optJSONArray("rgb"));
-            if (of == null) option(card, Sign.GROUPS, colour, name, "" + group.optInt("many"), go(), () -> app.go(new One(app, group, null)));
-            else toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> {
+            toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> {
                 boolean done = app.tried(() -> {
                     Core.ask("member", "key", of, "name", name, "on", on);
                     // The switch has shown it already.
@@ -74,7 +77,73 @@ final class GroupsPage extends Page {
                 if (!done) again();
             });
         }
-        if (of == null) Look.margins(Look.add(in, Look.button(app, "Sort the rest for me", false, this::sort), -1, 52), 0, 2, 0, 0);
+    }
+
+    /** Two beside each other, in their own colour, with the first four that are in them. */
+    private void folders(LinearLayout in, JSONArray groups) {
+        int many = groups.length();
+        LinearLayout line = null;
+        for (int i = 0; i < many + many % 2; i++) {
+            if (i % 2 == 0) {
+                line = Look.row(app);
+                line.setBaselineAligned(false);
+                Look.margins(Look.add(in, line, -1, 0), 0, 0, 0, 12);
+            }
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, -1, 1);
+            at.leftMargin = i % 2 == 0 ? 0 : Look.dp(12);
+            line.addView(i < many ? folder(groups.optJSONObject(i)) : rest(true), at);
+        }
+        if (many % 2 == 0) Look.add(in, rest(false), -1, 64);
+    }
+
+    private View folder(JSONObject group) {
+        String name = group.optString("name");
+        int colour = colour(group.optJSONArray("rgb")), inside = group.optInt("many");
+        LinearLayout out = Look.column(app);
+        out.setMinimumHeight(Look.dp(156));
+        Look.pad(out, 14, 14, 14, 14);
+        out.setBackground(Look.slope(Look.mix(0xFF1B1D1F, colour, .46f), Look.mix(0xFF202325, colour, .13f), 22));
+        JSONArray first = group.optJSONArray("first");
+        for (int row = 0; row < 2; row++) {
+            LinearLayout line = Look.row(app);
+            for (int i = 0; i < 2; i++) {
+                JSONObject one = first == null ? null : first.optJSONObject(row * 2 + i);
+                View box = one == null ? new View(app) : Look.logo(app, one, 27, 44, 13, 0x990D0F10);
+                if (one == null) box.setBackground(Look.round(0x300D0F10, 13));
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, Look.dp(44), 1);
+                at.leftMargin = i == 0 ? 0 : Look.dp(8);
+                line.addView(box, at);
+            }
+            Look.margins(Look.add(out, line, -1, 0), 0, row == 0 ? 0 : 8, 0, 0);
+        }
+        LinearLayout foot = Look.row(app);
+        // Smaller letters rather than a word that's broken in two.
+        TextView called = Look.whole(Look.text(app, name, 16, true, Look.TEXT), 2);
+        float room = (Look.across(app) - 28 - 12) / 2 - 28 - 8 - Look.wide(Look.text(app, "" + inside, 14.5f, false, Look.TEXT)) - 1, longest = 0;
+        for (String word : name.split(" ")) longest = Math.max(longest, called.getPaint().measureText(word) / Look.density);
+        if (longest > room) called.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, called.getTextSize() * Math.max(.6f, room / longest));
+        Look.fill(foot, called);
+        Look.margins(Look.add(foot, Look.text(app, "" + inside, 14.5f, false, 0xB0FFFFFF), 0, 0), 8, 0, 0, 0);
+        Look.margins(Look.add(out, foot, -1, 0), 0, 13, 0, 0);
+        out.setContentDescription(name + ", " + inside);
+        Look.press(out, 22, () -> app.go(new One(app, group, null)));
+        return out;
+    }
+
+    /** Sorts what isn't in any group yet. As a tile where there's room for one, or else as a wide one under them. */
+    private View rest(boolean tile) {
+        LinearLayout out = tile ? Look.column(app) : Look.row(app);
+        out.setGravity(Gravity.CENTER);
+        GradientDrawable edge = Look.round(0, 22);
+        edge.setStroke(Look.dp(1.5f), 0xFF34383B);
+        out.setBackground(edge);
+        Look.margins(Look.add(out, Look.sign(app, Sign.GROUPS, 28, 0xFFB4B8BC), 30, 30), 0, 0, tile ? 0 : 12, tile ? 12 : 0);
+        TextView words = Look.whole(Look.text(app, "Sort the rest", 15, true, 0xFFB4B8BC), 2);
+        words.setGravity(Gravity.CENTER);
+        Look.add(out, words, 0, 0);
+        out.setContentDescription("Sort the rest");
+        Look.press(out, 22, this::sort);
+        return out;
     }
 
     private void sort() {

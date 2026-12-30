@@ -31,6 +31,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.List;
+import org.json.JSONObject;
 
 /** The colours, letters and pieces every page is made of. */
 final class Look {
@@ -145,10 +147,30 @@ final class Look {
     static final class Box extends EditText {
         private final boolean secret;
         Runnable copied = () -> {};
+        private String hint;
+        private int hinted = 100;
 
         Box(Context context, boolean secret) {
             super(context);
             this.secret = secret;
+        }
+
+        /** Its hint in smaller letters rather than cut off, with large letters on a narrow screen. */
+        @Override protected void onMeasure(int width, int height) {
+            CharSequence now = getHint();
+            if (now != null && MeasureSpec.getMode(width) != MeasureSpec.UNSPECIFIED) {
+                String words = now.toString();
+                float room = MeasureSpec.getSize(width) - getCompoundPaddingLeft() - getCompoundPaddingRight() - dp(2), needs = getPaint().measureText(words);
+                int part = needs <= room || room <= 0 ? 100 : Math.max(50, (int) (100 * room / needs));
+                if (part != hinted || !words.equals(hint)) {
+                    hinted = part;
+                    hint = words;
+                    android.text.SpannableString small = new android.text.SpannableString(words);
+                    if (part < 100) small.setSpan(new android.text.style.RelativeSizeSpan(part / 100f), 0, words.length(), 0);
+                    setHint(small);
+                }
+            }
+            super.onMeasure(width, height);
         }
 
         @Override public boolean onTextContextMenuItem(int id) {
@@ -375,6 +397,59 @@ final class Look {
     /** A login's logo, or its first letter on a colour when it has none. */
     static Drawable logo(Integer icon, String name, float size) { return new Logo(icon, name, dp(size)); }
 
+    /** A logo on a dark tile of its own. */
+    static ImageView logo(Context context, JSONObject of, float size, float box, float radius, int back) {
+        ImageView out = new ImageView(context);
+        out.setScaleType(ImageView.ScaleType.CENTER);
+        out.setImageDrawable(logo(of.isNull("icon") ? null : of.optInt("icon"), of.optString("name"), size));
+        out.setBackground(round(back, radius));
+        return out;
+    }
+
+    /** Up to that many logos, each a little over the one before, with an edge in the colour of what they lie on. */
+    /** One logo, or two that belong together: smaller, the second a little lower and over the first. Both are as large as each other as a whole. */
+    static FrameLayout pair(Context context, List<JSONObject> all, int back, int edge) {
+        FrameLayout out = new FrameLayout(context);
+        out.setClipChildren(false);
+        if (all.size() == 1) {
+            out.addView(logo(context, all.get(0), 26, 42, 13, back), at(42, 42, Gravity.CENTER));
+            return out;
+        }
+        for (int i = 0; i < 2; i++) {
+            ImageView one = logo(context, all.get(i), 19, 30, 10, back);
+            GradientDrawable around = round(back, 12.5f);
+            around.setStroke(dp(2.5f), edge);
+            one.setBackground(around);
+            FrameLayout.LayoutParams at = at(35, 35, i == 0 ? Gravity.TOP | Gravity.LEFT : Gravity.BOTTOM | Gravity.RIGHT);
+            margins(at, i == 0 ? -2.5f : 0, i == 0 ? -2.5f : 0, i == 0 ? 0 : -2.5f, i == 0 ? 0 : -2.5f);
+            out.addView(one, at);
+        }
+        return out;
+    }
+
+    static LinearLayout stack(Context context, List<JSONObject> all, int most, float size, float box, float radius, float over, int back, int edge) {
+        LinearLayout out = row(context);
+        out.setClipChildren(false);
+        for (int i = 0; i < Math.min(most, all.size()); i++) {
+            ImageView one = logo(context, all.get(i), size, box, radius, back);
+            GradientDrawable around = round(back, radius + 3);
+            around.setStroke(dp(3), edge);
+            one.setBackground(around);
+            margins(add(out, one, box + 6, box + 6), i == 0 ? -3 : -over - 6, 0, i == Math.min(most, all.size()) - 1 ? -3 : 0, 0);
+        }
+        return out;
+    }
+
+    /** Light in the middle of a card, getting dark towards its edges. */
+    static GradientDrawable shine(int from, int to, float far, float high, float radius) {
+        GradientDrawable out = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {from, to});
+        out.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        out.setGradientRadius(dp(far));
+        out.setGradientCenter(.5f, high);
+        out.setCornerRadius(dp(radius));
+        return out;
+    }
+
     static final class Logo extends Drawable {
         private static final int[] COLOURS = {0xFF8A3D46, 0xFF3D5C8A, 0xFF3F7A56, 0xFF7A5A34, 0xFF5E4A8A, 0xFF2F7178};
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -515,11 +590,11 @@ final class Look {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** The chest. `open` is how far its lid is up. */
+    /** The chest. `open` is how far its lid is up, and `light` how much comes out of it. */
     static final class Chest extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path lid = new Path(), box = new Path();
-        float open;
+        float open, light;
 
         Chest(Context context) {
             super(context);
@@ -533,13 +608,24 @@ final class Look {
             float scale = getWidth() / 46f;
             canvas.scale(scale, scale);
             canvas.translate(-9, -9);
+            if (light > 0) {
+                paint.setShader(new android.graphics.RadialGradient(0, 0, 30, new int[] {mix(0x00FFE6A0, 0xF0FFE6A0, light), 0x00FFC75C}, null, android.graphics.Shader.TileMode.CLAMP));
+                canvas.save();
+                canvas.translate(32, 31 - 3 * open);
+                canvas.scale(1, .28f + .26f * light);
+                canvas.drawCircle(0, 0, 30, paint);
+                canvas.restore();
+                paint.setShader(null);
+            }
             paint.setColor(0xFFF6F6F7);
             canvas.drawPath(box, paint);
             canvas.save();
-            canvas.translate(0, -5 * open);
+            // With light in it, it opens like a lid does: from its back, a little askew.
+            canvas.translate(0, -(5 + 2 * light) * open);
+            canvas.rotate(-7 * light * open, 11, 29);
             canvas.drawPath(lid, paint);
             canvas.restore();
-            paint.setColor(mix(0xFFFFC24B, GREEN, open));
+            paint.setColor(mix(0xFFFFC24B, GREEN, light > 0 && open < .95f ? 0 : Math.min(1, open)));
             canvas.drawRoundRect(28.2f, 26, 35.8f, 40, 3.8f, 3.8f, paint);
         }
     }

@@ -271,7 +271,18 @@ impl Phone {
             "groups" => {
                 let open = self.open()?;
                 let row = Some(text("key")).filter(|key| !key.is_empty()).map(|key| self.unique(&key)).transpose()?;
-                let shown = |group: &Group| json!({"name": group.name, "colour": group.colour % COLOURS.len(), "rgb": group.rgb(), "many": open.rows.iter().filter(|row| group.has(row)).count(), "has": row.is_some_and(|row| group.has(row))});
+                let shown = |group: &Group| {
+                    let within: Vec<&Row> = open.rows.iter().filter(|row| group.has(row)).collect();
+                    // Four different ones, so two logins for the same site show its logo once.
+                    let mut first: Vec<&&Row> = Vec::new();
+                    for row in &within {
+                        if first.len() < 4 && !first.iter().any(|one| if row.icon.is_some() { one.icon == row.icon } else { one.name == row.name }) {
+                            first.push(row);
+                        }
+                    }
+                    let first: Vec<Value> = first.iter().map(|row| json!({"name": row.name, "icon": row.icon})).collect();
+                    json!({"name": group.name, "colour": group.colour % COLOURS.len(), "rgb": group.rgb(), "many": within.len(), "first": first, "has": row.is_some_and(|row| group.has(row))})
+                };
                 Ok(open.contents.groups.iter().map(shown).collect())
             }
             "colours" => Ok(json!(COLOURS)),
@@ -361,7 +372,7 @@ impl Phone {
                 let weak = |login: &Login| login.password.chars().count() >= SHORT && strength::of(&login.password, &[&login.title, &login.username]) == strength::Strength::Weak;
                 let row = |at: usize| open.rows.iter().find(|row| row.login == Some(at)).map(|row| json!({"key": row.key(), "name": row.name, "user": row.shown, "icon": row.icon}));
                 let those = |fits: &dyn Fn(&Login) -> bool| (0..logins.len()).filter(|&at| fits(&logins[at])).filter_map(row).collect::<Vec<_>>();
-                Ok(json!({"reused": same.into_iter().map(|all| all.into_iter().filter_map(row).collect::<Vec<_>>()).collect::<Vec<_>>(), "short": those(&few), "easy": those(&weak)}))
+                Ok(json!({"reused": same.into_iter().map(|all| all.into_iter().filter_map(row).collect::<Vec<_>>()).collect::<Vec<_>>(), "short": those(&few), "easy": those(&weak), "all": those(&|login| !login.password.is_empty()).len()}))
             }
             // Numbers for `icon`: someone's own, the plain ones, and the logos, with those in use first.
             "logos" => {
@@ -378,6 +389,8 @@ impl Phone {
                 };
                 Ok(json!({"own": icons::search_own(&search), "plain": plain.into_iter().map(|which| icons::plain(which, colour)).collect::<Vec<_>>(), "logos": logos}))
             }
+            // The logos that are kept under those names, or null.
+            "named" => Ok(json!(ask["names"].as_array().map(|names| names.iter().map(|name| icons::chosen(name.as_str().unwrap_or(""))).collect::<Vec<_>>()).unwrap_or_default())),
             "label" => Ok(json!(icons::label(ask["icon"].as_u64().unwrap_or(0) as u16))),
             // What an icon is kept as. Its number can change, but this doesn't.
             "kept" => Ok(json!(icons::kept_as(ask["icon"].as_u64().unwrap_or(0) as u16))),

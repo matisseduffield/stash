@@ -87,7 +87,6 @@ public final class Clip extends Service {
 
     @Override public void onDestroy() {
         waits = false;
-        Renew.left(this);
         super.onDestroy();
     }
 

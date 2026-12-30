@@ -11,7 +11,12 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** The settings: a short list, where everything has a page of its own, the same ones as on the PC. */
@@ -63,6 +68,8 @@ final class SettingsPage extends Page {
 
     /** How it's locked, and how good the passwords are. */
     static final class SecurityPage extends Page {
+        private boolean more;
+
         SecurityPage(MainActivity app) {
             super(app);
             again();
@@ -87,11 +94,19 @@ final class SettingsPage extends Page {
                     again();
                 }));
             });
+            toggle(first, Sign.FAST, "Skip the chest opening", Look.settings(app).getBoolean("straight", false), on -> Look.settings(app).edit().putBoolean("straight", on).apply());
             choice(first, Sign.TIMER, "Lock", "lock", 0, new int[] {0, 60, 300}, new String[] {"When I leave", "After 1 minute", "After 5 minutes"});
             option(first, Sign.KEY, "Master password", "Change", go(), () -> app.go(new MasterPage(app)));
             LinearLayout second = card(in);
             choice(second, Sign.COPY, "Clear what was copied", "clear", 30, new int[] {15, 30, 60}, new String[] {"15 s", "30 s", "60 s"});
             option(second, Sign.AGAIN, "New passwords", MakerPage.length(app) + " long", go(), () -> app.go(new MakerPage(app)));
+            if (!Finger.on(app)) return;
+            LinearLayout third = card(in);
+            toggle(third, Sign.GEAR, "Advanced options", more, on -> {
+                more = on;
+                soon(this::again);
+            });
+            if (more) option(third, Sign.FINGER, "Move the lock", Spot.own(app) ? "Moved" : null, go(), () -> app.go(new MovePage(app)));
         }
     }
 
@@ -107,12 +122,49 @@ final class SettingsPage extends Page {
             LinearLayout all = whole();
             head(all, "Backup");
             LinearLayout in = scroll(all);
-            LinearLayout first = card(in);
-            option(first, Sign.DOWN, "Bring passwords in", null, go(), () -> app.go(new BringPage(app)));
-            option(first, Sign.UP, "Save a backup", null, go(), this::save);
-            int bin = Core.<JSONObject>ask("counts").optInt("bin");
-            option(card(in), Sign.BIN, "Recently removed", bin == 0 ? "None" : "" + bin, bin == 0 ? null : go(), bin == 0 ? null : () -> app.go(new BinPage(app)));
+            FrameLayout top = new FrameLayout(app);
+            top.setBackground(Look.shine(0xFF7B5A24, 0xFF25231F, 200, .48f, 24));
+            top.setClipToOutline(true);
+            // Someone's own logos, each once.
+            List<JSONObject> own = new ArrayList<>();
+            Set<Integer> seen = new HashSet<>();
+            JSONArray rows = Core.rows("", "");
+            for (int i = 0; i < rows.length() && own.size() < 5; i++) if (!rows.optJSONObject(i).isNull("icon") && seen.add(rows.optJSONObject(i).optInt("icon"))) own.add(rows.optJSONObject(i));
+            into = new Drawn.Into(app, own);
+            top.addView(into, new FrameLayout.LayoutParams(-1, -1));
+            FrameLayout.LayoutParams foot = Look.at(-1, Math.max(52, Look.sp(16) / Look.density * 2.2f), Gravity.BOTTOM);
+            Look.margins(foot, 16, 0, 16, 16);
+            top.addView(Look.button(app, "Save a backup", true, this::save), foot);
+            Look.margins(Look.add(in, top, -1, 340), 0, 0, 0, 12);
+
+            LinearLayout bring = card(in);
+            Look.pad(bring, 18, 18, 18, 18);
+            Look.add(bring, Look.whole(Look.text(app, "Bring passwords in", 16, true, Look.TEXT), 2), 0, 0);
+            LinearLayout from = Look.row(app);
+            float room = Look.across(app) - 28 - 36, box = Math.min(50, (room - 5 * 8) / 6);
+            List<JSONObject> others = Drawn.named("bitwarden", "1password", "googlechrome", "brave", "keepassxc", "protonpass");
+            for (int i = 0; i < others.size(); i++) {
+                if (i > 0) from.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
+                Look.add(from, Look.logo(app, others.get(i), box * .6f, box, box * .3f, 0xFF2D3134), box, box);
+            }
+            Look.margins(Look.add(bring, from, -1, 0), 0, 16, 0, 0);
+            bring.setContentDescription("Bring passwords in");
+            Look.press(bring, 16, () -> app.go(new BringPage(app)));
+
+            JSONArray bin = Core.ask("bin");
+            List<JSONObject> gone = new ArrayList<>();
+            for (int i = 0; i < Math.min(3, bin.length()); i++) gone.add(bin.optJSONObject(i));
+            LinearLayout right = Look.row(app);
+            right.setClipChildren(false);
+            if (!gone.isEmpty()) {
+                Look.margins(Look.add(right, Look.stack(app, gone, 3, 20, 34, 17, 9, 0xFF121415, Look.CARD), 0, 0), 0, 0, 14, 0);
+                right.addView(go());
+            }
+            LinearLayout removed = option(card(in), Sign.BIN, "Recently removed", gone.isEmpty() ? "None" : null, gone.isEmpty() ? null : right, gone.isEmpty() ? null : () -> app.go(new BinPage(app)));
+            removed.setContentDescription("Recently removed, " + (gone.isEmpty() ? "none" : "" + bin.length()));
         }
+
+        private Drawn.Into into;
 
         /** A copy of the sealed file, wherever the phone can put one. It opens with the master password it has now. */
         private void save() {
@@ -122,7 +174,9 @@ final class SettingsPage extends Page {
                     // Made before the file is touched, and read back after.
                     byte[] sealed = Core.backup();
                     InStep.write(app.getContentResolver(), to, sealed, 0);
-                    said = Arrays.equals(sealed, InStep.read(app.getContentResolver(), to)) ? "Saved. It opens with your master password." : "It wasn't kept there as it should be. Try another place.";
+                    boolean kept = Arrays.equals(sealed, InStep.read(app.getContentResolver(), to));
+                    if (kept) app.main.post(() -> { if (into != null && into.isAttachedToWindow()) into.shut(); });
+                    said = kept ? "Saved. It opens with your master password." : "It wasn't kept there as it should be. Try another place.";
                 } catch (java.io.IOException e) {
                     said = "It couldn't be saved there.";
                 } catch (IllegalStateException e) {
@@ -153,9 +207,9 @@ final class SettingsPage extends Page {
             Look.margins(Look.add(top, Look.text(app, "Version " + version(app), 14.5f, false, Look.QUIET), 0, 0), 0, 7, 0, 28);
             LinearLayout card = card(in);
             String found = Renew.found(app);
-            if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.going() ? "Updating" : Renew.busy() ? "One moment" : "Update", Renew.busy() || Renew.going() ? null : go(), Renew.busy() || Renew.going() ? null : () -> Renew.now(app));
-            if (Renew.HERE) toggle(card, Sign.AGAIN, "Update by itself", Renew.on(app), on -> {
-                Renew.turn(app, on, () -> app.say(Renew.how(app)));
+            if (found != null) option(card, Sign.DOWN, "Stash " + found, Renew.going() ? "Updating" : Renew.busy() ? "One moment" : "Update", Renew.busy() && !Renew.going() ? null : go(), Renew.busy() && !Renew.going() ? null : () -> app.ask(true));
+            if (Renew.HERE) toggle(card, Sign.AGAIN, "Look for updates", Renew.on(app), on -> {
+                Renew.turn(app, on, () -> { if (Renew.found(app) == null) app.say(Renew.how(app)); else app.ask(true); });
                 soon(this::again);
             });
             option(card, Sign.SHIELD, "Privacy", null, go(), () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse("https://taskbar.cc/stash/privacy/"))));
@@ -186,6 +240,13 @@ final class SettingsPage extends Page {
             head(all, "Fill in passwords");
             LinearLayout in = scroll(all);
             boolean fills = on(fill, app);
+            FrameLayout top = new FrameLayout(app);
+            top.setBackground(Look.shine(0xFF274F96, 0xFF1A2030, 200, .4f, 24));
+            top.setClipToOutline(true);
+            top.addView(new Drawn.Filled(app, fills, (!drawn || fills && !filled) && Look.moves(app)), new FrameLayout.LayoutParams(-1, -1));
+            drawn = true;
+            filled = fills;
+            Look.margins(Look.add(in, top, -1, 272), 0, 0, 0, 12);
             toggle(card(in), Sign.FILL, "In apps", fills, on -> {
                 if (on) app.visit(new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:" + app.getPackageName())));
                 else {
@@ -194,24 +255,39 @@ final class SettingsPage extends Page {
                 }
             });
             if (!fills) return;
-            caption(in, "In Brave and Chrome");
+            // The one that's on the phone, and the other one a press away. Without either it's still said how.
+            Intent[] open = {app.getPackageManager().getLaunchIntentForPackage("com.brave.browser"), app.getPackageManager().getLaunchIntentForPackage("com.android.chrome")};
+            if (which < 0) which = open[0] == null && open[1] != null ? 1 : 0;
+            String[] names = {"Brave", "Chrome"};
+            List<JSONObject> logos = Drawn.named("brave", "googlechrome");
             LinearLayout card = card(in);
-            String[] steps = {"Open Brave's settings", "Press \"Autofill services\"", "Choose \"another service\"", "Start Brave again"};
-            for (int i = 0; i < steps.length; i++) {
-                if (i > 0) Look.rule(card, 62);
-                LinearLayout line = Look.row(app);
-                Look.pad(line, 16, 0, 16, 0);
-                TextView number = Look.text(app, "" + (i + 1), 15, true, 0xFFFFFFFF);
-                number.setGravity(Gravity.CENTER);
-                number.setBackground(Look.round(Look.INK, 10));
-                Look.margins(Look.add(line, number, 32, 32), 0, 0, 14, 0);
-                Look.fill(line, Look.whole(Look.text(app, steps[i], 16, true, Look.TEXT), 3));
-                high(card, line, 60);
-            }
-            for (String[] one : new String[][] {{"Brave", "com.brave.browser"}, {"Chrome", "com.android.chrome"}}) {
-                Intent open = app.getPackageManager().getLaunchIntentForPackage(one[1]);
-                if (open != null) Look.margins(Look.add(in, Look.button(app, "Open " + one[0], false, () -> app.visit(open)), -1, 52), 0, 0, 0, 10);
-            }
+            Look.pad(card, 16, 12, 16, 16);
+            LinearLayout line = Look.row(app);
+            Look.margins(Look.add(line, picture(logos.get(which), 24), 24, 24), 0, 0, 10, 0);
+            Look.fill(line, Look.whole(Look.text(app, "In " + names[which], 16, true, Look.TEXT), 2));
+            LinearLayout other = Look.row(app);
+            Look.pad(other, 10, 0, 10, 0);
+            Look.margins(Look.add(other, Look.text(app, "or", 14, false, Look.QUIET), 0, 0), 0, 0, 7, 0);
+            Look.add(other, picture(logos.get(1 - which), 20), 20, 20);
+            other.setContentDescription("In " + names[1 - which]);
+            Look.press(other, 12, () -> {
+                which = 1 - which;
+                again();
+            });
+            Look.margins(Look.add(line, other, 0, 44), 0, 0, -10, 0);
+            Look.margins(Look.add(card, line, -1, 0), 0, 0, 0, 12);
+            Look.add(card, new Drawn.Steps(app, names[which], Core.picture(logos.get(which).optInt("icon"))), -1, 0);
+            Intent go = open[which];
+            if (go != null) Look.margins(Look.add(card, Look.button(app, "Open " + names[which], true, () -> app.visit(go)), -1, Math.max(52, Look.sp(16) / Look.density * 2.2f)), 0, 12, 0, 0);
+        }
+
+        private int which = -1;
+        private boolean drawn, filled;
+
+        private ImageView picture(JSONObject of, float size) {
+            ImageView out = new ImageView(app);
+            out.setImageDrawable(Look.logo(of.optInt("icon"), "", size));
+            return out;
         }
     }
 

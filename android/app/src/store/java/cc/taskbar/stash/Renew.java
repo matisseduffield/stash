@@ -17,14 +17,21 @@ final class Renew {
     static boolean going() { return false; }
     static float part() { return 0; }
     static boolean ready(Context context) { return false; }
-    static boolean alone(Context context) { return true; }
+    static boolean news(Context context) { return false; }
+    static boolean came(Context context) { return false; }
+    static boolean stops() { return false; }
+    static String wrong() { return null; }
+    static String doing() { return ""; }
+    static int size(Context context) { return 0; }
     static String found(Context context) { return null; }
     static String how(Context context) { return ""; }
     static void turn(Context context, boolean on, Runnable then) {}
     static void look(Context context) {}
     static void now(MainActivity by) {}
     static void show(MainActivity by) {}
-    static void left(Context context) {}
+    static void later(Context context) {}
+    static void seen(Context context) {}
+    static void stop() {}
 
     private Renew() {}
 }
