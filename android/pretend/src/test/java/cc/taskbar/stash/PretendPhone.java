@@ -112,6 +112,15 @@ public class PretendPhone {
         return said != null ? said.toString() : view instanceof TextView text ? text.getText().toString() : "";
     }
 
+    /** Something of a page's own, that can't be seen from outside. */
+    private static Object of(Object it, String name) throws Exception {
+        for (Class<?> in = it.getClass(); in != null; in = in.getSuperclass()) for (java.lang.reflect.Field field : in.getDeclaredFields()) if (field.getName().equals(name)) {
+            field.setAccessible(true);
+            return field.get(it);
+        }
+        throw new NoSuchFieldException(name);
+    }
+
     private boolean sees(String what) { return all().stream().anyMatch(view -> said(view).contains(what) || view instanceof TextView text && text.getText().toString().contains(what)); }
 
     private void press(String what) throws Exception {
@@ -2720,15 +2729,6 @@ public class PretendPhone {
     }
 
     // ---- the list, the settings and the look
-
-    /** Something of a page's own, that can't be seen from outside. */
-    private static Object of(Object it, String name) throws Exception {
-        for (Class<?> in = it.getClass(); in != null; in = in.getSuperclass()) for (java.lang.reflect.Field field : in.getDeclaredFields()) if (field.getName().equals(name)) {
-            field.setAccessible(true);
-            return field.get(it);
-        }
-        throw new NoSuchFieldException(name);
-    }
 
     private void animations(float scale) throws Exception { android.animation.ValueAnimator.class.getMethod("setDurationScale", float.class).invoke(null, scale); }
 
