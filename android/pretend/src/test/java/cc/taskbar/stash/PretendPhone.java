@@ -827,6 +827,8 @@ public class PretendPhone {
         back();
         assertTrue(sees("Picked by you"));
         photo("42 logo picked");
+        for (View view : all()) if (said(view).equals("discord")) assertEquals("its top is cut off", 0, view.getTop());
+        for (View view : all()) if (view instanceof TextView text && text.getText().toString().equals("Logo")) assertEquals("the title isn't in the middle", app.pages.get(0).getWidth() / 2f, text.getLeft() + ((View) text.getParent()).getLeft() + text.getWidth() / 2f + text.getTranslationX(), 1);
         press("Done");
         assertEquals("it goes back to the form", 3, app.pages.size());
         assertTrue("nothing is kept before it's saved", icon("Corner Bakery") == null);

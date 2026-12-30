@@ -262,6 +262,7 @@ final class LogosPage extends Page {
         light.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         light.setGradientRadius(Look.dp(116));
         light.setColors(new int[] {0xB0000000 | colour, 0x48000000 | colour, colour});
+        light.setDither(true);
         glow.setBackground(light);
     }
 
@@ -317,6 +318,8 @@ final class LogosPage extends Page {
     }
 
     private View logos(LinearLayout line, int[] icons) {
+        // In the middle, the room below them would push them out at the top.
+        line.setGravity(Gravity.TOP);
         while (line.getChildCount() > across) line.removeViewAt(across);
         while (line.getChildCount() < across) {
             ImageView tile = new ImageView(app);
