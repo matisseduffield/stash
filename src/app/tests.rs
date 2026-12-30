@@ -205,7 +205,7 @@ impl Screen {
         self.wait(1);
     }
 
-    fn event(&mut self, event: Event) {
+    pub fn event(&mut self, event: Event) {
         self.tell.send(event).unwrap();
         self.wait(2);
     }
@@ -1371,7 +1371,7 @@ fn the_settings_fit_on_a_low_screen() {
             s.settings(section);
             s.wait(2);
             let room = Rect::from_min_size(pos2(0.0, 0.0), s.size());
-            for name in ["About", "Quit"] {
+            for name in ["About"] {
                 assert!(s.texts.iter().any(|(text, rect)| text == name && room.shrink(8.0).contains_rect(*rect)), "{name}, {high} high");
             }
             // What a page has at its foot stays put. The rest scrolls.
@@ -1484,6 +1484,22 @@ fn another_qr_code_on_the_screen_doesnt_matter() {
     assert_eq!(s.app.contents.links.values().collect::<Vec<_>>(), [&Some(id)]);
 }
 
+/// One that's only for reading can't be written to, but it can be removed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_cant_be_written_over_stays() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    let path = s.app.folder.join("passwords.csv");
+    std::fs::write(&path, "something else").unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+    // Whoever may do anything can write there all the same.
+    if std::fs::File::options().write(true).open(&path).is_ok() {
+        return;
+    }
+    s.app.save_table_as(&path);
+    assert!(s.note().starts_with("Couldn't save") && path.exists(), "{}", s.note());
+}
+
 #[test]
 fn a_mafile_is_never_offered_for_deletion() {
     let mut s = Screen::with(github(), Vec::new(), Vec::new());
@@ -1542,6 +1558,28 @@ fn of_several_files_dropped_at_once_the_first_is_opened_and_that_is_said() {
     }
     s.click("Add 1 code");
     assert_eq!(s.app.contents.accounts[0].issuer, "ann");
+}
+
+#[test]
+fn a_dropped_film_isnt_read() {
+    #[derive(Debug)]
+    struct Film(PathBuf);
+    impl egui::DroppedFile for Film {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            panic!("it was read")
+        }
+    }
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.settings(Section::Import);
+    let path = s.app.folder.join("film.mkv");
+    // As large as that on paper only.
+    std::fs::File::create(&path).unwrap().set_len(8 << 30).unwrap();
+    s.dropped = vec![std::sync::Arc::new(Film(path)) as _];
+    s.wait(1);
+    assert!(s.note().starts_with("That file is too big"), "{}", s.note());
 }
 
 #[test]
@@ -1743,6 +1781,18 @@ fn googles_codes_come_in_parts() {
     s.app.close_settings();
     s.app.add(vec![code("Uber", "kim", "KRSXG5CTMVRXEZLU")], Some((1, 2)), Vec::new());
     assert!(s.note().contains("1 more Google code to scan."));
+}
+
+/// An export of three that was never finished, and later another one of two.
+#[test]
+fn parts_of_an_earlier_export_dont_count() {
+    let mut s = typing(github(), "", "");
+    s.app.import(&[google("Zebra", 0, 3), google("Netflix", 1, 3)]);
+    s.app.close_settings();
+    s.app.import(&[google("Uber", 0, 2)]);
+    assert!(s.note().contains("1 more Google code to scan."), "{}", s.note());
+    s.app.import(&[google("Bank", 1, 2)]);
+    assert!(!s.note().contains("more Google"), "{}", s.note());
 }
 
 #[test]
@@ -1955,6 +2005,24 @@ fn a_damaged_file_leads_to_an_earlier_copy() {
     }
 }
 
+/// The passwords are the same, but what was thrown out of the bin since is only in the copy.
+#[test]
+fn a_copy_with_more_in_the_bin_isnt_the_same() {
+    let mut s = Screen::with(github(), Vec::new(), Vec::new());
+    s.app.edit(|_, open| open.unwrap().removed.push(login("Zebra", "kim", "y")));
+    let bytes = vault::read(&s.app.vault_path()).unwrap();
+    s.settings(Section::Import);
+    for same in [true, false] {
+        let opened = Box::new(vault::open(&bytes, "correct horse").ok().unwrap());
+        s.app.go(Page::Recover(Box::new(recover::Step::Ready { what: "Start of today".into(), bytes: bytes.clone(), opened })));
+        s.wait(2);
+        assert_eq!((s.sees("It's the same as what you have now."), s.sees("Go back to this")), (same, !same));
+        assert!(s.app.empty_bin());
+    }
+    s.click("Go back to this");
+    assert_eq!(s.app.passwords.as_ref().unwrap().removed.len(), 1);
+}
+
 #[test]
 fn what_tells_them_apart_stays_in_sight() {
     let mut s = Screen::with(vec![login("Epic Games Launcher (main)", "sam@gmail.com", "x"), login("Epic Games Launcher (older)", "", "y")], Vec::new(), Vec::new());
@@ -2071,6 +2139,32 @@ fn a_logo_of_ones_own() {
     // Locked, there's nothing of it left in here.
     s.app.lock_up(false);
     assert!(icons::all_own().is_empty() && s.app.pictures.keys().all(|icon| !icons::is_own(*icon)));
+}
+
+/// On another PC, or after removing it, a backup is what still has the picture.
+#[test]
+fn a_backup_brings_ones_own_logos_along() {
+    let mut s = Screen::with(vec![login("Till", "sam", "x"), login("Pebble", "sam", "y")], vec![code("Fern", "sam", KEYS[0])], Vec::new());
+    let [till, pebble, fern, gone] = [3, 4, 5, 6].map(|shade| own::Logo::make(&picture(shade), ["", "Pebble", "Fern", "Gone"][usize::from(shade) - 3]).unwrap());
+    let kept = format!("own:{}", till.id);
+    let all = [till, pebble, fern, gone.clone()];
+    s.app.edit(|contents, mut passwords| {
+        for logo in all {
+            assert!(own::add(contents, passwords.as_deref_mut(), logo));
+        }
+        passwords.unwrap().logins[0].icon = Some(kept);
+    });
+    let backup = s.app.folder.join("a.vault");
+    s.app.write_backup(&backup).unwrap();
+    let mut other = Screen::with(vec![login("Router", "admin", "z")], Vec::new(), Vec::new());
+    // This one was removed here on purpose.
+    other.app.edit(|contents, passwords| own::remove(contents, passwords, &gone.id));
+    other.app.in_settings = true;
+    other.app.import_now(&backup, "correct horse").unwrap();
+    assert_eq!(other.app.rows.len(), 4);
+    assert!(other.app.rows.iter().all(|row| row.name == "Router" || row.icon.is_some_and(icons::is_own)), "{:?}", other.app.rows);
+    let logos = &other.app.passwords.as_ref().unwrap().logos;
+    assert_eq!(logos.iter().map(|logo| logo.name.as_str()).collect::<Vec<_>>(), ["Fern", "Pebble", ""]);
 }
 
 #[test]
@@ -2862,4 +2956,341 @@ fn started_quietly_the_first_page_waits_for_the_icon() {
     assert!(s.app.waiting && matches!(s.app.page, Page::Setup) && s.sees("Choose a master password"));
     s.event(Event::Opened);
     assert!(!s.app.waiting && matches!(s.app.page, Page::Setup) && s.sees("Choose a master password"));
+}
+
+#[test]
+fn nothing_of_a_list_is_kept_once_it_is_closed_or_locked() {
+    let mut s = some();
+    s.write("dis");
+    assert!(s.app.shown().len() == 2 && s.app.looked.borrow().query == "dis");
+    s.app.leave();
+    let empty = |s: &Screen| s.app.looked.borrow().query.is_empty() && s.app.looked.borrow().lists.iter().all(Option::is_none);
+    assert!(empty(&s));
+    s.settings(Section::Passwords);
+    assert!(!empty(&s));
+    s.app.lock_up(true);
+    assert!(empty(&s) && s.app.shown().is_empty() && s.app.listed(false).is_empty());
+}
+
+#[test]
+fn where_the_icon_was_is_saved_once_it_closes() {
+    let mut s = some();
+    s.app.settings.anchor = Some((-7, -7));
+    let path = s.app.folder.join(SETTINGS);
+    let _ = std::fs::remove_file(&path);
+    s.event(Event::Opened);
+    s.wait(1);
+    assert!(!path.exists(), "the popup doesn't wait for that");
+    s.event(Event::Closed);
+    assert!(path.exists() && s.app.settings.anchor == platform::anchor() && s.app.note.is_none());
+}
+
+#[test]
+fn the_icon_has_a_menu() {
+    let mut s = mixed();
+    s.event(Event::Menu);
+    for name in ["Open Stash", "Lock now", "Settings", "Quit Stash"] {
+        assert!(s.sees(name), "{name}");
+    }
+    assert!(!s.sees("Netflix") && s.app.goes_by_itself());
+    // Enter copies nothing from the list that's under it.
+    s.keys(&[Key::Enter]);
+    assert!(s.app.copied.is_none() && s.app.menu);
+    s.click("Open Stash");
+    assert!(!s.app.menu && s.sees("Netflix"));
+    s.event(Event::Menu);
+    s.click("Settings");
+    assert!(s.app.in_settings && !s.app.menu && !s.sees("Quit"));
+    s.event(Event::Menu);
+    s.click("Lock now");
+    assert!(s.app.passwords.is_none() && s.app.lock.is_none() && !s.app.menu);
+    // Locked, it shows nothing but the way in and the way out.
+    s.event(Event::Menu);
+    assert!(s.sees("Open Stash") && s.sees("Quit Stash") && !s.sees("Settings") && !s.sees("Lock now"));
+    s.keys(&[Key::Escape]);
+    assert!(!s.app.menu);
+    s.event(Event::Opened);
+    assert!(!s.sees("Quit Stash") && matches!(s.app.page, Page::Locked));
+    s.event(Event::Menu);
+    s.click("Quit Stash");
+    assert!(s.app.quitting);
+}
+
+#[test]
+fn quitting_from_the_menu_loses_nothing() {
+    let mut s = mixed();
+    s.settings(Section::Passwords);
+    s.app.new_entry();
+    if let Page::Entry(draft) = &mut s.app.page {
+        draft.taken = true;
+    }
+    s.wait(1);
+    s.event(Event::Menu);
+    s.click("Quit Stash");
+    assert!(!s.app.quitting && !s.app.menu && s.note().contains("isn't saved yet"), "{}", s.note());
+}
+
+#[test]
+fn it_can_be_quit_without_the_menu_too() {
+    let mut s = mixed();
+    s.settings(Section::About);
+    assert!(!s.sees("Quit Stash"));
+    s.app.settings.icon_settings = true;
+    s.wait(2);
+    s.click("Quit Stash");
+    assert!(s.app.quitting && s.app.passwords.is_none());
+}
+
+#[test]
+fn a_very_long_username_doesnt_hold_it_up() {
+    let mut s = Screen::with(vec![login("Aaa", &"word ".repeat(4000), "pw")], Vec::new(), Vec::new());
+    s.ctx.set_zoom_factor(1.1);
+    let start = Instant::now();
+    s.wait(1);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+}
+
+#[test]
+fn many_codes_that_name_nobody_dont_slow_it_down() {
+    let codes = (0..800).map(|i| code(&format!("Site {i}"), "", &otp::base32_encode(format!("secret number {i:05}").as_bytes()))).collect();
+    let mut s = Screen::with(Vec::new(), codes, Vec::new());
+    let start = Instant::now();
+    s.wait(10);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+}
+
+/// Someone is changing the notes of the first login, and has gone to the popup meanwhile.
+fn half_changed() -> Screen {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("Edit");
+    s.fill("Notes", "n");
+    s.event(Event::Opened);
+    assert!(s.app.unfinished.is_some());
+    s
+}
+
+#[test]
+fn changes_lost_to_the_lock_are_told_about_from_the_popup_too() {
+    let mut s = half_changed();
+    s.app.leave();
+    s.app.last_touch = Instant::now() - Duration::from_secs(3600);
+    s.event(Event::Tick);
+    assert!(s.app.passwords.is_none());
+    s.event(Event::Opened);
+    assert_eq!(s.note(), "It locked before your changes were saved.");
+}
+
+#[test]
+fn locking_from_the_menu_says_what_became_of_a_change() {
+    let mut s = half_changed();
+    s.event(Event::Menu);
+    s.click("Lock now");
+    s.event(Event::Opened);
+    assert_eq!(s.note(), "It locked before your changes were saved.");
+    // One with a password in it was saved, and that's worth knowing.
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("New password");
+    s.write("Zed");
+    s.event(Event::Menu);
+    s.click("Lock now");
+    s.event(Event::Opened);
+    assert!(s.note().starts_with("Zed wasn't saved yet"), "{:?}", s.note());
+}
+
+#[test]
+fn what_locking_did_is_said_in_the_settings_too() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("Edit");
+    s.fill("Notes", "n");
+    s.app.remember = true;
+    s.app.lock_and_say("Locked.".into());
+    assert!(s.app.lock.is_some());
+    // A right click on the icon that goes straight to the settings.
+    s.tell.send(Event::Opened).unwrap();
+    s.event(Event::Settings);
+    assert!(s.app.in_settings && s.note() == "It locked before your changes were saved.", "{:?}", s.note());
+}
+
+#[test]
+fn locking_keeps_the_name_that_was_being_typed_over() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("Edit");
+    let Page::Entry(draft) = &mut s.app.page else { panic!() };
+    draft.fill("", "sam", "a new one", &[]);
+    s.app.lock_up(false);
+    assert!(unlock(&mut s));
+    assert_eq!((s.app.logins()[0].title.as_str(), s.app.logins()[0].password.as_str()), ("GitHub", "a new one"));
+}
+
+#[test]
+fn locking_keeps_a_key_typed_for_a_login() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("Edit");
+    s.fill("Code", KEYS[0]);
+    s.app.remember = true;
+    s.app.lock_and_say("Locked.".into());
+    assert_eq!(s.app.contents.accounts.len(), 1);
+    assert!(s.note().starts_with("GitHub wasn't saved yet"), "{:?}", s.note());
+}
+
+#[test]
+fn copying_in_the_settings_is_over_after_a_while() {
+    let mut s = viewing(github(), Vec::new(), Vec::new());
+    s.click("Copy the password");
+    assert!(s.app.copied.is_some());
+    s.app.copied.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(3);
+    s.wait(1);
+    // A new version and changes from the phone wait for as long as it's there.
+    assert!(s.app.copied.is_none() && s.app.is_free());
+    // The code is still next in the popup, if there is one.
+}
+
+#[test]
+fn a_password_shown_while_its_changed_is_covered_again() {
+    let mut s = viewing(vec![login("Aaa", "sam", "first-secret")], Vec::new(), Vec::new());
+    s.app.settings.cover_after = 5;
+    s.click("Edit");
+    s.click("Show password");
+    assert!(written_out(&s, "first-secret"));
+    s.app.peeked = Some(Instant::now() - Duration::from_secs(6));
+    s.wait(2);
+    assert!(!written_out(&s, "first-secret"));
+}
+
+#[test]
+fn enter_takes_the_group_typed_just_before_it() {
+    let mut s = viewing(github(), Vec::new(), vec![group("Games", &[]), group("Garden", &[])]);
+    s.click("Edit");
+    s.click("Another group");
+    s.write("ga");
+    s.frame(vec![E::Text("rden".into()), pressed(Key::Enter, true)]);
+    s.wait(1);
+    s.click("Save");
+    assert_eq!(s.groups(), [("Games", 0), ("Garden", 1)]);
+}
+
+#[test]
+fn a_group_without_a_name_keeps_what_the_popup_put_in_it() {
+    let mut s = Screen::with([github(), many(1)].concat(), Vec::new(), vec![group("A", &["id GitHub sam"])]);
+    s.settings(Section::Groups);
+    s.click("A,");
+    let Page::Group { group, .. } = &mut s.app.page else { panic!() };
+    group.name.clear();
+    s.event(Event::Opened);
+    let row = s.app.rows.iter().find(|r| r.name == "Site 00").unwrap().clone();
+    s.app.go(Page::Groups(Box::new(row)));
+    s.wait(2);
+    s.click("A");
+    assert_eq!(s.groups(), [("A", 2)]);
+    s.settings(Section::Groups);
+    s.fill("Name", "B");
+    s.keys(&[Key::Escape]);
+    assert_eq!(s.groups(), [("B", 2)]);
+}
+
+#[test]
+fn hebrew_and_arabic_can_be_deleted_from_the_end() {
+    let delete = |key| E::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL };
+    let mut s = mixed();
+    s.event(Event::Opened);
+    for word in ["שלום", "مرحبا"] {
+        s.app.query.clear();
+        s.write(word);
+        s.keys(&[Key::End]);
+        // There's no word after it.
+        s.frame(vec![delete(Key::Delete)]);
+        assert_eq!(s.app.query, word);
+        s.keys(&[Key::End, Key::Backspace]);
+        assert_eq!(s.app.query.chars().count(), word.chars().count() - 1);
+    }
+    s.app.query.clear();
+    s.settings(Section::Passwords);
+    s.click("New password");
+    s.write("שלום");
+    s.keys(&[Key::End, Key::Backspace]);
+    s.fill("Notes", "שלום");
+    s.keys(&[Key::End, Key::Backspace]);
+    s.click("Save");
+    let new = s.app.logins().last().unwrap();
+    assert_eq!((new.title.as_str(), new.notes.as_str()), ("שלו", "שלו"));
+}
+
+#[test]
+fn a_double_click_uses_one_code() {
+    let mut s = Screen::with(Vec::new(), vec![counter(7)], Vec::new());
+    s.settings(Section::Codes);
+    s.click("Copy the code");
+    s.click("Copy the code");
+    assert_eq!(s.app.contents.accounts, [counter(8)]);
+    // Later it's for another one.
+    s.app.browse.copied.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(2);
+    s.wait(1);
+    s.click("Copy the code");
+    assert_eq!(s.app.contents.accounts, [counter(9)]);
+}
+
+/// Nobody may open it again for hours, so it can't wait for that.
+#[test]
+fn out_of_sight_it_covers_and_locks_all_the_same() {
+    let mut s = viewing(vec![login("Aaa", "sam", "first-secret")], Vec::new(), Vec::new());
+    s.app.settings.lock_closed = false;
+    s.click("Show password");
+    assert!(written_out(&s, "first-secret"));
+    s.app.leave();
+    assert!(!s.app.peek && s.app.passwords.is_some());
+    s.app.last_touch = Instant::now().checked_sub(Duration::from_secs(16 * 60)).unwrap();
+    s.event(Event::Tick);
+    assert!(s.app.passwords.is_none() && s.app.lock.is_none());
+}
+
+#[test]
+fn a_password_pasted_with_the_end_of_its_line() {
+    let mut s = mixed();
+    s.app.save().unwrap();
+    let open = |s: &mut Screen, typed: &str| {
+        s.app.lock_up(true);
+        s.app.go(Page::Locked);
+        *s.app.first = typed.into();
+        s.app.unlock()
+    };
+    assert!(open(&mut s, "correct horse ") && open(&mut s, "correct horse"));
+    assert!(!open(&mut s, " correct horse") && !open(&mut s, "correct hors ") && !open(&mut s, " "));
+    // One that really ends with a space still opens, and only with it.
+    let (contents, passwords) = (Contents::default(), Passwords::default());
+    let lock = Lock::new("with a space ").unwrap();
+    std::fs::write(s.app.vault_path(), vault::seal(&contents, Some(&passwords), &lock).unwrap().bytes).unwrap();
+    assert!(open(&mut s, "with a space ") && !open(&mut s, "with a space"));
+}
+
+#[test]
+fn a_new_password_is_pasted_without_the_end_of_its_line() {
+    let mut s = viewing(vec![login("Aaa", "sam", "first-secret")], Vec::new(), Vec::new());
+    s.click("Edit");
+    let paste = |text: &str| {
+        let mut input = RawInput { events: vec![E::Paste(text.into())], ..Default::default() };
+        s.app.hold_still(&mut input);
+        input.events
+    };
+    assert_eq!(paste("new-secret\r\n"), [E::Paste("new-secret".into())]);
+    assert_eq!(paste(" kept \n"), [E::Paste(" kept ".into())]);
+    assert_eq!(paste("two\nlines\n"), [E::Paste("two\nlines\n".into())]);
+}
+
+/// After a rest the first picture takes a moment, and whoever knows their password has begun by then.
+#[test]
+fn the_first_letters_of_the_password_count() {
+    for (page, early) in [(Page::Locked, true), (Page::Locked, false), (Page::Unlock, true)] {
+        let mut s = mixed();
+        s.app.save().unwrap();
+        s.app.lock_up(true);
+        s.app.go(page);
+        s.app.leave();
+        s.tell.send(Event::Opened).unwrap();
+        let (first, rest) = if early { ("correct horse", "") } else { ("corr", "ect horse") };
+        s.frame(vec![E::Text(first.into())]);
+        s.frame(vec![E::Text(rest.into())]);
+        assert_eq!(s.app.first.as_str(), "correct horse");
+        s.keys(&[Key::Enter]);
+        assert!(s.app.passwords.is_some());
+    }
 }

@@ -464,6 +464,12 @@ fn greedy_files_are_refused() {
     refused(&format!("<KeePassFile>{}", "<Group>".repeat(1 << 18)).into_bytes());
     refused(&format!("title,username,password\n{}", ",".repeat(10 << 20)).into_bytes());
     refused("a@b.co:x\n".repeat(1 << 20).as_bytes());
+    // One line and nothing in it but the ends of cells.
+    for cell in [",", "a;", "\"a\"\t"] {
+        refused(cell.repeat(4 << 20 >> cell.len().ilog2()).as_bytes());
+    }
+    // Each code gets compared with all the others.
+    refused((0..200_000).map(|i| format!("otpauth://totp/a?secret={}\n", stash::otp::base32_encode(&[&[7; 10][..], &u32::to_be_bytes(i)].concat()))).collect::<String>().as_bytes());
     // A folder inside a folder, each with a name as long as a book, and one entry in the last.
     let deep = format!("<KeePassFile><Root>{}<Entry/>{}</Root></KeePassFile>", format!("<Group><Name>{}</Name>", "é".repeat(9999)).repeat(400), "</Group>".repeat(400));
     assert!(bring::read("", deep.as_bytes(), None, None).is_ok());
@@ -593,6 +599,18 @@ fn rows_that_dont_line_up_are_named() {
 fn times_that_make_no_sense() {
     let enpass = |at: &str| from(&format!(r#"{{"items":[{{"template_type":"login.default","title":"A","updated_at":{at},"fields":[{{"type":"password","value":"pw"}}]}}]}}"#)).unwrap().logins[0].changed;
     assert_eq!([enpass("1700000000"), enpass("18446744073709551615"), enpass("1700000000000")], [CHANGED, 0, 0]);
+}
+
+/// 1Password counts from 1970, so a birthday is often less than nothing.
+#[test]
+fn dates_before_1970() {
+    let date = |at: i64| {
+        let file = format!(r#"{{"accounts":[{{"vaults":[{{"items":[{{"categoryUuid":"001","overview":{{"title":"Clinic"}},"details":{{"password":"pw","sections":[{{"fields":[{{"id":"a","title":"Born","value":{{"date":{at}}}}}]}}]}}}}]}}]}}]}}"#);
+        from(&file).unwrap().logins[0].notes.to_string()
+    };
+    assert_eq!([date(-150_206_400), date(-1), date(1_706_659_200)], ["Born: 1965-03-29", "Born: 1969-12-31", "Born: 2024-01-31"]);
+    // Nonsense is no reason to stop.
+    let _ = (date(i64::MIN), date(i64::MAX));
 }
 
 #[test]

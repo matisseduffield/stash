@@ -183,6 +183,7 @@ impl App {
         let id = Id::unique("find an icon");
         let inside = Rect::from_min_max(pos2(find.min.x + 29.0, find.min.y), find.max - vec2(8.0, 0.0));
         let typed = ui.put(inside, egui::TextEdit::singleline(&mut menu.query).id(id).frame(egui::Frame::NONE).font(medium(13.5)).hint_text(hint).align(Align2::LEFT_CENTER));
+        look::cursor_inside(ui.ctx(), id, &menu.query);
         // Asked before the cursor goes back into it, as after that it never left.
         let entered = typed.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         // Pressing a colour takes the cursor out of it, and whatever is typed is always for looking something up.

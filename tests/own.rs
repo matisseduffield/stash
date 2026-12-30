@@ -122,6 +122,12 @@ fn damaged_pictures() {
 }
 
 #[test]
+fn an_address_with_a_port_goes_with_its_site() {
+    icons::put(vec![logo(1, "Box, https://nas.home.example:5000/")]);
+    assert!(icons::find("Files", "nas.home.example").is_some_and(icons::is_own));
+}
+
+#[test]
 fn what_goes_with_what() {
     assert!(icons::put(vec![logo(1, "Pebble Bakery, pebble, shop.pebble.example"), logo(2, "Bank"), logo(3, "Google, https://www.Harbour.example/login")]));
     let name = |title: &str, host: &str| icons::find(title, host).and_then(icons::own).map(|own| own.name);

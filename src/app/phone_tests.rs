@@ -1,6 +1,6 @@
 //! This PC and a made-up phone, with one file in a folder between them.
 
-use super::{phone::{BOOK, LETTER, Step}, tests::{Screen, made_up}, *};
+use super::{phone::{APART, BOOK, LETTER, Step}, tests::{Screen, made_up}, *};
 use stash::step::{Notebook, Trouble};
 use std::fs;
 
@@ -399,6 +399,34 @@ fn unlinked() {
     s.app.phone_folder(file.parent().unwrap().to_owned());
     show_code(&mut s, MASTER);
     assert_eq!(phone.look(&file), Err(Trouble::NotOurs));
+}
+
+#[test]
+fn unlinked_and_linked_again_undoes_nothing() {
+    let (mut s, mut phone, file) = linked("anew");
+    let folder = file.parent().unwrap().to_owned();
+    s.settings(Section::Phone);
+    s.click("Unlink");
+    s.click("Unlink");
+    std::thread::sleep(Duration::from_millis(300));
+    s.app.edit(|_, open| {
+        let open = open.unwrap();
+        open.logins[0].username = "sam".into();
+        let gone = open.logins.remove(1);
+        open.removed.insert(0, gone);
+    });
+    let (sam, gone) = (s.app.logins()[0].title.clone(), s.app.passwords.as_ref().unwrap().removed[0].title.clone());
+    s.app.phone_folder(folder);
+    show_code(&mut s, MASTER);
+    assert!(!s.app.folder.join(APART).exists());
+    look(&mut s);
+    phone.book = phone.book.relinked(&s.app.phone_code(), MASTER).unwrap();
+    phone.look(&file).unwrap();
+    look(&mut s);
+    for logins in [s.app.logins(), &phone.open.logins] {
+        assert!(logins.iter().any(|login| login.title == sam && login.username == "sam"));
+        assert!(!logins.iter().any(|login| login.title == gone));
+    }
 }
 
 #[test]

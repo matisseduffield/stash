@@ -117,7 +117,13 @@ impl App {
         self.forget_row();
         self.note = None;
         self.go(Page::Settings);
-        if let Some(page) = self.unfinished.take() {
+        if let Some(mut page) = self.unfinished.take() {
+            if let Page::Group { at: Some(at), group } = &mut page
+                && let Some(now) = self.contents.groups.get(*at)
+            {
+                // The popup may have put something in it, or taken something out.
+                group.members.clone_from(&now.members);
+            }
             let (section, problem) = match page {
                 // Going back saves a group, unless there's a problem.
                 Page::Group { .. } => (Section::Groups, ""),
@@ -233,7 +239,7 @@ impl App {
         let top = |section: Section| {
             let at = SECTIONS.iter().position(|(s, ..)| *s == section).unwrap_or(0) as f32;
             match section {
-                Section::About => foot - STEP,
+                Section::About => foot,
                 Section::Passwords | Section::Codes | Section::Groups => side.min.y + 56.0 + STEP * at,
                 _ => side.min.y + 56.0 + STEP * at + 18.0,
             }
@@ -266,19 +272,6 @@ impl App {
                 self.browse.follow = true;
                 self.go(Page::Settings);
             }
-        }
-        let quit = spot(foot);
-        let answer = ui.interact(quit, egui::Id::unique("quit"), Sense::click());
-        answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Quit {NAME}")));
-        let near = lit(ui, &answer);
-        ui.painter().rect_filled(quit, CornerRadius::same(9), white(11.0 * near));
-        ring(ui, quit, 9, &answer, look.text);
-        let ink = look.quiet.lerp_to_gamma(look.text, near);
-        glyph(ui.painter(), Glyph::Power, Rect::from_center_size(pos2(quit.min.x + 20.0, quit.center().y), Vec2::splat(15.0)), ink);
-        line(ui.painter(), pos2(quit.min.x + 41.0, quit.center().y - 9.0), 100.0, "Quit", medium(14.0), ink);
-        if answer.clicked() && !self.unsaved() {
-            self.quitting = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -531,6 +524,7 @@ impl App {
                     .hint_text(RichText::new(hint).color(look().quiet))
                     .align(Align2::LEFT_CENTER),
             );
+            look::cursor_inside(ui.ctx(), search.id, &self.query);
             if std::mem::take(&mut self.fresh) {
                 search.request_focus();
             }

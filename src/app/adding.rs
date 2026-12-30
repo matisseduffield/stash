@@ -15,6 +15,10 @@ const SAID: Duration = Duration::from_millis(1300);
 const WAYS: f32 = 46.0;
 const CODE: f32 = 104.0;
 
+pub fn is_whole(key: &str) -> bool {
+    otp::tidy_key(key).len() >= WHOLE
+}
+
 /// Which of the choices was taken for each part of a code. The first is what nearly every site has.
 #[derive(Clone, Copy, Default)]
 struct Shape {
@@ -65,7 +69,7 @@ impl NewCode {
     }
 
     fn is_whole(&self) -> bool {
-        otp::tidy_key(&self.key).len() >= WHOLE
+        is_whole(&self.key)
     }
 
     /// What has been filled in makes this.

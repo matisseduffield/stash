@@ -4,14 +4,15 @@
 use super::settings::{CARD, End, caption, card, entry, lit, pane_title, pill, pill_width, pushed, ring, rule, scroller, sub_title, white};
 use super::*;
 use crate::find::{self, Export};
-use std::collections::HashMap;
+use std::{collections::HashMap, io::Write};
 use stash::{
     bring::{self, Trouble},
     groups::COLOURS,
     logins::{self, Compared},
+    own,
 };
 
-const BIGGEST: u64 = 50 * 1024 * 1024;
+pub const BIGGEST: u64 = 50 * 1024 * 1024;
 /// As long as a group's name can be typed.
 const LONGEST_NAME: usize = 24;
 
@@ -81,6 +82,8 @@ struct Haul {
     groups: Vec<Group>,
     /// Which login each code goes with, where a backup says.
     links: rows::Links,
+    /// Someone's own pictures in a backup.
+    logos: Vec<own::Logo>,
     /// It's a password app's own file rather than an export, so it's never offered for deletion.
     original: bool,
 }
@@ -141,7 +144,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some((about.modified().ok()?, about.len()))
 }
 
-fn too_big() -> String {
+pub fn too_big() -> String {
     "That file is too big to be a password export. If it has attachments in it, export it again without them.".into()
 }
 
@@ -189,7 +192,7 @@ fn read(mut source: Source, mut bytes: Zeroizing<Vec<u8>>, password: Option<Zero
         Ok(found) => {
             // Someone may keep their KeePass file itself in a zip. And a maFile holds the only recovery code there is.
             let original = database || (found.source == "KeePass" && bytes.starts_with(b"PK")) || found.source == bring::MAFILE;
-            Answer::Found(Haul { found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), original }, source)
+            Answer::Found(Haul { found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), logos: Vec::new(), original }, source)
         }
         Err(Trouble::NeedsPassword) | Err(Trouble::WrongPassword) => {
             Answer::Locked { source, bytes, which: if database { Locked::KeePass } else { Locked::Other }, wrong: tried }
@@ -209,8 +212,9 @@ impl Haul {
             folder: String::new(),
             changed: l.changed,
         });
-        let found = bring::Found { source: "Backup".into(), logins: logins.collect(), codes: contents.accounts, ..Default::default() };
-        Self { found, whole: passwords.logins, groups: contents.groups, links: contents.links, original: true }
+        let found = bring::Found { source: "Backup".into(), logins: logins.collect(), codes: contents.accounts.clone(), ..Default::default() };
+        let logos = own::all(&contents, Some(&passwords));
+        Self { found, whole: passwords.logins, groups: contents.groups, links: contents.links, logos, original: true }
     }
 }
 
@@ -777,14 +781,14 @@ impl App {
             let at = self.logins().iter().position(|l| Some(&l.id) == place.as_ref())?;
             login.icon.is_some().then(|| (at, login.icon.clone()))
         }).collect();
-        let saved = self.edit(|contents, open| {
+        let saved = self.edit(|contents, mut open| {
             for code in codes {
                 put(&mut contents.accounts, code);
             }
             for (code, login) in links.into_iter().chain(joined) {
                 contents.links.entry(code).or_insert(login);
             }
-            if let Some(open) = open {
+            if let Some(open) = open.as_deref_mut() {
                 for &(i, at) in &all.fuller {
                     open.logins[at].fill(&found.logins[i], when);
                 }
@@ -803,6 +807,9 @@ impl App {
                 for old in contents.accounts.iter_mut().filter(|a| a.icon.is_none() && a.secret == code.secret) {
                     old.icon.clone_from(&code.icon);
                 }
+            }
+            if let Some(open) = open {
+                own::bring(contents, open, &review.haul.logos);
             }
             for group in groups {
                 match contents.groups.iter_mut().find(|g| g.name.trim().to_lowercase() == group.name.trim().to_lowercase()) {
@@ -1028,13 +1035,19 @@ impl App {
 
     pub fn save_table_as(&mut self, path: &Path) {
         // Not written beside itself first, as that could leave a second readable copy behind.
-        match std::fs::write(path, logins::to_csv(self.logins(), &self.contents.accounts, &self.contents.links).as_bytes()) {
+        let mut file = match std::fs::File::create(path) {
+            Ok(file) => file,
+            // Whatever is there has nothing of this in it, so it stays.
+            Err(why) => return self.complain(format!("Couldn't save: {why}")),
+        };
+        match file.write_all(logins::to_csv(self.logins(), &self.contents.accounts, &self.contents.links).as_bytes()) {
             Ok(()) => {
                 self.back();
                 self.say("Saved. Delete it once you've used it.");
             }
             Err(why) => {
-                // Half of it would be just as readable.
+                // Half of it would be just as readable. Windows doesn't remove a file that's still open.
+                drop(file);
                 let _ = std::fs::remove_file(path);
                 self.complain(format!("Couldn't save: {why}"));
             }

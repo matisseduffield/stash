@@ -117,6 +117,15 @@ impl Draft {
         (self.seen, self.made, self.warned) = (false, false, false);
     }
 
+    /// The password is written out because someone asked for that. One that was made here has to be seen.
+    pub fn shown(&self) -> bool {
+        self.seen && !self.made
+    }
+
+    pub fn cover(&mut self) {
+        self.seen &= self.made;
+    }
+
     /// Changes that would be lost. Says so the first time, and lets them go the second.
     fn holds_on(&mut self) -> bool {
         self.changed() && !std::mem::replace(&mut self.warned, true)
@@ -228,9 +237,16 @@ impl App {
             Some(Page::TypeKey { login, new }) => return self.keep_new_code(login, &new),
             _ => None,
         };
-        let mut draft = open.filter(|draft| self.passwords.is_some() && draft.precious())?;
+        let mut draft = open?;
+        if draft.code.is_none() && adding::is_whole(&draft.key) {
+            draft.code = draft.typed_key().ok();
+        }
+        if self.passwords.is_none() || !draft.precious() {
+            return None;
+        }
         if draft.now.title.trim().is_empty() {
-            draft.now.title = "Not saved yet".into();
+            // One that had a name keeps it: it was only being typed over.
+            draft.now.title = if draft.old.title.trim().is_empty() { "Not saved yet".into() } else { draft.old.title.clone() };
         }
         let title = draft.now.title.trim().to_owned();
         self.store_entry(&draft).then_some(title)
@@ -362,21 +378,24 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
         let spot = Rect::from_min_size(rect.min + vec2(2.0, 2.0), Vec2::splat(46.0));
         self.icon_button(ui, spot, auto, chosen, name);
-        let bare = |text, id: &'static str, hint: &str, font: FontId, ink: Color32| {
-            egui::TextEdit::singleline(text)
+        let bare = |ui: &mut egui::Ui, spot: Rect, text: &mut String, id: &'static str, hint: &str, font: FontId, ink: Color32| {
+            let edit = egui::TextEdit::singleline(text)
                 .id(Id::unique(("box", id)))
                 .frame(egui::Frame::NONE)
                 .hint_text(RichText::new(hint).font(font.clone()).color(look().quiet.gamma_multiply(0.6)))
                 .font(font)
                 .text_color(ink)
-                .align(Align2::LEFT_CENTER)
+                .align(Align2::LEFT_CENTER);
+            let answer = ui.put(spot, edit);
+            look::cursor_inside(ui.ctx(), answer.id, text);
+            answer
         };
         let x = spot.max.x + 15.0;
         let top = if below.is_some() { rect.min.y } else { rect.min.y + 10.0 };
-        let first = ui.put(Rect::from_min_max(pos2(x, top), pos2(rect.max.x - 4.0, top + 29.0)), bare(name, "Name", hint, bold(20.0), look().text));
+        let first = bare(ui, Rect::from_min_max(pos2(x, top), pos2(rect.max.x - 4.0, top + 29.0)), name, "Name", hint, bold(20.0), look().text);
         let second = below.map(|text| {
             let spot = Rect::from_min_max(pos2(x, rect.min.y + 29.0), pos2(rect.max.x - 4.0, rect.min.y + 49.0));
-            ui.put(spot, bare(text, "Website", "Website", medium(13.0), look().quiet))
+            bare(ui, spot, text, "Website", "Website", medium(13.0), look().quiet)
         });
         ui.advance_cursor_after_rect(rect);
         (first, second)
@@ -864,6 +883,7 @@ pub fn boxed(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String, keep
         None => {}
     }
     let answer = ui.put(inside, edit);
+    look::cursor_inside(ui.ctx(), answer.id, text);
     let lit = motion::turn(ui.ctx(), answer.id.with("lit"), answer.has_focus(), motion::QUICK);
     // The one being typed in has its label lit.
     ui.painter().text(pos2(rect.min.x + 14.0, rect.center().y), Align2::LEFT_CENTER, label, medium(13.0), look().quiet.lerp_to_gamma(look().text, lit));
@@ -935,6 +955,7 @@ pub fn labelled(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String, h
             .hint_text(RichText::new(hint).color(look().quiet.gamma_multiply(0.6)))
             .align(Align2::LEFT_CENTER),
     );
+    look::cursor_inside(ui.ctx(), answer.id, text);
     // The one being typed in has its label lit.
     let ink = if answer.has_focus() { look().text } else { look().quiet };
     line(ui.painter(), pos2(rect.min.x + 14.0, rect.center().y - 8.0), 140.0, label, medium(14.0), ink);
@@ -959,6 +980,7 @@ fn notes(ui: &mut egui::Ui, text: &mut String, hint: &str) {
                 .desired_width(ui.available_width() - 14.0),
         )
     });
+    look::cursor_inside(ui.ctx(), answer.inner.id, text);
     ui.add_space(14.0);
     let lit = motion::turn(ui.ctx(), Id::unique("notes lit"), answer.inner.has_focus(), motion::QUICK);
     ui.painter().text(label.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, "Notes", medium(13.0), look().quiet.lerp_to_gamma(look().text, lit));

@@ -5,7 +5,7 @@
 //!
 //! The pictures come from anywhere, so they're read with limits, and what's kept is drawn anew: nothing of the file itself is.
 
-use crate::{icons::{self, SIZE}, logins::Passwords, vault::Contents};
+use crate::{icons::{self, SIZE}, logins::Passwords, rows, vault::Contents};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba32FImage, RgbaImage, imageops};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -261,9 +261,7 @@ impl Shelf {
         for (at, logo) in logos.iter().enumerate() {
             for name in logo.names() {
                 if name.contains('.') && !name.contains(' ') {
-                    let site = name.to_lowercase();
-                    let site = site.split_once("://").map_or(site.as_str(), |(_, rest)| rest).split('/').next().unwrap_or_default().trim_start_matches("www.").to_owned();
-                    sites.entry(site).or_insert(at);
+                    sites.entry(rows::whole_host(name)).or_insert(at);
                 }
                 let name = icons::squash(name);
                 if !name.is_empty() {
@@ -329,6 +327,17 @@ pub fn add(contents: &mut Contents, passwords: Option<&mut Passwords>, new: Logo
         logos.insert(0, new);
     }
     room
+}
+
+/// Takes in the ones from a copy. One that was removed here only comes back if something's shown with it.
+pub fn bring(contents: &mut Contents, passwords: &mut Passwords, logos: &[Logo]) {
+    let logins = passwords.logins.iter().map(|login| &login.icon);
+    let picked: HashSet<String> = logins.chain(contents.accounts.iter().map(|account| &account.icon)).filter_map(|icon| Some(icon.as_deref()?.strip_prefix(KEPT)?.to_owned())).collect();
+    let gone = passwords.logos_gone.clone();
+    // The last one added comes first.
+    for logo in logos.iter().rev().filter(|logo| picked.contains(&logo.id) || !gone.contains(&logo.id)) {
+        add(contents, Some(passwords), logo.clone());
+    }
 }
 
 pub fn remove(contents: &mut Contents, passwords: Option<&mut Passwords>, id: &str) {

@@ -49,6 +49,14 @@ fn titles_and_sites() {
     }
 }
 
+/// An Android app's name is an address backwards. One that only begins like that isn't.
+#[test]
+fn addresses_that_look_backwards() {
+    for (host, other) in [("tv.apple.com", "Apple TV"), ("au.indeed.com", "Indeed"), ("au.target.com.au", "Target"), ("com.netflix.mediaclient", "Netflix"), ("com.google.android.gm", "Google")] {
+        same("Savings", host, other);
+    }
+}
+
 #[test]
 fn a_letter_when_in_doubt() {
     for name in ["", "accplanet", "Router", "Home", "Work", "Bank", "Server", "Express Post", "Shell Cove", "Boost Juice", "Slack Alice", "Orange Council", "Unity Housing", "Sky News", "Flow", "Red Cross"] {

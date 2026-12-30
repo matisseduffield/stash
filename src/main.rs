@@ -4,6 +4,13 @@ mod find;
 mod app;
 mod platform;
 #[cfg(windows)]
+mod d3d;
+#[cfg(windows)]
+mod run;
+#[cfg(not(windows))]
+#[path = "nowhere.rs"]
+mod run;
+#[cfg(windows)]
 // Not everything in it is for an app with an icon file.
 #[allow(dead_code)]
 mod taskbar;
@@ -18,7 +25,7 @@ use stash::NAME;
 #[global_allocator]
 static MEMORY: wiping::Wiping = wiping::Wiping(std::alloc::System);
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), String> {
     platform::harden();
     if std::env::args().any(|arg| arg == "--quit") {
         std::process::exit(i32::from(!platform::quit_running()));
@@ -28,24 +35,19 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     platform::follow_move();
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default();
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(NAME)
-            .with_app_id(NAME.to_lowercase())
-            .with_icon(icon)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_always_on_top()
-            // Starting with Windows shouldn't take the focus from anything.
-            .with_active(!quietly)
-            // Off to the side until it knows where it belongs.
-            .with_position([-10_000.0, -10_000.0])
-            .with_inner_size([app::WIDTH, 60.0]),
-        ..Default::default()
-    };
-    let result = eframe::run_native(NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, quietly)))));
+    let look = egui::ViewportBuilder::default()
+        .with_title(NAME)
+        .with_app_id(NAME.to_lowercase())
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_always_on_top()
+        // Starting with Windows shouldn't take the focus from anything.
+        .with_active(!quietly)
+        // Off to the side until it knows where it belongs.
+        .with_position([-10_000.0, -10_000.0])
+        .with_inner_size([app::WIDTH, 60.0]);
+    let result = run::window_of(look, move |cc| Box::new(app::App::new(cc, quietly)));
     platform::forget_at_last();
     platform::remove_icon();
     if let Err(why) = &result {

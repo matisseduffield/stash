@@ -168,6 +168,19 @@ fn pictures() {
         all.spawn(|| {
             let mut s = start(false);
             save("0 popup", &s);
+            s.event(Event::Menu);
+            save("0 menu", &s);
+            tests::found(&s, renew::Stage::Found);
+            s.wait(3);
+            save("0 menu update", &s);
+            s.app.lock_up(true);
+            s.event(Event::Menu);
+            save("0 menu locked", &s);
+            let mut s = start(false);
+            s.app.settings.icon_settings = true;
+            s.settings(Section::About);
+            save("5 about with quit", &s);
+            let mut s = start(false);
             s.settings(Section::Import);
             save("4 backup", &s);
         });

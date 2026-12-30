@@ -65,6 +65,15 @@ pub fn tend(updates: &Updates, name: &str, free: bool) {
     }
 }
 
+/// What the menu says, if there's something to get: also when someone said Later.
+pub fn offer(updates: &Updates) -> Option<String> {
+    let (version, stage) = (updates.release()?.version, updates.stage());
+    Some(match stage {
+        Stage::Getting(_) | Stage::Ready | Stage::Starting => format!("Getting {version}"),
+        _ => format!("Update to {version}"),
+    })
+}
+
 /// A new version's name and what it says about itself. Made up ones are for pictures.
 fn words(updates: &Updates) -> (String, Vec<String>) {
     updates.release().map_or_else(Default::default, |release| (release.version.to_string(), release.news))

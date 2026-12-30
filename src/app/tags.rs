@@ -74,9 +74,9 @@ impl Picker {
     /// The card with all of it. Ticking changes `on`.
     pub fn show(&mut self, ui: &mut egui::Ui, groups: &[Group], on: &mut BTreeSet<usize>) {
         let mut all: Vec<(String, Color32)> = groups.iter().chain(&self.made).map(|g| (g.name.clone(), tone(g.rgb()))).collect();
-        let mut chosen = None;
+        let (mut chosen, mut entered) = (None, false);
         let id = Id::unique("new tag");
-        let offers = self.typing.as_ref().map_or_else(Vec::new, |typing| self.offers(&typing.text, &all, on));
+        let mut offers = self.typing.as_ref().map_or_else(Vec::new, |typing| self.offers(&typing.text, &all, on));
         // Before the box sees them.
         if let Some(typing) = &mut self.typing
             && ui.ctx().memory(|m| m.has_focus(id))
@@ -90,14 +90,9 @@ impl Picker {
                 typing.at = typing.at.saturating_sub(1);
             }
             typing.at = typing.at.min(last);
-            if pressed(Key::Enter) {
-                if offers.is_empty() {
-                    self.typing = None;
-                } else {
-                    chosen = Some(typing.at);
-                }
-            }
+            entered = pressed(Key::Enter);
         }
+        let before = self.typing.as_ref().map(|typing| typing.text.clone());
         card(ui, |ui| {
             let open = motion::turn(ui.ctx(), Id::unique("tag box"), self.typing.is_some(), motion::QUICK);
             self.chips(ui, &all, on, open);
@@ -124,6 +119,17 @@ impl Picker {
                 motion::put(ui.ctx(), Id::unique("offers"), 0.0);
             }
         });
+        if entered && let Some(typing) = &self.typing {
+            // Letters may have come together with it, and then it's about those.
+            if before.as_ref() != Some(&typing.text) {
+                offers = self.offers(&typing.text, &all, on);
+            }
+            if offers.is_empty() {
+                self.typing = None;
+            } else {
+                chosen = Some(typing.at);
+            }
+        }
         let Some(offer) = chosen.and_then(|at| offers.into_iter().nth(at)) else { return };
         match offer {
             Offer::Join(at) => drop(on.insert(at)),
@@ -226,6 +232,7 @@ impl Picker {
                 .hint_text(RichText::new("Name").font(medium(13.0)).color(look().quiet.gamma_multiply(0.7)))
                 .align(Align2::LEFT_CENTER),
         );
+        look::cursor_inside(ui.ctx(), answer.id, &typing.text);
         if typing.text.len() != before {
             typing.at = 0;
         }

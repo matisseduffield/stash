@@ -104,10 +104,7 @@ impl App {
 
     /// The one after it in the list, or before it if it's the last: what to look at once it's gone.
     pub fn neighbour(&self, id: &str) -> Option<String> {
-        let mut rows: Vec<&Row> = rows::search(&self.rows, &self.query).into_iter().filter(|r| if self.section == Section::Codes { r.code.is_some() } else { r.login.is_some() }).collect();
-        if self.query.trim().is_empty() {
-            rows.sort_by_cached_key(|r| (r.name.to_lowercase(), r.user.to_lowercase()));
-        }
+        let rows = self.listed(self.section == Section::Codes);
         let at = rows.iter().position(|r| r.ids.iter().any(|own| own == id))?;
         rows.get(at + 1).or_else(|| rows.get(at.checked_sub(1)?)).map(|r| r.key())
     }
@@ -146,10 +143,7 @@ impl App {
         }
         let mut top = column.min.y + 56.0;
         let codes = self.section == Section::Codes;
-        let mut rows: Vec<Row> = rows::search(&self.rows, &self.query).into_iter().filter(|r| if codes { r.code.is_some() } else { r.login.is_some() }).cloned().collect();
-        if self.query.trim().is_empty() {
-            rows.sort_by_cached_key(|r| (r.name.to_lowercase(), r.user.to_lowercase()));
-        }
+        let rows = self.listed(codes);
         let alone = if codes && self.query.is_empty() { self.alone() } else { 0 };
         if alone > 0 {
             let spot = Rect::from_min_size(pos2(column.min.x + 8.0, top), vec2(LIST - 16.0, 34.0));
@@ -197,7 +191,7 @@ impl App {
                 self.go(Page::Bin { sure: false });
             }
         }
-        self.browse.showing = rows.into_iter().nth(picked);
+        self.browse.showing = rows.get(picked).cloned();
         // What was looked up is still the one showing once the search is cleared.
         if looking && !self.query.trim().is_empty() && let Some(row) = &self.browse.showing {
             self.browse.picked = Some(row.key());
@@ -219,6 +213,7 @@ impl App {
             Rect::from_min_max(pos2(rect.min.x + 31.0, rect.min.y), pos2(rect.max.x - room, rect.max.y)),
             egui::TextEdit::singleline(&mut self.query).id(id).frame(egui::Frame::NONE).font(medium(13.5)).hint_text(RichText::new("Search").font(medium(13.5)).color(look().quiet)).align(Align2::LEFT_CENTER),
         );
+        look::cursor_inside(ui.ctx(), id, &self.query);
         if !self.query.is_empty() {
             let spot = Rect::from_center_size(pos2(rect.max.x - 16.0, rect.center().y), Vec2::splat(22.0));
             let answer = ui.interact(spot, Id::unique("clear search"), Sense::click());
@@ -530,6 +525,10 @@ impl App {
     }
 
     fn copy_part(&mut self, part: Part, row: &Row) {
+        // A double click is for one code, and one that counts would go on to the next.
+        if part == Part::Code && self.was_copied(part) {
+            return;
+        }
         let before = Instant::now();
         let secret = |login: &Login| match part {
             Part::Notes => Some(login.notes.clone()),

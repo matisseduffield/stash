@@ -9,6 +9,7 @@ mod entry;
 mod grouping;
 mod imports;
 mod look;
+mod menu;
 mod mine;
 mod motion;
 mod opened;
@@ -57,9 +58,10 @@ use asking::{Asking, For};
 use entry::Draft;
 use settings::{Glyph, Section};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::mpsc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -119,7 +121,7 @@ struct Settings {
     advanced: bool,
     #[serde(deserialize_with = "known")]
     volume: Volume,
-    /// What a right click on the icon opens: the settings rather than the popup.
+    /// What a right click on the icon opens: the settings rather than the menu.
     icon_settings: bool,
     /// What the popup shows first.
     #[serde(deserialize_with = "known")]
@@ -350,6 +352,7 @@ struct Note {
 }
 
 const CLOSED: &str = "It locked, so the settings were closed.";
+const LOST: &str = "It locked before your changes were saved.";
 const LASTING: Duration = Duration::from_secs(7 * 86_400);
 
 impl Note {
@@ -374,6 +377,15 @@ pub enum Gone {
     Group,
 }
 
+/// The lists there are of what's looked for. They're made again when that or anything in them changes.
+#[derive(Default)]
+struct Looked {
+    query: String,
+    group: Option<usize>,
+    /// The passwords and the codes in the popup, and both in the settings.
+    lists: [Option<Rc<[Row]>>; 4],
+}
+
 pub struct App {
     folder: PathBuf,
     settings: Settings,
@@ -394,6 +406,7 @@ pub struct App {
     passwords: Option<Passwords>,
     exports: imports::Exports,
     rows: Vec<Row>,
+    looked: RefCell<Looked>,
     /// What `alone` found, until the rows change: every code is held against every login for it.
     alone: Cell<Option<usize>>,
     /// The logins with a password that's easy to guess, kept for as long.
@@ -437,6 +450,8 @@ pub struct App {
     code_next: Option<(String, Instant)>,
     /// The right-click menu was opened with a key.
     by_key: bool,
+    /// The icon was clicked with the other button: what else there is to do is over the page.
+    menu: bool,
     /// The password is written out in the right-click menu.
     peek: bool,
     /// Since when it is.
@@ -466,7 +481,7 @@ pub struct App {
     remember: bool,
     start_along: bool,
     problem: String,
-    google_parts: BTreeSet<u32>,
+    google_parts: BTreeSet<(u32, u32)>,
     /// Scrolling that hasn't added up to a whole row yet.
     wheel: f32,
     scan: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
@@ -547,6 +562,7 @@ impl App {
             passwords: None,
             exports: Default::default(),
             rows: Vec::new(),
+            looked: RefCell::default(),
             alone: Cell::default(),
             easy: None,
             tab: Tab::All,
@@ -572,6 +588,7 @@ impl App {
             lost_group: None,
             copied: None,
             code_next: None,
+            menu: false,
             peek: false,
             peeked: None,
             listening: false,
@@ -724,7 +741,14 @@ impl App {
 
     /// Opens everything with the master password in the first box. If it's wrong, the page says so.
     fn unlock(&mut self) -> bool {
-        let opened = vault::read(&self.vault_path()).and_then(|bytes| vault::open(&bytes, &self.first).map(|open| (open, vault::is_old(&bytes))));
+        let opened = vault::read(&self.vault_path()).and_then(|bytes| {
+            let open = match vault::open(&bytes, &self.first) {
+                // Pasted with the end of its line, which has become a space.
+                Err(vault::OpenError::WrongPassword) if self.first.ends_with(' ') => vault::open(&bytes, self.first.trim_end())?,
+                open => open?,
+            };
+            Ok((open, vault::is_old(&bytes)))
+        });
         let ((contents, passwords, lock), old) = match opened {
             Ok(open) => open,
             Err(why) => {
@@ -770,7 +794,7 @@ impl App {
         self.keep_group();
         let cut = match &self.page {
             _ if !self.in_settings => None,
-            Page::Entry(_) | Page::TypeKey { .. } | Page::Code { .. } | Page::Group { .. } if self.changed(&self.page) => Some("It locked before your changes were saved."),
+            Page::Entry(_) | Page::TypeKey { .. } | Page::Code { .. } | Page::Group { .. } if self.changed(&self.page) => Some(LOST),
             Page::Import(step) if step.unfinished() => Some("It locked before the import was finished. Nothing was added."),
             Page::Settings => None,
             _ => Some(CLOSED),
@@ -783,6 +807,10 @@ impl App {
     /// Forgets the passwords, and the codes too unless this PC may stay unlocked.
     fn lock_up(&mut self, everything: bool) {
         self.stop_asking();
+        // It was waiting for the settings to be opened again.
+        if self.unfinished.is_some() {
+            self.cut_short = Some(LOST);
+        }
         let kept = self.keep_drafts();
         self.copied = None;
         self.forget_passwords();
@@ -896,6 +924,7 @@ impl App {
         }
         // It may have been removed since its password was copied, or its code may have gone elsewhere.
         self.code_next.take_if(|(key, _)| !self.rows.iter().any(|row| row.code.is_some() && row.key() == *key));
+        self.looked.take();
         self.alone.take();
         self.easy = None;
     }
@@ -928,6 +957,7 @@ impl App {
         if matches!(page, Page::Settings | Page::List | Page::Locked | Page::Entry(_)) {
             self.trail.clear();
         }
+        self.menu = false;
         self.peek = false;
         self.listening = false;
         self.shut_picker();
@@ -998,12 +1028,14 @@ impl App {
         if self.problem == recover::WRONG || self.problem == vault::OpenError::WrongPassword.to_string() {
             self.problem.clear();
         }
+        self.menu = false;
         self.peek = false;
         self.query.clear();
         self.group = None;
         self.declined.clear();
         (self.selected, self.scrolled) = (0, 0);
         self.forget_row();
+        self.looked.take();
         self.note = None;
         // A look through the settings can load a logo for every login there is.
         if self.pictures.len() > KEPT_LOGOS {
@@ -1017,6 +1049,14 @@ impl App {
             self.lock_and_say("Locked when it was closed.".into());
             // Whoever closed the settings from the taskbar needn't be told that they were.
             self.cut_short.take_if(|cut| *cut == CLOSED);
+        }
+        self.keep_place();
+    }
+
+    /// Where the icon was pressed. Only once it's closed: saving takes a moment, and the popup would come that much later.
+    fn keep_place(&mut self) {
+        if platform::anchor() != self.settings.anchor {
+            self.save_settings();
         }
     }
 
@@ -1092,11 +1132,11 @@ impl App {
         };
         let (mut more, mut last) = (0, None::<u32>);
         for (this, total) in parts {
-            self.google_parts.insert(this);
+            self.google_parts.insert((total, this));
             last = Some(total);
         }
         if let Some(total) = last {
-            let left = total as usize - self.google_parts.range(1..=total).count();
+            let left = total as usize - self.google_parts.range((total, 1)..=(total, total)).count();
             if left == 0 {
                 self.google_parts.clear();
             } else {
@@ -1256,7 +1296,7 @@ impl App {
         self.fresh = true;
     }
 
-    fn shown(&self) -> Vec<Row> {
+    fn shown(&self) -> Rc<[Row]> {
         let group = self.group.and_then(|at| self.contents.groups.get(at));
         if self.query.trim().is_empty() && group.is_none() {
             // Not while it still says "Copied": the list only makes way once the popup has gone.
@@ -1264,23 +1304,44 @@ impl App {
                 return self.rows.iter().filter(|row| row.key() == key).take(1).cloned().collect();
             }
         }
-        let tab = self.seen();
-        self.hits(tab)
-            .into_iter()
-            .cloned()
-            // Each page is only about its own half of a login.
-            .map(|mut row| {
-                if tab == Tab::Codes { row.login = None } else { row.code = None }
-                row
-            })
-            .collect()
+        self.hits(self.seen() == Tab::Codes)
     }
 
-    /// What there is on one page of what's looked for.
-    fn hits(&self, tab: Tab) -> Vec<&Row> {
-        let group = self.group.and_then(|at| self.contents.groups.get(at));
-        let there = |row: &Row| if tab == Tab::Codes { row.code.is_some() } else { row.login.is_some() };
-        rows::search(&self.rows, &self.query).into_iter().filter(|row| there(row) && group.is_none_or(|g| g.has(row))).collect()
+    /// What there is on one page of what's looked for. Each page is only about its own half of a login.
+    fn hits(&self, codes: bool) -> Rc<[Row]> {
+        self.kept(codes, false, || {
+            let group = self.group.and_then(|at| self.contents.groups.get(at));
+            let half = |row: &Row| {
+                let mut row = row.clone();
+                if codes { row.login = None } else { row.code = None }
+                row
+            };
+            self.found(codes).filter(|row| group.is_none_or(|g| g.has(row))).map(half).collect()
+        })
+    }
+
+    /// The same for the settings, where they're by name unless something is typed, and whole.
+    fn listed(&self, codes: bool) -> Rc<[Row]> {
+        self.kept(codes, true, || {
+            let mut rows: Vec<&Row> = self.found(codes).collect();
+            if self.query.trim().is_empty() {
+                rows.sort_by_cached_key(|row| (row.name.to_lowercase(), row.user.to_lowercase()));
+            }
+            rows.into_iter().cloned().collect()
+        })
+    }
+
+    fn found(&self, codes: bool) -> impl Iterator<Item = &Row> {
+        rows::search(&self.rows, &self.query).into_iter().filter(move |row| if codes { row.code.is_some() } else { row.login.is_some() })
+    }
+
+    /// Makes one of those lists only if it isn't there from the last frame.
+    fn kept(&self, codes: bool, settings: bool, make: impl FnOnce() -> Rc<[Row]>) -> Rc<[Row]> {
+        let mut looked = self.looked.borrow_mut();
+        if looked.query != self.query || looked.group != self.group {
+            *looked = Looked { query: self.query.clone(), group: self.group, ..Default::default() };
+        }
+        looked.lists[usize::from(codes) + 2 * usize::from(settings)].get_or_insert_with(make).clone()
     }
 
     /// The page that was chosen: the codes or the passwords.
@@ -1301,7 +1362,7 @@ impl App {
             return if self.wants_code().is_some() && !self.just_copied() { Tab::Codes } else { tab };
         }
         let other = if tab == Tab::Codes { Tab::Passwords } else { Tab::Codes };
-        if self.hits(tab).is_empty() && !self.hits(other).is_empty() { other } else { tab }
+        if self.hits(tab == Tab::Codes).is_empty() && !self.hits(other == Tab::Codes).is_empty() { other } else { tab }
     }
 
     /// The row still says "Copied" about the password whose code is next.
@@ -1331,7 +1392,7 @@ impl App {
         self.hear_logos();
         while let Ok(event) = self.events.try_recv() {
             match event {
-                Event::Opened => {
+                Event::Opened | Event::Menu => {
                     self.tell_phone();
                     self.stop_asking();
                     self.waiting = false;
@@ -1357,6 +1418,9 @@ impl App {
                                 if let Page::Entry(draft) = &mut page {
                                     draft.put_aside();
                                 }
+                                if let Page::Group { at: Some(at), group } = &page {
+                                    self.keep_members(*at, group);
+                                }
                                 self.unfinished = self.changed(&page).then_some(page);
                             }
                         }
@@ -1375,17 +1439,18 @@ impl App {
                         self.go(self.front());
                     }
                     self.fresh = true;
+                    self.menu = event == Event::Menu;
                     if let Some(cut) = self.cut_short.take() {
                         self.tell(cut.into(), false, None, Duration::from_secs(12));
-                    }
-                    if platform::anchor() != self.settings.anchor {
-                        self.save_settings();
                     }
                 }
                 Event::Settings => {
                     // Only what's open has any to show. Otherwise the popup asks for the password first.
                     if self.lock.is_some() && !self.in_settings {
+                        // The popup would have said it, but it came and went at once. An import that was waiting is there again.
+                        let said = self.note.take().filter(|_| self.waiting_import.is_none());
                         self.open_settings(Section::General);
+                        self.note = said;
                     }
                 }
                 Event::Closed => {
@@ -1399,12 +1464,8 @@ impl App {
                 Event::Beside => self.leave(),
                 // Nothing that isn't saved is lost to it.
                 Event::Quit => {
-                    let unsaved = self.unfinished.is_some() || self.waiting_import.is_some() || self.changed(&self.page) || matches!(&self.page, Page::Import(step) if step.unfinished());
-                    if !unsaved {
-                        self.lock_up(!self.remember);
-                        self.quitting = true;
-                        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        self.ctx.request_repaint();
+                    if !self.would_lose() {
+                        self.quit();
                     }
                 }
                 Event::Locked if self.settings.with_windows => {
@@ -1425,6 +1486,19 @@ impl App {
             }
         }
         self.hear_answer();
+    }
+
+    /// Whether something isn't saved that would be gone.
+    fn would_lose(&self) -> bool {
+        self.unfinished.is_some() || self.waiting_import.is_some() || self.changed(&self.page) || matches!(&self.page, Page::Import(step) if step.unfinished())
+    }
+
+    fn quit(&mut self) {
+        self.lock_up(!self.remember);
+        self.keep_place();
+        self.quitting = true;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        self.ctx.request_repaint();
     }
 
     fn idle_check(&mut self) -> Instant {
@@ -1454,7 +1528,7 @@ impl App {
 
     /// Whether a click beside it closes it, which it doesn't while something is being filled in.
     fn goes_by_itself(&self) -> bool {
-        !self.in_settings && matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock | Page::News)
+        !self.in_settings && (self.menu || matches!(self.page, Page::List | Page::Login(_) | Page::Groups(_) | Page::Locked | Page::Unlock | Page::News))
     }
 
     fn take_input(&mut self, ctx: &egui::Context) {
@@ -1536,6 +1610,10 @@ impl App {
         if self.unsaved() {
             return;
         }
+        // Before any of it is read, as a film would take up all the memory.
+        if std::fs::metadata(file.path()).is_ok_and(|about| about.len() > imports::BIGGEST) {
+            return self.complain(imports::too_big());
+        }
         match file.bytes() {
             Ok(bytes) => self.import_bytes(ctx, file_name(file.path()), bytes.to_vec(), Some(file.path().to_owned()).filter(|p| p.is_file())),
             Err(why) => return self.complain(format!("That file couldn't be opened: {why}")),
@@ -1604,6 +1682,12 @@ impl App {
                     ctx.request_repaint();
                 }
                 self.draw_again(&ctx);
+                // Changes from the phone and a new version wait for as long as it's there.
+                match self.copied.as_ref().map(|(_, when)| browse::SAID.checked_sub(when.elapsed())) {
+                    Some(Some(left)) => ctx.request_repaint_after(left),
+                    Some(None) => self.forget_row(),
+                    None => {}
+                }
             } else {
                 self.size = Vec2::ZERO;
             }
@@ -1614,7 +1698,11 @@ impl App {
             let body = ui.scope(|ui| {
                 ui.set_width(WIDTH - 2.0 * MARGIN);
                 self.noted = false;
-                self.page(ui);
+                if self.menu {
+                    self.menu_page(ui);
+                } else {
+                    self.page(ui);
+                }
                 if !self.noted {
                     self.draw_note(ui);
                 }
@@ -1625,7 +1713,7 @@ impl App {
                 let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height));
                 ui.painter().rect_stroke(edge, CornerRadius::same(8), Stroke::new(2.0, settings::tone(group.rgb()).gamma_multiply(0.75)), egui::StrokeKind::Inside);
             }
-            if !self.in_settings && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
+            if !self.in_settings && !self.menu && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
                 self.go(Page::News);
             }
         });
@@ -1676,7 +1764,8 @@ impl App {
 
     /// A password that's shown doesn't stay so for ever, if that's what the settings say.
     fn cover_again(&mut self, ctx: &egui::Context) {
-        if !self.peek {
+        let typed = matches!(&self.page, Page::Entry(draft) if draft.shown());
+        if !self.peek && !typed {
             self.peeked = None;
             return;
         }
@@ -1686,7 +1775,12 @@ impl App {
         }
         match Duration::from_secs(self.settings.cover_after).checked_sub(since.elapsed()).filter(|left| !left.is_zero()) {
             Some(left) => ctx.request_repaint_after(left),
-            None => (self.peek, self.peeked) = (false, None),
+            None => {
+                (self.peek, self.peeked) = (false, None);
+                if let Page::Entry(draft) = &mut self.page {
+                    draft.cover();
+                }
+            }
         }
     }
 
@@ -1979,8 +2073,9 @@ impl App {
         let (send, receive) = mpsc::channel();
         let ctx = self.ctx.clone();
         let (day, kept) = (vault::date(local(now)), self.settings.second_kept);
+        let home = self.folder.clone();
         std::thread::spawn(move || {
-            let _ = send.send(vault::keep_in(&folder, &day, &sealed.bytes, kept));
+            let _ = send.send(vault::keep_in(&folder, &day, &sealed.bytes, kept, &vault::stores(&home)));
             ctx.request_repaint();
         });
         self.aside = Some(receive);
@@ -2454,13 +2549,15 @@ fn indented(ui: &mut egui::Ui, text: RichText) {
 }
 
 fn field(ui: &mut egui::Ui, hint: &str, text: &mut String, hidden: bool) -> egui::Response {
-    ui.add(
+    let answer = ui.add(
         egui::TextEdit::singleline(text)
             .password(hidden)
             .hint_text(RichText::new(hint).color(look().quiet))
             .desired_width(f32::INFINITY)
             .margin(egui::Margin::symmetric(10, 8)),
-    )
+    );
+    look::cursor_inside(ui.ctx(), answer.id, text);
+    answer
 }
 
 fn button(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -2497,7 +2594,17 @@ fn cut_middle(painter: &egui::Painter, width: f32, text: &str, font: FontId) -> 
         return text.to_owned();
     }
     let end: String = letters[letters.len() - 5..].iter().collect();
-    (3..letters.len() - 5).rev().map(|n| format!("{}…{end}", letters[..n].iter().collect::<String>())).find(|text| fits(text)).unwrap_or_else(|| text.to_owned())
+    let short = |n: usize| format!("{}…{end}", letters[..n].iter().collect::<String>());
+    let (mut fit, mut over) = (3, letters.len() - 5);
+    if !fits(&short(fit)) {
+        return text.to_owned();
+    }
+    // Halving what's left each time. One letter less at a time takes all the memory there is for a whole page of text.
+    while over - fit > 1 {
+        let n = (fit + over) / 2;
+        if fits(&short(n)) { fit = n } else { over = n }
+    }
+    short(fit)
 }
 
 /// One line of text, shortened with an ellipsis if it doesn't fit.

@@ -13,6 +13,9 @@ use stash::step::{FOR, Notebook, Other, Trouble};
 
 /// The notebook, beside the store.
 pub const BOOK: &str = "step.dat";
+/// The notebook of a phone that was unlinked. If one's linked again it goes on from there, or whatever was changed meanwhile
+/// would be undone.
+pub const APART: &str = "unlinked.dat";
 /// The file for the phone. In someone's own folder, so it has to say what it is.
 pub const LETTER: &str = "Stash phone.step";
 /// How often it looks for something new while it's open.
@@ -192,6 +195,8 @@ impl App {
     /// After the master password was changed. Whoever has the old one could go on reading with an old copy of the notebook, or
     /// with a picture of the code, so there's a new code. The phone reads nothing more until it's linked with that.
     pub(super) fn cut_off_phone(&mut self, book: Option<Notebook>, password: &str) -> Option<Page> {
+        // It only opens with the old password.
+        let _ = fs::remove_file(self.apart_path());
         let mut book = book?;
         let picture = book.again(password).and_then(|()| self.begin_book(book));
         match picture {
@@ -202,6 +207,15 @@ impl App {
                 None
             }
         }
+    }
+
+    fn apart_path(&self) -> PathBuf {
+        self.folder.join(APART)
+    }
+
+    /// What a phone that was unlinked and this PC both knew. Nothing if the master password was changed since.
+    fn apart(&self) -> Option<Notebook> {
+        Notebook::open(&self.lock.as_ref()?.key_for(FOR)?, &vault::read(&self.apart_path()).ok()?).ok()
     }
 
     /// Goes on with this notebook, which has a new code. Gives back the code to show.
@@ -428,13 +442,27 @@ impl App {
                 book.again(password)?;
                 book
             }
-            None => Notebook::new(password)?,
+            None => match self.apart() {
+                Some(mut book) => {
+                    book.again(password)?;
+                    book
+                }
+                None => Notebook::new(password)?,
+            },
         };
-        self.begin_book(book)
+        let picture = self.begin_book(book)?;
+        let _ = fs::remove_file(self.apart_path());
+        Ok(picture)
     }
 
     /// Nothing goes to the phone from here on. What it has, it keeps.
     fn unlink(&mut self) {
+        // Without it linking again still works, so it's no reason to stay linked.
+        if let (Some(book), Some(key)) = (&self.phone.book, self.lock.as_ref().and_then(|lock| lock.key_for(FOR)))
+            && let Ok(sealed) = book.seal(&key)
+        {
+            let _ = vault::write(&self.apart_path(), &sealed);
+        }
         if let Err(why) = fs::remove_file(self.book_path())
             && why.kind() != ErrorKind::NotFound
         {

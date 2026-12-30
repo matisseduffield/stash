@@ -104,7 +104,7 @@ impl App {
 
             app.advanced(ui, |app, ui| {
                 let on = usize::from(app.settings.icon_settings);
-                if let Some(to) = setting(ui, Glyph::Mouse, GRASS, "Right-click the icon", End::Choice(&["Popup", "Settings"], on)).chosen {
+                if let Some(to) = setting(ui, Glyph::Mouse, GRASS, "Right-click the icon", End::Choice(&["Menu", "Settings"], on)).chosen {
                     app.settings.icon_settings = to == 1;
                     app.settle();
                     app.save_settings();
@@ -455,13 +455,17 @@ impl App {
         });
     }
 
-    fn lock_now(&mut self) {
+    pub fn lock_now(&mut self) {
         // Otherwise closing and reopening it would be enough to get back in.
         let forgotten = self.set_remembered(false);
         platform::forget_copied();
+        self.note = None;
         self.lock_up(true);
         sound::play(Sound::Lock);
+        // What became of something that wasn't saved is for the next time this opens.
+        let said = self.note.take();
         self.leave();
+        self.note = said;
         // Where it's still seen the next time this opens.
         if let Err(why) = forgotten {
             self.problem = format!("The key to your codes is still on this PC, so they may open by themselves after a restart: {why}");
@@ -505,6 +509,13 @@ impl App {
                 rule(ui);
                 if setting(ui, Glyph::Folder, GRASS, "Files", End::Into("")).clicked {
                     platform::show_folder(&app.folder);
+                }
+                // The icon has no menu then, which is where this is otherwise.
+                if app.settings.icon_settings {
+                    rule(ui);
+                    if setting(ui, Glyph::Power, ROSE, &format!("Quit {NAME}"), End::Into("")).clicked {
+                        app.quit();
+                    }
                 }
             });
             remark(ui, "Stash never sends what you keep here. The logos come from Dashboard Icons, SVG Logos and Simple Icons, and belong to their companies.");

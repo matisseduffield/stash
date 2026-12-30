@@ -61,10 +61,12 @@ impl App {
         ui.painter().rect_stroke(spot, CornerRadius::same(12), Stroke::new(1.0, Color32::from_white_alpha(18).lerp_to_gamma(ERROR, red)), egui::StrokeKind::Inside);
         let hint = RichText::new(hint).font(medium(14.0)).color(look().quiet);
         let room = Rect::from_min_max(spot.min + vec2(15.0, 0.0), spot.max - vec2(46.0, 0.0));
-        let password = ui.put(room, egui::TextEdit::singleline(&mut *self.first).id(Id::unique("door box")).password(true).frame(egui::Frame::NONE).font(medium(14.0)).hint_text(hint).align(Align2::LEFT_CENTER));
+        let id = Id::unique("door box");
+        // Before the box looks at what's typed: after a rest, the first letters come along with the first picture.
         if std::mem::take(&mut self.fresh) {
-            password.request_focus();
+            ui.memory_mut(|m| m.request_focus(id));
         }
+        let password = ui.put(room, egui::TextEdit::singleline(&mut *self.first).id(id).password(true).frame(egui::Frame::NONE).font(medium(14.0)).hint_text(hint).align(Align2::LEFT_CENTER));
         let enter = ui.input(|i| i.key_pressed(Key::Enter)) && password.lost_focus();
 
         let round = Rect::from_center_size(pos2(spot.max.x - 22.0, spot.center().y), Vec2::splat(28.0));

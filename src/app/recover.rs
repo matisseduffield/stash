@@ -127,7 +127,9 @@ impl App {
             Step::Ready { what, bytes, opened } => {
                 let (contents, passwords, _) = &**opened;
                 let then = (passwords.logins.len(), contents.accounts.len());
-                let same = self.passwords.as_ref().is_some_and(|open| open.logins == passwords.logins) && contents.accounts == self.contents.accounts && contents.groups == self.contents.groups;
+                // The bin counts too, and so do logos and which code goes with what: someone may be here for just that.
+                let here = &self.contents;
+                let same = self.passwords.as_ref() == Some(passwords) && (&contents.accounts, &contents.removed, &contents.groups, &contents.links) == (&here.accounts, &here.removed, &here.groups, &here.links);
                 if self.in_settings {
                     let half = (ui.available_width() - 9.0) / 2.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::hover());

@@ -58,6 +58,19 @@ impl App {
             input.events.retain(|event| matches!(event, E::Key { pressed: false, .. } | E::PointerButton { pressed: false, .. } | E::PointerMoved(_) | E::PointerGone | E::WindowFocused(_)));
             input.dropped_files.clear();
         }
+        // What's copied from a file or a table often ends with the line, and in a box for one line that would become a space. It
+        // stays where a master password is asked for: one that was made that way has to go on opening.
+        if matches!(self.page, Page::Locked | Page::Unlock | Page::Recover(_) | Page::Phone(_) | Page::Import(_) | Page::ChangePassword) {
+            return;
+        }
+        for event in &mut input.events {
+            if let E::Paste(text) = event {
+                let end = text.trim_end_matches(['\r', '\n']).len();
+                if !text[..end].contains('\n') {
+                    text.truncate(end);
+                }
+            }
+        }
     }
 
     /// Whether something was picked.

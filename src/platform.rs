@@ -171,6 +171,8 @@ mod windows {
     #[derive(Clone, Copy, PartialEq)]
     pub enum Event {
         Opened,
+        /// The same, but with the other button, which shows what else there is to do.
+        Menu,
         /// Right after that, if it's the settings that are wanted.
         Settings,
         /// The popup was put away with the icon or the shortcut.
@@ -224,6 +226,8 @@ mod windows {
     static TRAY_WINDOW: AtomicIsize = AtomicIsize::new(0);
     // What the icon's window has managed to get from Windows so far.
     static HAS_ICON: AtomicBool = AtomicBool::new(false);
+    /// Whether the menu was what opened last.
+    static MENU: AtomicBool = AtomicBool::new(false);
     static RIGHT_SETTINGS: AtomicBool = AtomicBool::new(false);
     static HAS_SHORTCUT: AtomicBool = AtomicBool::new(false);
     /// Which shortcut it should have, by its place among `Shortcut::ALL`.
@@ -492,7 +496,7 @@ mod windows {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             let window = match cc.window_handle().map(|h| h.as_raw()) {
                 Ok(RawWindowHandle::Win32(h)) => Self(h.hwnd.get()),
-                _ => Self(0),
+                _ => Self(crate::run::window()),
             };
             unsafe { SetWindowSubclass(window.hwnd(), Some(before_the_app), 1, 0) };
             let round = DWMWCP_ROUND;
@@ -651,10 +655,11 @@ mod windows {
                 self.cloak(true);
                 self.unminimise();
                 self.ordinary(false);
-                ShowWindow(self.hwnd(), SW_SHOW);
-                self.place(None);
+                // Before it's shown: the app's thread may draw right away, and if that was all there was to draw, it says the size only once.
                 *COMING.lock().unwrap() = Some(Coming { asked: GetTickCount64(), sized: None });
+                ShowWindow(self.hwnd(), SW_SHOW);
                 self.front();
+                self.place(None);
                 self.uncloak_in(90);
             }
         }
@@ -713,19 +718,24 @@ mod windows {
     // ------------------------------------------------------------ the icon
 
     /// The icon was clicked: open above it (or below, for a bar along the top).
-    fn clicked(shell: &Shell) {
+    fn clicked(shell: &Shell, menu: bool) {
         let window = shell.window;
         unsafe {
             // The click already took the focus, which closed the popup: that was the whole point of it.
             let just_closed = GetTickCount64().saturating_sub(HIDDEN_AT.load(Relaxed)) < 300;
-            if window.dialog().is_none() && ((window.visible() && !SPREAD.load(Relaxed)) || just_closed) {
+            if window.dialog().is_none() && ((window.visible() && !SPREAD.load(Relaxed)) || just_closed) && MENU.load(Relaxed) == menu {
                 window.hide_itself();
                 (shell.tell)(Event::Closed);
                 return;
             }
         }
         beside_pointer();
-        open(shell);
+        open(shell, menu);
+    }
+
+    /// The menu makes way for the popup itself: the next click on the icon puts it away, as with any other.
+    pub fn left_menu() {
+        MENU.store(false, Relaxed);
     }
 
     /// The popup goes above the pointer, or below it for a bar along the top.
@@ -744,7 +754,7 @@ mod windows {
         RIGHT_SETTINGS.store(on, Relaxed);
     }
 
-    fn open(shell: &Shell) {
+    fn open(shell: &Shell, menu: bool) {
         let window = shell.window;
         if let Some(dialog) = window.dialog() {
             unsafe { SetForegroundWindow(dialog) };
@@ -756,8 +766,14 @@ mod windows {
             unsafe { ShowWindow(window.hwnd(), SW_HIDE) };
         }
         watch();
-        (shell.tell)(Event::Opened);
+        MENU.store(menu, Relaxed);
+        // First of all it has to be in front: what's typed until then goes to the program before it. So the app waits, and hears of it
+        // before anything that was typed.
+        crate::run::soon();
+        crate::run::hold(true);
         window.show();
+        (shell.tell)(if menu { Event::Menu } else { Event::Opened });
+        crate::run::hold(false);
         (shell.tell)(Event::Tick);
     }
 
@@ -1182,10 +1198,13 @@ mod windows {
                 match l as u32 {
                     WM_RBUTTONUP if RIGHT_SETTINGS.load(Relaxed) => {
                         beside_pointer();
-                        open(shell);
+                        open(shell, false);
                         (shell.tell)(Event::Settings);
                     }
-                    WM_LBUTTONUP | WM_RBUTTONUP => clicked(shell),
+                    WM_LBUTTONUP => clicked(shell, false),
+                    WM_RBUTTONUP => clicked(shell, true),
+                    // Whoever points at the icon is about to press it.
+                    WM_MOUSEMOVE => crate::run::soon(),
                     _ => {}
                 }
             }
@@ -1197,7 +1216,7 @@ mod windows {
                 }
             }
             OPEN => {
-                open(shell);
+                open(shell, false);
                 look_for_icon(hwnd);
             }
             WM_HOTKEY => {
@@ -1210,7 +1229,7 @@ mod windows {
                     // It's there already, waiting with a code for example.
                     shell.window.front();
                 } else {
-                    open(shell);
+                    open(shell, false);
                     look_for_icon(hwnd);
                 }
             }
@@ -1544,7 +1563,17 @@ mod windows {
         use super::*;
 
         /// One test at a time: there's one window in front, and one popup being watched.
-        static TURN: Mutex<()> = Mutex::new(());
+        use crate::taskbar::SHOWING as TURN;
+
+        /// Draws only once, the moment it's shown, and then has nothing more to draw.
+        static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+        unsafe extern "system" fn app(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if message == WM_SHOWWINDOW && w != 0 && ONCE.swap(false, Relaxed) {
+                Window(hwnd as isize).place(Some((304, 386)));
+            }
+            unsafe { DefWindowProcW(hwnd, message, w, l) }
+        }
 
         /// Windows that belong to another thread, as the popup does. They wait off to the side, and aren't shown yet. None if there's no
         /// screen here.
@@ -1553,7 +1582,7 @@ mod windows {
             let (send, receive) = std::sync::mpsc::channel();
             std::thread::spawn(move || unsafe {
                 let mut kind: WNDCLASSW = std::mem::zeroed();
-                kind.lpfnWndProc = Some(DefWindowProcW);
+                kind.lpfnWndProc = Some(app);
                 kind.lpszClassName = class.as_ptr();
                 RegisterClassW(&kind);
                 for _ in 0..many {
@@ -1635,7 +1664,6 @@ mod windows {
 
         #[test]
         fn a_minimised_window_is_there_again_when_the_app_hears_it_should_close() {
-            let _alone = crate::taskbar::SHOWING.lock();
             static MINIMISED: AtomicIsize = AtomicIsize::new(-1);
             unsafe extern "system" fn app(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if message == WM_CLOSE {
@@ -1688,6 +1716,17 @@ mod windows {
             unsafe { SetWindowPos(popup.hwnd(), ptr::null_mut(), 0, 0, 304, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
             assert!(soon(|| popup.is_sized()), "now it can be seen");
             assert_eq!(high(), 386, "all of it");
+        }
+
+        #[test]
+        fn a_popup_that_draws_right_away_is_heard() {
+            let _turn = TURN.lock();
+            let Some(popup) = made_elsewhere("a quick popup", 1).pop() else { return };
+            ONCE.store(true, Relaxed);
+            popup.show();
+            let coming = COMING.lock().unwrap().take();
+            popup.hide();
+            assert!(coming.is_some_and(|coming| coming.sized.is_some_and(|(_, size)| size == (304, 386))), "it only says its size once");
         }
 
         /// `cargo test --locked reads_along -- --ignored`
@@ -1761,7 +1800,7 @@ mod windows {
                 window.front();
             }
             assert!(soon(|| unsafe { GetForegroundWindow() } == popup.hwnd()));
-            clicked(&Shell { window: popup, tell: Box::new(|_| {}), taskbar_created: 0 });
+            clicked(&Shell { window: popup, tell: Box::new(|_| {}), taskbar_created: 0 }, false);
             assert!(soon(|| !popup.visible()));
             assert!(soon(|| unsafe { GetForegroundWindow() } == before.hwnd()), "it stayed with a window that's gone");
         }
@@ -1818,6 +1857,8 @@ mod elsewhere {
     #[allow(dead_code)]
     pub enum Event {
         Opened,
+        /// The same, but with the other button, which shows what else there is to do.
+        Menu,
         Settings,
         Closed,
         Beside,
@@ -1874,6 +1915,7 @@ mod elsewhere {
     pub fn has_focus() {}
     pub fn set_anchor(_: Option<(i32, i32)>) {}
     pub fn right_click_settings(_: bool) {}
+    pub fn left_menu() {}
     pub fn quit_running() -> bool {
         false
     }

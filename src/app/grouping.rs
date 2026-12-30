@@ -280,6 +280,7 @@ impl App {
         if let Some((end, _)) = group.name.char_indices().nth(LONGEST_NAME) {
             group.name.truncate(end);
         }
+        look::cursor_inside(ui.ctx(), name.id, &group.name);
         if std::mem::take(&mut self.fresh) && new {
             name.request_focus();
         }
@@ -358,6 +359,13 @@ impl App {
             return false;
         }
         self.contents.groups[at] == group || self.change_groups(|groups| groups[at] = group)
+    }
+
+    /// Saves what's in a group that can't be called what it is now. The popup may change it before that's put right.
+    pub fn keep_members(&mut self, at: usize, group: &Group) {
+        if self.contents.groups.get(at).is_some_and(|g| g.members != group.members) {
+            self.change_groups(|groups| groups[at].members.clone_from(&group.members));
+        }
     }
 
     pub fn change_groups(&mut self, change: impl FnOnce(&mut Vec<Group>)) -> bool {

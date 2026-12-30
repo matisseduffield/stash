@@ -3,7 +3,7 @@ members = [".", "renew"]
 
 [package]
 name = "stash"
-version = "1.5.1"
+version = "1.5.2"
 edition = "2024"
 rust-version = "1.95"
 description = "A small popup for your passwords and two-factor codes"
@@ -12,7 +12,7 @@ repository = "https://github.com/matisseduffield/stash"
 
 [dependencies]
 renew = { path = "renew" }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "x11"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 chacha20 = { version = "0.10", features = ["cipher", "xchacha"] }
@@ -39,6 +39,8 @@ arboard = "3.7"
 rfd = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 windows-sys = { version = "0.61", features = [
   "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_ErrorReporting", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel",
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Registry",
@@ -56,6 +58,44 @@ winresource = "0.1"
 
 [profile.release.package."*"]
 opt-level = 3
+
+# These run once in a while or do next to nothing, so for them small goes before fast. Whatever locks, draws or reads letters stays fast.
+[profile.release.package.zune-jpeg]
+opt-level = "s"
+[profile.release.package.keepass]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.winit]
+opt-level = "s"
+[profile.release.package.accesskit]
+opt-level = "s"
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+[profile.release.package.accesskit_windows]
+opt-level = "s"
+[profile.release.package.accesskit_winit]
+opt-level = "s"
+[profile.release.package.windows]
+opt-level = "s"
+[profile.release.package.eframe]
+opt-level = "s"
+[profile.release.package.egui-winit]
+opt-level = "s"
+[profile.release.package.fontique]
+opt-level = "s"
+[profile.release.package.rfd]
+opt-level = "s"
+[profile.release.package.arboard]
+opt-level = "s"
+[profile.release.package.chrono]
+opt-level = "s"
+[profile.release.package.uuid]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
 
 [profile.release]
 opt-level = "s"

@@ -151,6 +151,7 @@ impl App {
             let id = Id::unique(("own logo", label));
             let hint = RichText::new(hint).font(medium(13.0)).color(look().quiet);
             let typed = ui.put(field.shrink2(vec2(11.0, 0.0)), egui::TextEdit::singleline(text).id(id).char_limit(400).frame(egui::Frame::NONE).font(medium(13.5)).hint_text(hint).align(Align2::LEFT_CENTER));
+            look::cursor_inside(ui.ctx(), id, text);
             typed.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
             if label == "Name" && std::mem::take(&mut change.fresh) {
                 typed.request_focus();

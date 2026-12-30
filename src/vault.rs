@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -435,18 +435,37 @@ pub fn read(path: &Path) -> Result<Vec<u8>, OpenError> {
 /// The fewest copies that are kept in a folder of someone's own.
 pub const SECOND_KEPT: usize = 5;
 
+/// Which stores the file and its copies in here are from: this one, with every master password it has had.
+pub fn stores(folder: &Path) -> BTreeSet<Vec<u8>> {
+    let copies = spares(folder).into_iter().map(|spare| spare.path);
+    copies.chain([file(folder)]).filter_map(|path| start(&path)).collect()
+}
+
+/// Which store a file is from, without reading all of it.
+fn start(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path).ok()?.take(8 + SALT as u64).read_to_end(&mut bytes).ok()?;
+    Some(salt(&bytes)?.to_vec())
+}
+
 /// Writes a copy named after its day to a folder of someone's own, and leaves only the newest of those there. Nothing else in
-/// it is touched, nor are copies from days still to come: the clock was wrong then, and they'd push out today's.
-pub fn keep_in(folder: &Path, day: &str, bytes: &[u8], kept: usize) -> Result<(), String> {
+/// it is touched, nor are copies from days still to come: the clock was wrong then, and they'd push out today's. Another PC may
+/// keep its copies there too, and those stay. `stores` says which ones are from here.
+pub fn keep_in(folder: &Path, day: &str, bytes: &[u8], kept: usize, stores: &BTreeSet<Vec<u8>>) -> Result<(), String> {
     if !folder.is_dir() {
         return Err("The folder isn't there.".into());
     }
-    let name = format!("Stash copy {day}.vault");
-    write(&folder.join(&name), bytes)?;
-    let ours = |name: &str| name.strip_prefix("Stash copy ").and_then(|rest| rest.strip_suffix(".vault")).is_some_and(|day| day.len() == 10 && day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
-    let mut all: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(file_name(p)) && file_name(p) <= name.as_str()).collect();
+    let theirs = |path: &Path| start(path).is_some_and(|it| Some(&it[..]) != salt(bytes) && !stores.contains(&it));
+    let named = |n: usize| folder.join(if n == 1 { format!("Stash copy {day}.vault") } else { format!("Stash copy {day} ({n}).vault") });
+    write(&(1..).map(named).find(|path| !theirs(path)).ok_or("There's no room in that folder.")?, bytes)?;
+    let when = |path: &Path| {
+        let day = file_name(path).strip_prefix("Stash copy ")?.strip_suffix(".vault")?;
+        let day = day.split_once(" (").and_then(|(day, n)| n.strip_suffix(')')?.parse::<usize>().ok().map(|_| day)).unwrap_or(day);
+        (day.len() == 10 && day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })).then(|| day.to_owned())
+    };
+    let mut all: Vec<(String, PathBuf)> = fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| Some((when(&e.path())?, e.path()))).filter(|(then, path)| then.as_str() <= day && !theirs(path)).collect();
     all.sort();
-    for old in all.iter().rev().skip(kept.max(SECOND_KEPT)) {
+    for (_, old) in all.iter().rev().skip(kept.max(SECOND_KEPT)) {
         let _ = fs::remove_file(old);
     }
     Ok(())

@@ -296,7 +296,7 @@ fn one_password_item(bag: &mut Bag, item: &Value, folder: &str) {
                 let plain = match kind.as_str() {
                     "email" if value.is_object() => Zeroizing::new(text(&value["email_address"]).to_owned()),
                     "sshKey" => Zeroizing::new(text(&value["privateKey"]).to_owned()),
-                    "date" => Zeroizing::new(day(number(value))),
+                    "date" => Zeroizing::new(day(value.as_i64().unwrap_or(0))),
                     _ => plain,
                 };
                 let name =
@@ -315,19 +315,19 @@ fn one_password_item(bag: &mut Bag, item: &Value, folder: &str) {
     }
 }
 
-/// Unix seconds as "2024-01-31".
-fn day(seconds: u64) -> String {
+/// Unix seconds as "2024-01-31". Before 1970 they're less than nothing.
+fn day(seconds: i64) -> String {
     if seconds == 0 {
         return String::new();
     }
     // Counting from March 0000, so that leap days come last in their year.
-    let days = seconds / 86_400 + 719_468;
-    let (era, day_of_era) = (days / 146_097, days % 146_097);
+    let days = seconds.div_euclid(86_400) + 719_468;
+    let (era, day_of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
     let year = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let rest = day_of_era - (365 * year + year / 4 - year / 100);
     let month = (5 * rest + 2) / 153;
     let (day, month) = (rest - (153 * month + 2) / 5 + 1, if month < 10 { month + 3 } else { month - 9 });
-    format!("{:04}-{month:02}-{day:02}", era * 400 + year + u64::from(month <= 2))
+    format!("{:04}-{month:02}-{day:02}", era * 400 + year + i64::from(month <= 2))
 }
 
 // ---------------------------------------------------------------- Proton Pass

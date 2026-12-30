@@ -54,6 +54,8 @@ const BIGGEST_TEXT: usize = 64 << 20;
 
 /// Nobody has this many logins, and each takes a few hundred bytes however little is in it.
 const MOST_LOGINS: usize = 300_000;
+/// Nor this many codes, and each is compared with all the others.
+const MOST_CODES: usize = 20_000;
 /// The end of the year 9999. Nothing real was changed after that, and working out the day would take for ever.
 const LAST_DAY: u64 = 253_402_300_799;
 /// Longer than any folder's whole path. Every login in it gets a copy.
@@ -71,6 +73,11 @@ fn unreadable<T>(why: &str) -> Result<T, Trouble> {
 }
 
 pub fn read(file_name: &str, bytes: &[u8], password: Option<&str>, key_file: Option<&[u8]>) -> Result<Found, Trouble> {
+    let found = read_any(file_name, bytes, password, key_file)?;
+    if found.codes.len() > MOST_CODES { unreadable(TOO_BIG) } else { Ok(found) }
+}
+
+fn read_any(file_name: &str, bytes: &[u8], password: Option<&str>, key_file: Option<&[u8]>) -> Result<Found, Trouble> {
     if bytes.is_empty() {
         return unreadable("That file is empty.");
     }

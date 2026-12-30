@@ -2,6 +2,7 @@
 
 use stash::{logins::*, vault::*};
 use std::{
+    collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -174,16 +175,37 @@ fn a_wrong_clock_doesnt_stop_the_other_copies() {
     let folder = folder("elsewhere");
     let there = |day: &str| folder.join(format!("Stash copy {day}.vault")).exists();
     for day in 1..=9 {
-        keep_in(&folder, &format!("2035-01-0{day}"), b"early", 5).unwrap();
+        keep_in(&folder, &format!("2035-01-0{day}"), b"early", 5, &BTreeSet::new()).unwrap();
     }
     for day in 1..=9 {
-        keep_in(&folder, &format!("2026-12-0{day}"), b"right", 5).unwrap();
+        keep_in(&folder, &format!("2026-12-0{day}"), b"right", 5, &BTreeSet::new()).unwrap();
         assert!(there(&format!("2026-12-0{day}")), "gone as soon as it was made");
     }
     assert_eq!((1..=9).filter(|day| there(&format!("2026-12-0{day}"))).count(), 5);
     // Back to when the battery ran out.
-    keep_in(&folder, "1970-01-01", b"late", 5).unwrap();
+    keep_in(&folder, "1970-01-01", b"late", 5, &BTreeSet::new()).unwrap();
     assert!(there("1970-01-01") && there("2026-12-09"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// Two PCs with the same folder for their copies, or one that was started afresh: the other's are all there may be of it.
+#[test]
+fn copies_of_another_store_in_the_same_folder_stay() {
+    let folder = folder("shared-elsewhere");
+    let sealed = |password: &str| seal(&Contents::default(), Some(&some(3)), &Lock::new(password).unwrap()).unwrap().bytes;
+    let (theirs, ours) = (sealed("theirs"), sealed("ours"));
+    let still = || fs::read_dir(&folder).unwrap().flatten().any(|f| fs::read(f.path()).unwrap() == theirs);
+    keep_in(&folder, "2026-12-01", &theirs, 5, &BTreeSet::new()).unwrap();
+    keep_in(&folder, "2026-12-01", &ours, 5, &BTreeSet::new()).unwrap();
+    let same_day = still();
+    fs::write(folder.join("Stash copy 2026-12-01.vault"), &theirs).unwrap();
+    (2..=9).for_each(|day| keep_in(&folder, &format!("2026-12-0{day}"), &ours, 5, &BTreeSet::new()).unwrap());
+    assert_eq!((same_day, still()), (true, true), "on the same day, and after more than a week");
+    // Only the five newest of its own are kept, and one from before the master password was changed is its own too.
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 6);
+    let known = BTreeSet::from([theirs[8..24].to_vec()]);
+    keep_in(&folder, "2026-12-10", &ours, 5, &known).unwrap();
+    assert!(!still() && fs::read_dir(&folder).unwrap().count() == 5);
     fs::remove_dir_all(folder).unwrap();
 }
 

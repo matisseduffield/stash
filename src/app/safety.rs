@@ -628,6 +628,11 @@ fn random_use() {
         diary.0.push(format!("{at} begins, locked: {}, passwords open: {}", run.app.lock.is_none(), run.app.passwords.is_some()));
         let what = run.step();
         diary.0.push(format!("{at} {what}"));
+        // The lists that are kept from one frame to the next are the ones that would be made now.
+        let lists = |app: &App| [app.hits(false), app.hits(true), app.listed(false), app.listed(true)];
+        let kept = lists(&run.app);
+        run.app.looked.take();
+        assert!(kept == lists(&run.app), "an old list is still there");
         CLOCK.set(CLOCK.get() + 1);
         run.check();
     }

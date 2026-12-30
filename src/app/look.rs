@@ -12,6 +12,23 @@ pub const FAINT: Color32 = Color32::from_rgb(0x7F, 0x85, 0x8A);
 /// Where the values of a card start, after what they're called.
 pub const VALUE: f32 = 106.0;
 
+/// Hebrew and Arabic are laid out with more letters than there are, so at the end of a line the cursor could be after some
+/// that don't exist. Backspace did nothing there, and Ctrl+Delete ended the program.
+pub fn cursor_inside(ctx: &egui::Context, id: Id, text: &str) {
+    let last = egui::text::CCursor::new(text.chars().count());
+    if let Some(mut state) = egui::TextEdit::load_state(ctx, id)
+        && let Some(mut range) = state.cursor.char_range().filter(|r| r.primary.index.max(r.secondary.index) > last.index)
+    {
+        for end in [&mut range.primary, &mut range.secondary] {
+            if end.index > last.index {
+                *end = last;
+            }
+        }
+        state.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ctx, id, state);
+    }
+}
+
 /// Small line drawings besides the ones in settings.rs, on the same 24 by 24 grid.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sign {

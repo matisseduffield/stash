@@ -519,7 +519,9 @@ impl App {
         if !own.is_empty() {
             return own.to_owned();
         }
-        let named = row.ids.iter().find_map(|id| self.contents.accounts.iter().find(|a| a.id() == *id)).map(|a| self.shortened(&a.name).to_owned());
+        // Found by its place: what a code is known by is worked out from its key, which is too much to do for every one of them.
+        let code = row.code.or_else(|| self.rows.iter().find(|other| other.ids == row.ids)?.code);
+        let named = code.and_then(|at| self.account(at)).map(|a| self.shortened(&a.name).to_owned());
         let site = || self.logins().iter().find(|l| row.ids.contains(&l.id)).filter(|_| self.has_twin(row)).map(|l| stash::site::short(&l.url));
         named.filter(|name| !name.is_empty()).or_else(site).unwrap_or_default()
     }
@@ -593,6 +595,7 @@ impl App {
             ui.painter().text(pos2(from + 4.0, middle), Align2::LEFT_CENTER, hint.0, medium(13.5), hint.1);
         }
         ui.put(spot, egui::TextEdit::singleline(&mut self.query).id(search).font(medium(14.0)).frame(egui::Frame::NONE).desired_width(spot.width()).align(Align2::LEFT_CENTER));
+        look::cursor_inside(ui.ctx(), search, &self.query);
 
         let codes = seen == Tab::Codes;
         let plus = Rect::from_min_max(pos2(end + 3.0, bar.min.y + 3.0), bar.max - vec2(3.0, 3.0));
@@ -852,7 +855,10 @@ fn glass(painter: &Painter, bar: Rect, blurs: &[Blur]) {
             let at = pos2(*x, bar.center().y + high * (2.0 * down - 1.0) * 0.98);
             let mut ink = look().panel;
             for blur in &close {
-                ink = ink.lerp_to_gamma(blur.colour, blur.at(at));
+                let much = blur.at(at);
+                if much > 0.0 {
+                    ink = ink.lerp_to_gamma(blur.colour, much);
+                }
             }
             let light = 0.125 - 0.055 * (at.y - bar.min.y) / bar.height();
             mesh.colored_vertex(at, ink.lerp_to_gamma(Color32::from_rgb(0x1C, 0x1F, 0x21), 0.40).lerp_to_gamma(Color32::WHITE, light));
