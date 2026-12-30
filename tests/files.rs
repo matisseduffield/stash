@@ -209,6 +209,20 @@ fn copies_of_another_store_in_the_same_folder_stay() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+/// A sync program has one, or hasn't fetched it yet: nobody can say whose it is, so it stays.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_cant_be_read_stays() {
+    let folder = folder("unread-elsewhere");
+    let names = ["Stash copy 2026-12-01.vault", "Stash copy 2026-11-01.vault"].map(|name| folder.join(name));
+    // These lead to themselves, so opening them never works.
+    names.iter().for_each(|name| std::os::unix::fs::symlink(name, name).unwrap());
+    (1..=9).for_each(|day| keep_in(&folder, &format!("2026-12-0{day}"), b"ours", 5, &BTreeSet::new()).unwrap());
+    assert!(names.iter().all(|name| fs::read_link(name).is_ok()));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 7);
+    fs::remove_dir_all(folder).unwrap();
+}
+
 /// Someone else's file is there and can't be replaced, however often that's tried.
 #[test]
 fn trying_again_doesnt_push_out_other_copies() {

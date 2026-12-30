@@ -438,14 +438,14 @@ pub const SECOND_KEPT: usize = 5;
 /// Which stores the file and its copies in here are from: this one, with every master password it has had.
 pub fn stores(folder: &Path) -> BTreeSet<Vec<u8>> {
     let copies = spares(folder).into_iter().map(|spare| spare.path);
-    copies.chain([file(folder)]).filter_map(|path| start(&path)).collect()
+    copies.chain([file(folder)]).filter_map(|path| start(&path).ok()?).collect()
 }
 
-/// Which store a file is from, without reading all of it.
-fn start(path: &Path) -> Option<Vec<u8>> {
+/// Which store a file is from, without reading all of it. `None` if it isn't one of these.
+fn start(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    fs::File::open(path).ok()?.take(8 + SALT as u64).read_to_end(&mut bytes).ok()?;
-    Some(salt(&bytes)?.to_vec())
+    fs::File::open(path)?.take(8 + SALT as u64).read_to_end(&mut bytes)?;
+    Ok(salt(&bytes).map(<[u8]>::to_vec))
 }
 
 /// Writes a copy named after its day to a folder of someone's own, and leaves only the newest of those there. Nothing else in
@@ -455,9 +455,13 @@ pub fn keep_in(folder: &Path, day: &str, bytes: &[u8], kept: usize, stores: &BTr
     if !folder.is_dir() {
         return Err("The folder isn't there.".into());
     }
-    let theirs = |path: &Path| start(path).is_some_and(|it| Some(&it[..]) != salt(bytes) && !stores.contains(&it));
+    // One that can't be read, as a sync program has it or hasn't fetched it yet, may well be another PC's.
+    let theirs = |path: &Path| match start(path) {
+        Ok(it) => it.is_some_and(|it| Some(&it[..]) != salt(bytes) && !stores.contains(&it)),
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+    };
     let named = |n: usize| folder.join(if n == 1 { format!("Stash copy {day}.vault") } else { format!("Stash copy {day} ({n}).vault") });
-    write(&(1..).map(named).find(|path| !theirs(path)).ok_or("There's no room in that folder.")?, bytes)?;
+    write(&(1..100).map(named).find(|path| !theirs(path)).ok_or("There's no room in that folder.")?, bytes)?;
     let when = |path: &Path| {
         let day = file_name(path).strip_prefix("Stash copy ")?.strip_suffix(".vault")?;
         let day = day.split_once(" (").and_then(|(day, n)| n.strip_suffix(')')?.parse::<usize>().ok().map(|_| day)).unwrap_or(day);

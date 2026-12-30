@@ -158,7 +158,7 @@ mod windows {
         },
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     };
-    use zeroize::Zeroizing;
+    use zeroize::{Zeroize, Zeroizing};
 
     pub const CAN_SCAN: bool = true;
     pub const CAN_REMEMBER: bool = true;
@@ -332,6 +332,12 @@ mod windows {
                 GlobalUnlock(memory);
                 let taken = format != 0 && !SetClipboardData(format, memory).is_null();
                 if !taken {
+                    // It may hold a password.
+                    let spot = GlobalLock(memory);
+                    if !spot.is_null() {
+                        std::slice::from_raw_parts_mut(spot.cast::<u8>(), data.len()).zeroize();
+                        GlobalUnlock(memory);
+                    }
                     GlobalFree(memory);
                 }
                 taken
@@ -399,8 +405,24 @@ mod windows {
 
     /// Clears the clipboard if the last secret is still on it. False if another program kept it busy.
     pub fn forget_copied() -> bool {
+        // Whoever has the clipboard may hand its text over only when asked. Windows tells this thread of sleep while it waits for that.
+        if CLEARING.replace(true) {
+            return false;
+        }
+        let gone = clear_copied();
+        CLEARING.set(false);
+        gone
+    }
+
+    thread_local! {
+        static CLEARING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn clear_copied() -> bool {
         let mut copied = COPIED.lock().unwrap();
-        let Some((text, _)) = &*copied else { return true };
+        let Some((text, due)) = &mut *copied else { return true };
+        // Whatever the time was, it's over: if it can't go right now, the timer goes on trying.
+        *due = 0;
         let Some(clip) = OpenClip::new() else { return false };
         if clip.holds(text) && unsafe { EmptyClipboard() } == 0 {
             return false;
@@ -549,7 +571,9 @@ mod windows {
 
         /// Keeps it out of screenshots, recordings and screen sharing. False if Windows wouldn't.
         pub fn hide_from_capture(self, on: bool) -> bool {
-            unsafe { SetWindowDisplayAffinity(self.hwnd(), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) != 0 }
+            // Before the Windows of 2020 it can only be made black there.
+            let ways = if on { &[WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR][..] } else { &[WDA_NONE] };
+            ways.iter().any(|way| unsafe { SetWindowDisplayAffinity(self.hwnd(), *way) != 0 })
         }
 
         /// Puts a file window in front of this one, which waits for the answer.
@@ -782,6 +806,8 @@ mod windows {
         shell.window.close_dialog();
         forget_copied();
         shell.window.hide();
+        // Once more now that it's out of sight, for `say_free`.
+        (shell.tell)(Event::Tick);
     }
 
     /// False if the app is already running, in which case its popup has been opened, unless this was a quiet start.
@@ -1162,6 +1188,21 @@ mod windows {
         NEXT_TICK.store(unsafe { GetTickCount64() } + time.as_millis() as u64, Relaxed);
     }
 
+    /// Says on the icon's window whether a new version may take over right now. False if it couldn't be said yet.
+    pub fn say_free(free: bool) -> bool {
+        let (tray, name) = (tray_window(), wide("Free"));
+        if tray.is_null() {
+            return false;
+        }
+        unsafe {
+            if free {
+                return SetPropW(tray, name.as_ptr(), 1 as _) != 0;
+            }
+            RemovePropW(tray, name.as_ptr());
+        }
+        true
+    }
+
     /// Plays a whole WAV file while everything else goes on. Another one cuts it short. It's asked for on a thread of its own, as Windows
     /// can take its time with the first one.
     pub fn play(file: &'static [u8]) {
@@ -1253,6 +1294,7 @@ mod windows {
                 let due = COPIED.lock().unwrap().as_ref().is_none_or(|(_, at)| *at <= unsafe { GetTickCount64() });
                 if due && forget_copied() {
                     unsafe { KillTimer(hwnd, WIPE) };
+                    (shell.tell)(Event::Tick);
                 }
             }
             WM_TIMER if (EARLY..EARLY + CHECKS.len()).contains(&w) => {
@@ -1729,6 +1771,37 @@ mod windows {
             assert!(coming.is_some_and(|coming| coming.sized.is_some_and(|(_, size)| size == (304, 386))), "it only says its size once");
         }
 
+        /// It has the real clipboard open for a moment, but leaves what's on it alone.
+        #[test]
+        fn a_password_goes_as_soon_as_it_can_once_windows_is_locked() {
+            let _turn = TURN.lock();
+            let (send, held) = std::sync::mpsc::channel();
+            let (let_go, wait) = std::sync::mpsc::channel::<()>();
+            let other = std::thread::spawn(move || unsafe {
+                send.send(OpenClipboard(ptr::null_mut()) != 0).unwrap();
+                let _ = wait.recv();
+                CloseClipboard();
+            });
+            assert!(held.recv().unwrap());
+            *COPIED.lock().unwrap() = Some((Zeroizing::new(wide("made up, and never copied")), unsafe { GetTickCount64() } + 60_000));
+            locked(&Shell { window: Window(0), tell: Box::new(|_| {}), taskbar_created: 0 });
+            let due = COPIED.lock().unwrap().as_ref().map(|(_, at)| *at);
+            drop(let_go);
+            other.join().unwrap();
+            assert!(due.is_some_and(|at| at <= unsafe { GetTickCount64() }), "it would stay for as long as if nothing had happened");
+            assert!(forget_copied() && COPIED.lock().unwrap().is_none());
+        }
+
+        #[test]
+        fn clearing_the_clipboard_never_waits_for_itself() {
+            let _turn = TURN.lock();
+            CLEARING.set(true);
+            let copied = COPIED.lock().unwrap();
+            assert!(!forget_copied());
+            drop(copied);
+            CLEARING.set(false);
+        }
+
         /// `cargo test --locked reads_along -- --ignored`
         #[test]
         #[ignore = "it uses the real clipboard"]
@@ -1926,6 +1999,9 @@ mod elsewhere {
         false
     }
     pub fn rest(_: Duration) {}
+    pub fn say_free(_: bool) -> bool {
+        true
+    }
     pub fn play(_: &'static [u8]) {}
     pub fn wants_calm() -> bool {
         false

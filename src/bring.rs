@@ -208,6 +208,13 @@ impl Entry {
         self.notes.push_str(value);
     }
 
+    /// A login comes with one folder. Any others it was in go in the notes.
+    fn places(&mut self, name: &str, all: impl Iterator<Item = String>) {
+        let mut all = all.filter(|place| !place.is_empty());
+        self.folder = all.next().unwrap_or_default();
+        self.note(name, &all.collect::<Vec<_>>().join(", "));
+    }
+
     /// The first address is the address. Any others go in the notes.
     fn web(&mut self, url: &str) {
         let url = url.trim();

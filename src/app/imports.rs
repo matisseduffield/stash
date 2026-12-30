@@ -34,6 +34,11 @@ impl Step {
         matches!(self, Step::Open(opening) if opening.work.is_none())
     }
 
+    /// It has been opened, and there's something in it to add.
+    pub fn offers(&self, here: &[Group]) -> bool {
+        matches!(self, Step::Review(review) if review.counts() != (0, 0, 0) || review.compared.is_some() && review.new_groups(here) > 0)
+    }
+
     pub fn unfinished(&self) -> bool {
         matches!(self, Step::Open(_) | Step::Review(_))
     }
@@ -254,6 +259,11 @@ impl Review {
     /// Is there anything in the file that isn't here once this is done?
     fn partly(&self) -> bool {
         !self.haul.found.left.is_empty() || (!self.replace && self.compared.as_ref().is_some_and(|all| !all.different.is_empty()))
+    }
+
+    /// Groups to add that aren't here yet.
+    fn new_groups(&self, here: &[Group]) -> usize {
+        self.group_names().iter().filter(|name| self.group && !groups::taken(here, name, None)).count()
     }
 
     fn group_names(&self) -> Vec<&str> {
@@ -672,7 +682,7 @@ impl App {
         }
         ui.add_space(14.0);
         // With nothing else to add, only groups that aren't here yet are worth a button.
-        let fresh = names.iter().filter(|name| group && !groups::taken(&self.contents.groups, name, None)).count();
+        let fresh = review.new_groups(&self.contents.groups);
         let label = match (passwords + codes, updated, fresh) {
             (0, 0, 0) => None,
             (0, 0, n) => Some(format!("Add {}", many(n, "group"))),
@@ -701,6 +711,9 @@ impl App {
         (review.replace, review.group) = (replace, group);
         if add && !self.moved {
             self.bring_in(review);
+        }
+        if !self.moved {
+            self.trouble(ui, ui.max_rect());
         }
     }
 

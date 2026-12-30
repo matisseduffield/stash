@@ -192,16 +192,16 @@ fn bitwarden(json: &Value) -> Found {
             _ => {}
         }
         let login = &item["login"];
-        let place = item["folderId"].as_str().or_else(|| list(&item["collectionIds"]).first()?.as_str()).unwrap_or_default();
+        let places = item["folderId"].as_str().into_iter().chain(list(&item["collectionIds"]).iter().map(text));
         let mut entry = Entry {
             title: text(&item["name"]).to_owned(),
             username: text(&login["username"]).to_owned(),
             password: Zeroizing::new(text(&login["password"]).to_owned()),
             notes: Zeroizing::new(text(&item["notes"]).to_owned()),
-            folder: folders.get(place).cloned().unwrap_or_default(),
             changed: when(text(&item["revisionDate"])),
             ..Entry::default()
         };
+        entry.places("Collections", places.filter_map(|id| folders.get(id).cloned()));
         entry.key(text(&login["totp"]));
         list(&login["uris"]).iter().for_each(|uri| entry.web(text(&uri["uri"])));
         for field in list(&item["fields"]) {

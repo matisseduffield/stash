@@ -630,3 +630,17 @@ fn both_halves_of_a_google_export() {
     let both = from(&(part(0) + &part(1))).unwrap();
     assert_eq!((both.codes.len(), both.left), (2, vec![]));
 }
+
+/// Only the first makes a group, but none of the others is forgotten, and none has a name made of several.
+#[test]
+fn in_several_places_at_once() {
+    let places = |text: &str| from(text).unwrap().logins.iter().map(|l| (l.folder.clone(), l.notes.to_string())).collect::<Vec<_>>();
+    let tags = |cell: &str| places(&format!("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nA,a.example.com,sam,pw,,false,false,{cell},\n")).remove(0);
+    for cell in ["\"Work,Home/Shared\"", "Work;Home/Shared", "\"{(\n    \"\"Work\"\",\n    \"\"Home/Shared\"\"\n)}\""] {
+        assert_eq!(tags(cell), ("Work".into(), "Tags: Home/Shared".into()), "{cell}");
+    }
+    let csv = "collections,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n";
+    assert_eq!(places(&format!("{csv}\"Sales, EU,Work\",login,A,,,0,a.example.com,sam,pw,\n")), [("Sales, EU".into(), "Collections: Work".into())]);
+    let json = r#"{"encrypted":false,"collections":[{"id":"1","name":"Sales, EU"},{"id":"2","name":"Work"}],"items":[{"type":1,"name":"A","collectionIds":["1","2"],"login":{"username":"sam","password":"pw"}}]}"#;
+    assert_eq!(places(json), [("Sales, EU".into(), "Collections: Work".into())]);
+}

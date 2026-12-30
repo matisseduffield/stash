@@ -178,6 +178,7 @@ fn people(logins: &[Login], except: Option<&str>) -> Vec<(String, usize)> {
 }
 
 pub const UNSAVED: &str = "Not saved yet. Do that again to leave without saving.";
+const UNADDED: &str = "Nothing is added yet. Do that again to leave without adding it.";
 const SAVE_FIRST: &str = "Save your changes first.";
 
 #[derive(Clone, Default, PartialEq)]
@@ -213,6 +214,10 @@ impl App {
         // A group that's changed is kept, whichever way its page is left.
         if self.keep_group() {
             return false;
+        }
+        if self.problem != UNADDED && matches!(&self.page, Page::Import(step) if step.offers(&self.contents.groups)) {
+            self.problem = UNADDED.into();
+            return true;
         }
         let stay = if let Page::Entry(draft) = &mut self.page { draft.holds_on() } else { self.problem != UNSAVED && self.changed(&self.page) };
         if stay {

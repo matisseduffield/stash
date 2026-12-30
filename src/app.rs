@@ -397,6 +397,8 @@ pub struct App {
     updates: renew::Updates,
     /// It has let go of everything for a new version that's starting.
     lent: bool,
+    /// What the icon's window says about that, see `tell_free`.
+    said_free: bool,
 
     /// The file couldn't be opened, and there are copies of it.
     spares: bool,
@@ -518,6 +520,14 @@ impl App {
         matches!(self.page, Page::List | Page::Locked | Page::News | Page::Settings | Page::Keys) && !typed && !kept && !busy && !platform::holds_secret()
     }
 
+    /// Kit may put a new version in place by itself, but only while nothing's open here. It only hears that, not whether it's locked.
+    fn tell_free(&mut self, seen: bool) {
+        let free = self.passwords.is_none() && !seen && self.is_free();
+        if free != self.said_free && platform::say_free(free) {
+            self.said_free = free;
+        }
+    }
+
     /// The new version starts locked, and so this one locks before it: nothing's open in two places, and nothing's saved over what the
     /// new one has. If it didn't start, this one goes on, still locked.
     fn lend(&mut self) {
@@ -550,6 +560,7 @@ impl App {
         let mut app = Self {
             updates: notice::asleep(NAME, VERSION, &folder),
             lent: false,
+            said_free: false,
             folder,
             settings,
             unread,
@@ -1607,7 +1618,8 @@ impl App {
             return;
         }
         let Some(file) = files.first() else { return };
-        if self.unsaved() {
+        // One in place of an import that's open is what's wanted then.
+        if !matches!(self.page, Page::Import(_)) && self.unsaved() {
             return;
         }
         // Before any of it is read, as a film would take up all the memory.
@@ -1634,6 +1646,7 @@ impl eframe::App for App {
         self.take_events();
         notice::tend(&self.updates, NAME, self.is_free());
         self.lend();
+        self.tell_free(self.window.visible());
     }
 
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
@@ -1964,6 +1977,7 @@ impl App {
         }
         heading(ui, "Choose a master password");
         quiet(ui, "It opens everything you save here. Nobody can reset it for you, so keep a note of it somewhere safe.");
+        self.begin_in(ui, "Password");
         let first = field(ui, "Password", &mut self.first, true);
         let second = field(ui, "Same again", &mut self.second, true);
         self.stay_unlocked(ui);
@@ -2010,6 +2024,7 @@ impl App {
     fn backup_page(&mut self, ui: &mut egui::Ui) {
         heading(ui, "Open your backup");
         quiet(ui, "Type the master password from when it was saved. It stays the same here.");
+        self.begin_in(ui, "Master password");
         let password = field(ui, "Master password", &mut self.first, true);
         self.stay_unlocked(ui);
         self.start_toggle(ui);
@@ -2099,6 +2114,7 @@ impl App {
     fn ask_password(&mut self, ui: &mut egui::Ui, hint: &str, label: &str) -> bool {
         if !self.in_settings {
             self.keep_typing(ui);
+            self.begin_in(ui, hint);
             let password = field(ui, hint, &mut self.first, true);
             return self.submit(ui, label, &[&password]);
         }
@@ -2354,6 +2370,13 @@ impl App {
         }
     }
 
+    /// Puts the cursor in a field before it looks at what's typed: the first letters can come along with the first picture.
+    fn begin_in(&mut self, ui: &egui::Ui, hint: &str) {
+        if std::mem::take(&mut self.fresh) {
+            ui.memory_mut(|m| m.request_focus(egui::Id::unique(("field", hint))));
+        }
+    }
+
     /// The problem line and button under some boxes. Also puts the cursor in the first box.
     fn submit(&mut self, ui: &mut egui::Ui, label: &str, boxes: &[&egui::Response]) -> bool {
         if std::mem::take(&mut self.fresh) {
@@ -2551,6 +2574,7 @@ fn indented(ui: &mut egui::Ui, text: RichText) {
 fn field(ui: &mut egui::Ui, hint: &str, text: &mut String, hidden: bool) -> egui::Response {
     let answer = ui.add(
         egui::TextEdit::singleline(text)
+            .id(egui::Id::unique(("field", hint)))
             .password(hidden)
             .hint_text(RichText::new(hint).color(look().quiet))
             .desired_width(f32::INFINITY)

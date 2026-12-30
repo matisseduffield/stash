@@ -3294,3 +3294,60 @@ fn the_first_letters_of_the_password_count() {
         assert!(s.app.passwords.is_some());
     }
 }
+
+#[test]
+fn a_new_version_only_takes_over_while_nothing_is_open() {
+    let mut s = mixed();
+    let free = |s: &mut Screen, seen: bool| {
+        s.app.tell_free(seen);
+        s.app.said_free
+    };
+    assert!(!free(&mut s, false), "the passwords are open");
+    s.app.lock_up(true);
+    s.app.go(Page::Locked);
+    assert!(free(&mut s, false) && !free(&mut s, true) && free(&mut s, false));
+    s.app.first.push('c');
+    assert!(!free(&mut s, false), "something's typed");
+}
+
+/// A look at another page would lose the import, so that takes a second click.
+#[test]
+fn leaving_an_import_that_isnt_added_yet_is_said_first() {
+    for name in ["General", "Close settings"] {
+        let mut s = Screen::with(github(), Vec::new(), Vec::new());
+        s.settings(Section::Import);
+        let path = s.app.folder.join("chrome.csv");
+        std::fs::write(&path, "name,url,username,password,note\nexample,https://example.com,sam,pw,\n").unwrap();
+        s.app.import_file(&s.ctx.clone(), path);
+        for _ in 0..200 {
+            s.wait(1);
+            if s.sees("Add 1 password") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        s.click(name);
+        assert!(s.sees("Add 1 password") && s.sees("Nothing is added yet."), "{name}: {:?}", s.texts);
+        s.click(name);
+        assert!(!s.sees("Add 1 password"));
+    }
+}
+
+#[test]
+fn the_first_letters_of_a_new_password_count_too() {
+    let setup = || {
+        let mut s = empty();
+        s.app.lock_up(true);
+        std::fs::remove_file(s.app.vault_path()).unwrap();
+        s.app.go(Page::Setup);
+        s
+    };
+    let mut backup = setup();
+    backup.app.backup = Some(Vec::new());
+    for mut s in [setup(), backup] {
+        s.tell.send(Event::Opened).unwrap();
+        s.frame(vec![E::Text("corr".into())]);
+        s.frame(vec![E::Text("ect".into())]);
+        assert_eq!(s.app.first.as_str(), "correct");
+    }
+}
