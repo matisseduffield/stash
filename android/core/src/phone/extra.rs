@@ -237,7 +237,8 @@ impl Phone {
 
     /// Takes a picture in as a logo of someone's own, for this login and everything else with its name.
     pub fn add_logo(&mut self, key: &str, picture: &[u8], now: u64) -> Answer {
-        let row = self.unique(key)?.clone();
+        // A code that was just added may belong to a login by now.
+        let row = self.open()?.rows.iter().find(|row| row.ids.iter().any(|id| id == key)).ok_or("That isn't here any more.")?.clone();
         let logo = own::Logo::make(picture, &row.name)?;
         let kept = format!("{}{}", own::KEPT, logo.id);
         self.edit(now, |contents, passwords| {
@@ -357,14 +358,20 @@ impl Phone {
                 Ok(json!({"own": icons::search_own(&search), "plain": plain.into_iter().map(|which| icons::plain(which, colour)).collect::<Vec<_>>(), "logos": logos}))
             }
             "label" => Ok(json!(icons::label(ask["icon"].as_u64().unwrap_or(0) as u16))),
-            // Without an icon it goes by the name again.
-            "dress" => {
-                let row = self.unique(&text("key"))?.clone();
-                let kept = ask["icon"].as_u64().map(|icon| icons::kept_as(icon as u16)).filter(|kept| !kept.is_empty());
-                self.edit(now, |contents, passwords| {
-                    dress(&row, kept, contents, passwords);
-                    Ok(Value::Null)
-                })
+            // What an icon is kept as. Its number can change, but this doesn't.
+            "kept" => Ok(json!(icons::kept_as(ask["icon"].as_u64().unwrap_or(0) as u16))),
+            // The icon a form would get: the one picked in it, or the one it had, or else what its name and its site say.
+            "look" => {
+                let open = self.open()?;
+                let had = || {
+                    let row = self.unique(&text("key")).ok()?;
+                    let login = row.login.and_then(|at| open.passwords.logins[at].icon.clone());
+                    login.or_else(|| row.code.and_then(|at| open.contents.accounts[at].icon.clone()))
+                };
+                let kept = ask["logo"].as_str().map(str::to_owned).or_else(had);
+                let (title, host) = (text("title"), rows::whole_host(&text("url")));
+                let name = if title.trim().is_empty() { &host } else { &title };
+                Ok(json!(kept.as_deref().and_then(icons::chosen).or_else(|| icons::find(name, &host))))
             }
             "drop logo" => {
                 let logo = icons::own(ask["icon"].as_u64().unwrap_or(0) as u16).ok_or("That isn't here any more.")?;

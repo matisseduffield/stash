@@ -17,15 +17,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Another logo for a login: one of the known ones, a plain drawing in a colour, or a picture of one's own. */
+/** Another logo for what's being changed: one of the known ones, a plain drawing in a colour, or a picture of one's own. Nothing is kept until that is saved. */
 final class LogosPage extends Page {
     private static final int PICTURE = 256;
     /** Stand for the places to press among the logos. */
     private static final int NAMED = -1, ADD = -2;
-    private final String key;
+    /** Gets what the one that was picked is kept as, or nothing to go by the name, and a picture if it's a new one. */
+    private final BiConsumer<String, byte[]> then;
     private final EditText search;
     private final ListView list;
     /** From top to bottom: a title, a line of logos, or the colours. */
@@ -47,9 +49,9 @@ final class LogosPage extends Page {
         }
     };
 
-    LogosPage(MainActivity app, String key) {
+    LogosPage(MainActivity app, BiConsumer<String, byte[]> then) {
         super(app);
-        this.key = key;
+        this.then = then;
         LinearLayout whole = whole();
         head(whole, "Logo");
         LinearLayout box = Look.row(app);
@@ -168,12 +170,12 @@ final class LogosPage extends Page {
             if (icon == NAMED || icon == ADD) {
                 tile.setImageDrawable(new Sign(icon == ADD ? Sign.PLUS : Sign.AGAIN, 24, icon == ADD ? 0xFF7FB0FF : 0xFFD5D8DA));
                 tile.setContentDescription(icon == ADD ? "A picture of mine" : "Pick it by the name");
-                Look.press(tile, 15, icon == ADD ? () -> app.choosePicture(this::picture) : () -> dress(null));
+                Look.press(tile, 15, icon == ADD ? () -> app.choosePicture(this::picture) : () -> picked("", null));
                 continue;
             }
             tile.setImageDrawable(Look.logo(icon, "", 34));
             tile.setContentDescription(Core.ask("label", "icon", icon));
-            Look.press(tile, 15, () -> dress(icon));
+            Look.press(tile, 15, () -> app.tried(() -> picked(Core.ask("kept", "icon", icon), null)));
             // Someone's own can go again.
             if (icon >= 40_000 && icon < 50_000) tile.setOnLongClickListener(v -> {
                 drop(icon);
@@ -183,12 +185,10 @@ final class LogosPage extends Page {
         return line;
     }
 
-    private void dress(Integer icon) {
-        app.tried(() -> {
-            if (icon == null) Core.ask("dress", "key", key); else Core.ask("dress", "key", key, "icon", icon);
-            app.close(this);
-            app.changed();
-        });
+    private void picked(String kept, byte[] picture) {
+        if (!app.pages.contains(this)) return;
+        app.close(this);
+        then.accept(kept, picture);
     }
 
     private void drop(int icon) {
@@ -208,23 +208,24 @@ final class LogosPage extends Page {
     private void picture(Uri from) {
         InStep.work.execute(() -> {
             String why = null;
+            byte[] made = null;
             try {
                 Bitmap read = small(from);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 read.compress(Bitmap.CompressFormat.PNG, 100, out);
-                Core.logo(key, out.toByteArray(), Core.now());
+                made = out.toByteArray();
+                // One that can't be a logo says so now.
+                Core.preview(made);
             } catch (IOException e) {
                 why = "That picture couldn't be opened.";
             } catch (IllegalStateException e) {
                 why = e.getMessage();
             }
             String say = why;
+            byte[] picture = made;
             later(() -> {
                 if (say != null) app.say(say);
-                else {
-                    app.close(this);
-                    app.changed();
-                }
+                else picked("", picture);
             });
         });
     }

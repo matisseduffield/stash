@@ -807,6 +807,9 @@ public class PretendPhone {
         unlock();
         press("Passwords tab");
         press("Corner Bakery");
+        assertFalse(sees("Logo"));
+        press("Change");
+        photo("40 change with logo");
         press("Logo");
         photo("41 logos");
         assertTrue(sees("discord") && sees("Drawings"));
@@ -814,26 +817,80 @@ public class PretendPhone {
         type("Search", "stea", false);
         photo("42 logos searched");
         press("steam");
-        assertEquals(2, app.pages.size());
-        assertFalse(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        assertEquals("it goes back to the form", 3, app.pages.size());
+        assertTrue("nothing is kept before it's saved", icon("Corner Bakery") == null);
+        press("Save");
+        assertNotNull(icon("Corner Bakery"));
+        press("Change");
         press("Logo");
         press("Pick it by the name");
-        assertTrue(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        press("Save");
+        assertNull(icon("Corner Bakery"));
         // A picture of one's own, which also gets listed first. The made-up Android reads no pictures, so it goes in where that ends.
+        press("Change");
+        press("Logo");
+        press("A picture of mine");
+        assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
+        back();
+        back();
+        EditPage edit = new EditPage(app, Core.ask("entry", "key", key("Corner Bakery")), "");
+        app.go(edit);
+        rest();
+        edit.picked("", orange());
+        photo("43 own logo in the form");
+        assertEquals(0, own());
+        // Leaving in the middle keeps the picture too.
+        edit.keep();
+        app.home();
+        rest();
+        assertTrue("the draft isn't there", app.pages.get(1) instanceof EditPage);
+        photo("43 own logo in a draft");
+        press("Save");
+        assertEquals(1, own());
+        assertNotNull(icon("Corner Bakery"));
+        press("Passwords tab");
+        press("Corner Bakery");
+        photo("44 entry with own logo");
+    }
+
+    @Test public void a_logo_for_a_code_and_for_a_new_password() throws Exception {
+        unlock();
+        String alone = Core.ask("save", "key", "", "title", "Corner Shop", "username", "alex", "password", "", "code", "NB2W45DFOIZA2345");
+        app.go(new EntryPage(app, alone));
+        rest();
+        press("Change");
+        photo("45 change a code");
+        press("Logo");
+        type("Search", "stea", false);
+        press("steam");
+        press("Save");
+        int steam = Core.<JSONObject>ask("entry", "key", alone).optInt("icon");
+        assertEquals("steam", Core.ask("label", "icon", steam));
+        app.go(new EditPage(app, null, ""));
+        rest();
+        photo("45 new password");
+        type("Name", "Made up place", false);
+        press("Logo");
+        type("Search", "stea", false);
+        press("steam");
+        photo("45 new password with logo");
+        press("Save");
+        assertEquals((Integer) steam, icon("Made up place"));
+    }
+
+    private static int own() { return Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length(); }
+
+    private static Integer icon(String name) {
+        JSONObject entry = Core.ask("entry", "key", key(name));
+        return entry.isNull("icon") ? null : entry.optInt("icon");
+    }
+
+    private static byte[] orange() throws Exception {
         ByteArrayOutputStream picture = new ByteArrayOutputStream();
         java.awt.image.BufferedImage drawn = new java.awt.image.BufferedImage(90, 60, java.awt.image.BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < 60; y++) for (int x = 0; x < 90; x++) drawn.setRGB(x, y, 0xFFE07A2F);
         javax.imageio.ImageIO.write(drawn, "png", picture);
-        press("Logo");
-        press("A picture of mine");
-        assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
-        Core.logo(key("Corner Bakery"), picture.toByteArray(), Core.now());
-        app.changed();
-        rest();
-        assertEquals(1, Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length());
-        photo("43 own logo");
-        back();
-        photo("44 entry with own logo");
+        return picture.toByteArray();
     }
 
     private static String key(String name) { return Core.rows(name, "").optJSONObject(0).optString("key"); }

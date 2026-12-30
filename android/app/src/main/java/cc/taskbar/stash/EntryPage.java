@@ -83,7 +83,6 @@ final class EntryPage extends Page {
         JSONArray groups = entry.optJSONArray("groups");
         int many = groups == null ? 0 : groups.length();
         option(more, Sign.GROUPS, "Groups", many == 0 ? "None" : many == 1 ? groups.optJSONObject(0).optString("name") : "" + many, go(), () -> app.go(new GroupsPage(app, key)));
-        option(more, Sign.PICTURE, "Logo", null, go(), () -> app.go(new LogosPage(app, key)));
         turn = -1;
         removeCallbacks(tick);
         if (entry.has("code")) tick();
