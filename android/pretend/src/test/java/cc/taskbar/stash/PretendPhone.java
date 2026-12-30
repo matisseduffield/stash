@@ -897,6 +897,20 @@ public class PretendPhone {
         photo("40 change with a known logo");
         press("Logo");
         photo("41 known logo");
+        assertTrue(lit("The one for this name"));
+        // The same one, picked by hand, is still the one that's on.
+        press("Search logos");
+        type("Search", "github", false);
+        assertTrue(lit("github"));
+        press("github");
+        back();
+        assertTrue(lit("The one for this name"));
+        press("Search logos");
+        type("Search", "stea", false);
+        press("steam");
+        assertTrue(lit("steam"));
+        back();
+        assertFalse(lit("The one for this name"));
         press("Done");
         String alone = Core.ask("save", "key", "", "title", "Corner Shop", "username", "alex", "password", "", "code", "NB2W45DFOIZA2345");
         app.go(new EntryPage(app, alone));
@@ -924,6 +938,8 @@ public class PretendPhone {
         press("Save");
         assertEquals((Integer) steam, icon("Made up place"));
     }
+
+    private boolean lit(String what) { return all().stream().anyMatch(view -> said(view).equals(what) && view.isSelected()); }
 
     private static int own() { return Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length(); }
 

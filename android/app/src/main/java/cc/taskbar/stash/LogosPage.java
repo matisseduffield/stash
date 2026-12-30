@@ -67,6 +67,7 @@ final class LogosPage extends Page {
         small = new ImageView(app);
         small.setScaleType(ImageView.ScaleType.CENTER);
         small.setAlpha(0f);
+        small.setVisibility(GONE);
         LinearLayout head = head(whole, "Logo", done);
         head.addView(small, 2, new LinearLayout.LayoutParams(Look.dp(36), Look.dp(36)));
         ((LinearLayout.LayoutParams) small.getLayoutParams()).rightMargin = Look.dp(10);
@@ -83,7 +84,9 @@ final class LogosPage extends Page {
         mine.setBackground(Look.round(Look.TILE, 13));
         Look.pad(mine, 14, 12, 16, 12);
         Look.margins(Look.add(mine, Look.sign(app, Sign.PICTURE, 19, Look.TEXT), 19, 19), 0, 0, 9, 0);
-        Look.add(mine, Look.text(app, "Use my own picture", 14.5f, true, Look.TEXT), 0, 0);
+        TextView use = Look.text(app, "Use my own picture", 14.5f, true, Look.TEXT);
+        small(use);
+        Look.add(mine, use, 0, 0);
         mine.setContentDescription("Use my own picture");
         Look.press(mine, 13, () -> app.choosePicture(this::picture));
         Look.margins(Look.add(first, mine, 0, 0), 0, 16, 0, 12);
@@ -145,14 +148,16 @@ final class LogosPage extends Page {
         again();
     }
 
+    /** Large letters stop growing where the words would no longer fit. */
+    private static void small(TextView words) { words.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.min(words.getTextSize(), Look.dp(16.5f))); }
+
     private View tab(int which) {
         FrameLayout out = new FrameLayout(app);
         View lit = new View(app);
         lit.setBackground(Look.round(0xFF33373A, 11));
         out.addView(lit, new FrameLayout.LayoutParams(-1, -1));
         TextView words = Look.text(app, TABS[which], 14.5f, true, Look.QUIET);
-        // With large letters they'd no longer fit beside each other.
-        words.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.min(words.getTextSize(), Look.dp(16.5f)));
+        small(words);
         words.setGravity(Gravity.CENTER);
         out.addView(words, new FrameLayout.LayoutParams(-1, -1));
         out.setContentDescription(TABS[which]);
@@ -208,7 +213,9 @@ final class LogosPage extends Page {
         boolean now = above < Look.dp(150);
         if (now == passed) return;
         passed = now;
-        small.animate().alpha(now ? 1 : 0).setDuration(Look.moves(app) ? 140 : 0);
+        // It only takes room beside the title while it's there.
+        if (now) small.setVisibility(VISIBLE);
+        small.animate().alpha(now ? 1 : 0).setDuration(Look.moves(app) ? Look.QUICK : 0).withEndAction(() -> { if (!passed) small.setVisibility(GONE); });
     }
 
     @Override void again() {
@@ -324,7 +331,10 @@ final class LogosPage extends Page {
             tile.setOnLongClickListener(null);
             tile.setLongClickable(false);
             GradientDrawable back = Look.round(Look.CARD, 15);
-            if (icon == NAMED ? form.named : !form.named && form.icon != null && form.icon == icon) back.setStroke(Look.dp(2), Look.BLUE);
+            // Picked by hand or not, it's the same logo.
+            boolean on = !form.fresh() && java.util.Objects.equals(form.icon, icon == NAMED ? form.goes() : (Integer) icon);
+            if (on) back.setStroke(Look.dp(2), Look.BLUE);
+            tile.setSelected(on);
             tile.setBackground(back);
             if (icon == NAMED) {
                 Integer goes = form.goes();

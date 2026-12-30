@@ -152,6 +152,9 @@ final class EditPage extends Page {
 
     String name() { return title.getText().toString().trim(); }
 
+    /** Whether it's a new picture of someone's own, which has no number yet. */
+    boolean fresh() { return mine != null; }
+
     /** The logo that goes with the name and the website, whatever was picked. */
     Integer goes() {
         JSONObject found = Core.ask("look", "key", "", "title", name(), "url", url.getText().toString(), "logo", "");
