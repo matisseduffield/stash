@@ -118,7 +118,7 @@ fn looked_up((size, dots): &([usize; 2], Vec<Color32>), u: f32, v: f32) -> [f32;
     std::array::from_fn(|i| four.iter().map(|(dot, part)| dot[i] * part).sum())
 }
 
-const WALL: Color32 = Color32::from_rgb(0x4A, 0x45, 0x66);
+pub const WALL: Color32 = Color32::from_rgb(0x4A, 0x45, 0x66);
 
 /// `STASH_PICTURES=<folder> cargo test pictures -- --ignored`
 #[test]

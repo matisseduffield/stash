@@ -112,6 +112,7 @@ impl App {
     pub fn open_settings(&mut self, section: Section) {
         self.section = section;
         self.in_settings = true;
+        self.sheet = None;
         self.query.clear();
         self.group = None;
         self.forget_row();

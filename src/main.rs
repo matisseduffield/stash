@@ -1,8 +1,13 @@
 #![windows_subsystem = "windows"]
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod fill;
 mod find;
 mod app;
 mod platform;
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
+mod boxes;
 #[cfg(windows)]
 mod d3d;
 #[cfg(windows)]
@@ -27,6 +32,10 @@ static MEMORY: wiping::Wiping = wiping::Wiping(std::alloc::System);
 
 fn main() -> Result<(), String> {
     platform::harden();
+    #[cfg(windows)]
+    if std::env::args().any(|arg| arg == boxes::FILL) {
+        std::process::exit(boxes::obey());
+    }
     if std::env::args().any(|arg| arg == "--quit") {
         std::process::exit(i32::from(!platform::quit_running()));
     }

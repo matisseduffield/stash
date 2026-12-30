@@ -9,6 +9,8 @@ One program, no installer, and online only to look for new versions if that's sw
 
 - **Copy:** click a login for its password, click the numbers for its code. Shift+Enter copies the code straight away,
   Ctrl+Enter the username. Right-click a login (or press →) for the rest: show the password, open the site, groups, edit.
+- **Filling in:** where you sign in, the same keys open a small sheet under the box, with that page's logins. Enter puts the username and
+  password in. The next page's code goes the same way.
 - **Groups:** type a group's whole name and only its logins show. Backspace leaves it. Groups are made in the settings.
 - **Settings** (the cog): add, change and remove passwords and codes, groups, import and backup, locking, how the popup looks and
   opens, your own keys to open it, and what new passwords are made of. Rarer ones are under "Advanced options" in each section.
@@ -43,6 +45,20 @@ and exports that anyone could read are offered for deletion afterwards.
 
 Anyone who can run programs as you while Stash is unlocked can read what's in it. That's true of every password manager. Nobody outside the project
 has checked the encryption yet; how the file is made is described at the top of `src/vault.rs`.
+
+## Filling in logins
+
+`src/fill.rs` has the rules, `src/boxes.rs` asks Windows (UI Automation, what screen readers use), `src/app/sheet.rs` is the sheet.
+
+- Nothing is typed. The text goes to one box, whatever has the focus by then, and right before that the box is looked at again: still on
+  the same page, and hiding what's in it if that's a password.
+- The address comes from the browser itself, not from the window's title, and only from a browser whose file is signed. Only the very address
+  a login was saved with fills in at once. A neighbour (`signin.` before it) asks the first time, any other address asks every time, one that looks
+  like a saved one gets a warning, and a page that isn't encrypted gets nothing. A page inside another page counts by its own address.
+- Any other program only gets what was picked for it before. Which that was, and the neighbours that were allowed, is in `filled.dat`, sealed
+  with a key of its own from the master password.
+- Another copy of the program (`--fill`) puts it in and ends, so that what Windows keeps of the text on its way is gone with it.
+- "Fill in logins" under General turns it off. Then nothing is ever looked at.
 
 ## Windows' own taskbar, and others
 

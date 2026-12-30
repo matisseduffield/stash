@@ -12,6 +12,7 @@ impl App {
         sound::settle(self.settings.sounds, self.settings.volume);
         popup::count_down(self.settings.count_down);
         platform::right_click_settings(self.settings.icon_settings);
+        platform::set_fills(self.settings.fills);
         self.ctx.set_zoom_factor(self.settings.size.times());
         // There is a setting for that, and only its sizes were tried.
         self.ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -68,6 +69,13 @@ impl App {
                     rule(ui);
                 }
                 app.shortcut_line(ui);
+                rule(ui);
+                let on = app.settings.fills;
+                if lined(ui, Some((Glyph::Person, GRASS)), "Fill in logins", "With the same keys, where you sign in", End::Switch(on)).clicked {
+                    app.settings.fills = !on;
+                    app.settle();
+                    app.save_settings();
+                }
                 rule(ui);
                 let on = !app.settings.still;
                 if setting(ui, Glyph::Spark, SUN, "Animations", End::Switch(on)).clicked {

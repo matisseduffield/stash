@@ -153,7 +153,7 @@ impl Blur {
 
 impl App {
     /// A small button in the top right corner, that's only a drawing.
-    fn corner_button(ui: &egui::Ui, middle: Pos2, name: &str, draw: impl FnOnce(&Painter, Rect, Color32, f32)) -> bool {
+    pub(super) fn corner_button(ui: &egui::Ui, middle: Pos2, name: &str, draw: impl FnOnce(&Painter, Rect, Color32, f32)) -> bool {
         let rect = Rect::from_center_size(middle, Vec2::splat(30.0));
         let answer = ui.interact(rect, Id::unique(("corner", middle.x > WIDTH - 40.0, name.len())), Sense::click());
         answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -361,7 +361,7 @@ impl App {
     }
 
     /// Tells egui, and so the window, how far down the popup goes.
-    fn took(&self, ui: &mut egui::Ui, sheet: Rect, bottom: f32) {
+    pub(super) fn took(&self, ui: &mut egui::Ui, sheet: Rect, bottom: f32) {
         ui.allocate_rect(Rect::from_min_max(sheet.min + Vec2::splat(MARGIN), pos2(sheet.max.x - MARGIN, bottom - MARGIN)), Sense::hover());
     }
 
@@ -511,7 +511,7 @@ impl App {
     }
 
     /// Who a code or a password is for: its username, or else what else is known to tell it by.
-    fn whose(&self, row: &Row) -> String {
+    pub(super) fn whose(&self, row: &Row) -> String {
         if self.settings.few_names && !self.has_twin(row) {
             return String::new();
         }
@@ -527,7 +527,7 @@ impl App {
     }
 
     /// Another one has the same name.
-    fn has_twin(&self, row: &Row) -> bool {
+    pub(super) fn has_twin(&self, row: &Row) -> bool {
         self.rows.iter().any(|other| other.name == row.name && other.key() != row.key())
     }
 
@@ -804,6 +804,16 @@ pub fn draw_code(painter: &Painter, row: &Row, pose: &Pose, picture: Option<&egu
         line(painter, pos2(start, middle - 11.5), room, &cut_middle(painter, room, whose, medium(11.5)), medium(11.5), look.quiet.lerp_to_gamma(look.text, 0.45));
         digits(painter, pos2(start, middle + 15.0), account, covered, 20.0);
     }
+}
+
+/// The card of a code without its numbers, up to `end`: its colour, its logo and whose it is.
+#[allow(clippy::too_many_arguments)]
+pub fn code_for(painter: &Painter, rect: Rect, lit: f32, picture: Option<&egui::TextureHandle>, colour: Color32, row: &Row, whose: &str, end: f32) {
+    coloured(painter, rect, colour, 0.34 + 0.08 * lit, PLAIN.lerp_to_gamma(RAISED, lit));
+    settings::logo(painter, Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), Vec2::splat(30.0)), picture, &row.name);
+    let start = rect.min.x + 55.0;
+    let whose = if whose.is_empty() { row.name.clone() } else { cut_middle(painter, end - start, whose, medium(12.0)) };
+    line(painter, pos2(start, rect.center().y - 21.0), end - start, &whose, medium(12.0), look().quiet.lerp_to_gamma(look().text, 0.45));
 }
 
 /// A card that goes from one colour at its left to a plain one, with everything in it as it is.

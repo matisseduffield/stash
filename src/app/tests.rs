@@ -198,6 +198,20 @@ impl Screen {
         self.wait(1);
     }
 
+    pub fn goes_down(&mut self, key: Key) {
+        self.frame(vec![pressed(key, true)]);
+        self.wait(1);
+    }
+
+    /// A key that stays down.
+    pub fn held(&mut self, key: Key, frames: usize) {
+        for _ in 0..frames {
+            self.frame(vec![pressed(key, true)]);
+        }
+        self.frame(vec![pressed(key, false)]);
+        self.wait(1);
+    }
+
     pub fn write(&mut self, text: &str) {
         for c in text.chars() {
             self.frame(vec![E::Text(c.into())]);
@@ -208,6 +222,14 @@ impl Screen {
     pub fn event(&mut self, event: Event) {
         self.tell.send(event).unwrap();
         self.wait(2);
+    }
+
+    /// One frame that brings all of this at once.
+    pub fn at_once(&mut self, event: Option<Event>, text: &str) {
+        if let Some(event) = event {
+            self.tell.send(event).unwrap();
+        }
+        self.frame(text.chars().map(|c| E::Text(c.into())).collect());
     }
 
     pub fn settings(&mut self, section: Section) {

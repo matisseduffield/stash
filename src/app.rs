@@ -24,6 +24,7 @@ mod prefs;
 mod preview;
 mod recover;
 mod settings;
+mod sheet;
 mod sound;
 mod tags;
 mod tiles;
@@ -38,6 +39,7 @@ mod safety;
 mod tests;
 
 use crate::{
+    fill::Said,
     platform::{self, Event, Shortcut, Window},
 };
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
@@ -147,6 +149,8 @@ struct Settings {
     /// The folder that goes to the phone, when there's one linked. And whether writing the file in it was begun but never finished.
     phone: Option<PathBuf>,
     phone_half: bool,
+    /// The shortcut looks for something to sign in to first.
+    fills: bool,
 }
 
 /// How large everything is drawn.
@@ -230,6 +234,7 @@ impl Default for Settings {
             second_kept: vault::SECOND_KEPT,
             phone: None,
             phone_half: false,
+            fills: true,
         }
     }
 }
@@ -470,6 +475,10 @@ pub struct App {
     aside: Option<mpsc::Receiver<Result<(), String>>>,
     second_problem: bool,
     phone: phone::Phone,
+    /// Something in front wants to be filled in.
+    sheet: Option<sheet::Sheet>,
+    /// What someone said yes to before. Only while the passwords are open.
+    said: Said,
     /// Where the chest was, and how big: it opens there.
     door_at: Option<(egui::Pos2, f32)>,
     /// What locking closed, to be said once this is opened again.
@@ -516,7 +525,7 @@ impl App {
     fn is_free(&self) -> bool {
         let typed = [&self.first, &self.second, &self.third].iter().any(|typed| !typed.is_empty()) || !self.query.is_empty();
         let kept = self.unfinished.is_some() || self.waiting_import.is_some() || self.backup.is_some() || self.note.as_ref().is_some_and(|note| note.undo.is_some());
-        let busy = self.asking.is_some() || self.scan.is_some() || self.aside.is_some() || self.picker.is_some() || self.coming.is_some() || self.listening || self.copied.is_some();
+        let busy = self.asking.is_some() || self.scan.is_some() || self.aside.is_some() || self.picker.is_some() || self.coming.is_some() || self.listening || self.copied.is_some() || self.sheet.is_some();
         matches!(self.page, Page::List | Page::Locked | Page::News | Page::Settings | Page::Keys) && !typed && !kept && !busy && !platform::holds_secret()
     }
 
@@ -610,6 +619,8 @@ impl App {
             aside: None,
             second_problem: false,
             phone: Default::default(),
+            sheet: None,
+            said: Said::new(),
             door_at: None,
             cut_short: None,
             backup: None,
@@ -740,6 +751,7 @@ impl App {
         self.why_locked.clear();
         self.logos_from_folder();
         self.open_book();
+        self.read_said();
         if self.lock.as_ref().is_some_and(|lock| vault::is_behind(&self.folder, &self.contents, lock)) {
             let renewed = self.renew_from_book();
             self.warn(if renewed {
@@ -789,6 +801,7 @@ impl App {
     fn forget_passwords(&mut self) {
         self.phone.forget();
         (self.passwords, self.unfinished, self.lost_group, self.code_next) = (None, None, None, None);
+        self.said.clear();
         if let Some(lock) = &mut self.lock {
             lock.forget_passwords_key();
         }
@@ -824,6 +837,7 @@ impl App {
         }
         let kept = self.keep_drafts();
         self.copied = None;
+        self.sheet = self.sheet.take().and_then(sheet::Sheet::locked);
         self.forget_passwords();
         self.query.clear();
         self.group = None;
@@ -1040,6 +1054,7 @@ impl App {
             self.problem.clear();
         }
         self.menu = false;
+        self.sheet = None;
         self.peek = false;
         self.query.clear();
         self.group = None;
@@ -1240,6 +1255,12 @@ impl App {
         }
         sound::play(Sound::Copy);
         self.copied = Some((row.key(), Instant::now()));
+        self.was_used(row, spent);
+        true
+    }
+
+    /// Notes that it was, and moves a counter on. It's saved either way.
+    fn was_used(&mut self, row: &Row, spent: Option<usize>) {
         for id in &row.ids {
             *self.contents.uses.entry(id.clone()).or_default() += 1;
         }
@@ -1254,7 +1275,6 @@ impl App {
         {
             self.complain(why);
         }
-        true
     }
 
     fn copy_password(&mut self, row: &Row) {
@@ -1406,6 +1426,7 @@ impl App {
                 Event::Opened | Event::Menu => {
                     self.tell_phone();
                     self.stop_asking();
+                    self.sheet = None;
                     self.waiting = false;
                     if matches!(self.page, Page::Setup) && self.lock.is_none() && self.vault_path().exists() {
                         // It was only gone for a while.
@@ -1494,8 +1515,10 @@ impl App {
                     }
                     self.idle_check();
                 }
+                Event::Seen => self.see(platform::seen()),
             }
         }
+        self.hear_filled();
         self.hear_answer();
     }
 
@@ -1713,6 +1736,8 @@ impl App {
                 self.noted = false;
                 if self.menu {
                     self.menu_page(ui);
+                } else if self.sheet.is_some() {
+                    self.sheet_page(ui);
                 } else {
                     self.page(ui);
                 }
@@ -1726,7 +1751,7 @@ impl App {
                 let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height));
                 ui.painter().rect_stroke(edge, CornerRadius::same(8), Stroke::new(2.0, settings::tone(group.rgb()).gamma_multiply(0.75)), egui::StrokeKind::Inside);
             }
-            if !self.in_settings && !self.menu && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
+            if !self.in_settings && !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
                 self.go(Page::News);
             }
         });
@@ -2158,6 +2183,7 @@ impl App {
         if std::mem::take(&mut self.settings.shared) {
             self.save_settings();
         }
+        self.write_said();
         let linked = book.is_some();
         let code = self.cut_off_phone(book, &new);
         self.rebuild();

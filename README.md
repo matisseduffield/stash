@@ -4,6 +4,7 @@
 <sub>On Windows: one small program. No installer, no account. Online only to look for new versions, if you switch that on.</sub></p>
 
 - **Fast.** Press Ctrl+Alt+2, type a few letters, press Enter: the password is copied. Enter again copies the code.
+- **Fills in logins in your browser, without an extension.** Press the same keys where you sign in, then Enter. Works with Chrome, Edge and Brave.
 - **Encrypted.** Your passwords stay in one file on your PC, locked with your master password.
 - **Easy to move to.** Brings in logins from Chrome, Bitwarden, 1Password, KeePass and many others.
 - **6,900 logos, and your own.** Add a picture for anything that isn't there.

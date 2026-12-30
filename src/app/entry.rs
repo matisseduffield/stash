@@ -277,6 +277,16 @@ impl App {
         }
     }
 
+    /// One for the page that's in front.
+    pub fn new_entry_at(&mut self, host: &str) {
+        self.new_entry();
+        if let Page::Entry(draft) = &mut self.page {
+            let name = icons::find("", host).map_or_else(|| host.to_owned(), |icon| icons::label(icon).into_owned());
+            (draft.now.title, draft.now.url, draft.guessed) = (name, host.to_owned(), true);
+            (draft.old.title, draft.old.url) = (draft.now.title.clone(), draft.now.url.clone());
+        }
+    }
+
     /// Opens whatever a row is about to change it, in the settings.
     pub fn edit_row(&mut self, row: &Row) {
         // The popup may have been showing only half of it.

@@ -116,6 +116,27 @@ pub struct Picture {
     pub dots: Vec<u8>,
 }
 
+/// Where a window of this size goes to be right under a box, or over it if there's no room there. All of it stays on the screen.
+#[cfg_attr(any(not(windows), test), allow(dead_code))]
+fn beside(at: crate::fill::Edges, (w, h): (i32, i32), work: crate::fill::Edges, gap: i32) -> (i32, i32) {
+    let x = at.0.min(work.2 - w - gap).max(work.0 + gap);
+    let y = if at.3 + gap + h <= work.3 || at.1 - gap - h < work.1 { at.3 + gap } else { at.1 - gap - h };
+    (x, y.min(work.3 - h).max(work.1))
+}
+
+#[cfg(test)]
+#[test]
+fn it_goes_right_under_the_box() {
+    let work = (0, 0, 1920, 1040);
+    assert_eq!(beside((700, 300, 1000, 336), (304, 160), work, 8), (700, 344));
+    // Near the lower end it goes over it, and at the right it stays in view.
+    assert_eq!(beside((700, 900, 1000, 936), (304, 160), work, 8), (700, 732));
+    assert_eq!(beside((1800, 300, 1900, 336), (304, 160), work, 8), (1608, 344));
+    // On a screen to the left of the main one, and with a box as high as the screen.
+    assert_eq!(beside((-1900, 300, -1700, 336), (304, 160), (-1920, 0, 0, 1040), 8), (-1900, 344));
+    assert_eq!(beside((700, 10, 1000, 1030), (304, 160), work, 8), (700, 880));
+}
+
 /// Copies something that isn't secret, such as a username.
 pub fn copy_text(text: &str) -> Result<(), String> {
     if cfg!(test) {
@@ -143,6 +164,8 @@ mod windows {
     };
     use super::{Picture, Shortcut, data_folder};
     use crate::{
+        boxes,
+        fill::{Edges, Order, Seen, Why},
         taskbar::{self, Screen},
         watch::{Sight, Verdict, Watch},
     };
@@ -185,6 +208,8 @@ mod windows {
         Locked,
         /// Now and then, also while the popup is hidden: see `rest`.
         Tick,
+        /// It's known what was in front when the shortcut was pressed: see `seen`.
+        Seen,
     }
 
     // Messages to the icon's window.
@@ -215,6 +240,17 @@ mod windows {
     /// Where the popup belongs: the middle of its icon, and the y its nearest edge keeps.
     static ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
     static HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+    /// Whether the shortcut looks at what's in front first.
+    static EYES: Mutex<Option<boxes::Looker>> = Mutex::new(None);
+    /// Goes up every time it opens, so what was seen for an earlier time is dropped.
+    static LOOKS: AtomicU32 = AtomicU32::new(0);
+    /// The popup isn't shown before this, unless it's known sooner what's in front. It may belong somewhere else.
+    static SEEKING: Mutex<Option<u64>> = Mutex::new(None);
+    static FOUND: Mutex<Option<Seen>> = Mutex::new(None);
+    /// The box it goes under, instead of by its icon.
+    static BESIDE: Mutex<Option<Edges>> = Mutex::new(None);
+    /// How long that takes at most, in milliseconds.
+    const SEEK: u64 = 250;
     /// The settings are open: an ordinary window rather than the popup.
     static SPREAD: AtomicBool = AtomicBool::new(false);
     /// The settings have been put in the middle, and may be dragged from there.
@@ -696,8 +732,13 @@ mod windows {
                 let mut now: RECT = std::mem::zeroed();
                 GetWindowRect(self.hwnd(), &mut now);
                 let (w, h) = size.unwrap_or((now.right - now.left, now.bottom - now.top));
-                let screen = here();
-                let (x, y) = screen.put(&screen.aim(None, anchor()), (w, h));
+                let (x, y) = match *BESIDE.lock().unwrap() {
+                    Some(at) => under(at, (w, h)),
+                    None => {
+                        let screen = here();
+                        screen.put(&screen.aim(None, anchor()), (w, h))
+                    }
+                };
                 if size.is_none() || (now.left, now.top, now.right - now.left, now.bottom - now.top) != (x, y, w, h) {
                     SetWindowPos(self.hwnd(), HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
                 }
@@ -712,6 +753,9 @@ mod windows {
 
         /// Whether the popup can be seen from now on. If its old size came back in between, as both threads place it, it gets its own again.
         fn is_sized(self) -> bool {
+            if SEEKING.lock().unwrap().is_some_and(|until| unsafe { GetTickCount64() } < until) {
+                return false;
+            }
             let Some(coming) = *COMING.lock().unwrap() else { return true };
             if coming.waits(unsafe { GetTickCount64() }) {
                 return false;
@@ -724,6 +768,59 @@ mod windows {
             }
             true
         }
+    }
+
+    /// Under a box, or over it if there's no room there.
+    fn under(at: Edges, (w, h): (i32, i32)) -> (i32, i32) {
+        let edges = RECT { left: at.0, top: at.1, right: at.2, bottom: at.3 };
+        let screen = Screen::of(unsafe { MonitorFromRect(&edges, MONITOR_DEFAULTTONEAREST) }, ROOM);
+        super::beside(at, (w, h), (screen.work.left, screen.work.top, screen.work.right, screen.work.bottom), screen.gap)
+    }
+
+    // ------------------------------------------------------------ filling in
+
+    pub fn set_fills(on: bool) {
+        let mut eyes = EYES.lock().unwrap();
+        if on != eyes.is_some() {
+            *eyes = on.then(boxes::Looker::new);
+        }
+    }
+
+    /// Looks at what's in front, before the popup is.
+    fn seek(shell: &'static Shell) {
+        let front = unsafe { GetForegroundWindow() };
+        let eyes = EYES.lock().unwrap();
+        let Some(eyes) = eyes.as_ref().filter(|_| !front.is_null() && front != shell.window.hwnd()) else { return };
+        let number = LOOKS.load(Relaxed);
+        *SEEKING.lock().unwrap() = Some(unsafe { GetTickCount64() } + SEEK);
+        let stale = move || LOOKS.load(Relaxed) != number;
+        eyes.look(front as isize, stale, move |seen| {
+            if LOOKS.load(Relaxed) == number {
+                *FOUND.lock().unwrap() = seen;
+                (shell.tell)(Event::Seen);
+            }
+        });
+    }
+
+    /// What was in front, once.
+    pub fn seen() -> Option<Seen> {
+        FOUND.lock().unwrap().take()
+    }
+
+    /// The popup may be shown now: under this box, or where it always is.
+    pub fn settle_at(at: Option<Edges>) {
+        let was = std::mem::replace(&mut *BESIDE.lock().unwrap(), at);
+        *SEEKING.lock().unwrap() = None;
+        let Some(shell) = SHELL.get().filter(|_| at != was) else { return };
+        // It took too long and is in view already. It goes out of it until it's in its new place.
+        shell.window.cloak(true);
+        *COMING.lock().unwrap() = Some(Coming { asked: unsafe { GetTickCount64() }, sized: None });
+        shell.window.uncloak_in(15);
+    }
+
+    /// Fills it in while everything else goes on, and then says how that went.
+    pub fn fill(order: Order, done: impl FnOnce(Result<(), Why>) + Send + 'static) {
+        std::thread::spawn(move || done(boxes::fill(&order)));
     }
 
     /// Whether the popup or the settings can be seen.
@@ -742,7 +839,7 @@ mod windows {
     // ------------------------------------------------------------ the icon
 
     /// The icon was clicked: open above it (or below, for a bar along the top).
-    fn clicked(shell: &Shell, menu: bool) {
+    fn clicked(shell: &'static Shell, menu: bool) {
         let window = shell.window;
         unsafe {
             // The click already took the focus, which closed the popup: that was the whole point of it.
@@ -754,7 +851,7 @@ mod windows {
             }
         }
         beside_pointer();
-        open(shell, menu);
+        open(shell, menu, false);
     }
 
     /// The menu makes way for the popup itself: the next click on the icon puts it away, as with any other.
@@ -778,7 +875,8 @@ mod windows {
         RIGHT_SETTINGS.store(on, Relaxed);
     }
 
-    fn open(shell: &Shell, menu: bool) {
+    /// `seeks` if it may have been opened to fill something in.
+    fn open(shell: &'static Shell, menu: bool, seeks: bool) {
         let window = shell.window;
         if let Some(dialog) = window.dialog() {
             unsafe { SetForegroundWindow(dialog) };
@@ -788,6 +886,11 @@ mod windows {
             window.cloak(true);
             window.unminimise();
             unsafe { ShowWindow(window.hwnd(), SW_HIDE) };
+        }
+        LOOKS.fetch_add(1, Relaxed);
+        (*BESIDE.lock().unwrap(), *SEEKING.lock().unwrap(), *FOUND.lock().unwrap()) = (None, None, None);
+        if seeks {
+            seek(shell);
         }
         watch();
         MENU.store(menu, Relaxed);
@@ -1239,7 +1342,7 @@ mod windows {
                 match l as u32 {
                     WM_RBUTTONUP if RIGHT_SETTINGS.load(Relaxed) => {
                         beside_pointer();
-                        open(shell, false);
+                        open(shell, false, false);
                         (shell.tell)(Event::Settings);
                     }
                     WM_LBUTTONUP => clicked(shell, false),
@@ -1257,7 +1360,7 @@ mod windows {
                 }
             }
             OPEN => {
-                open(shell, false);
+                open(shell, false, false);
                 look_for_icon(hwnd);
             }
             WM_HOTKEY => {
@@ -1270,7 +1373,7 @@ mod windows {
                     // It's there already, waiting with a code for example.
                     shell.window.front();
                 } else {
-                    open(shell, false);
+                    open(shell, false, true);
                     look_for_icon(hwnd);
                 }
             }
@@ -1873,7 +1976,7 @@ mod windows {
                 window.front();
             }
             assert!(soon(|| unsafe { GetForegroundWindow() } == popup.hwnd()));
-            clicked(&Shell { window: popup, tell: Box::new(|_| {}), taskbar_created: 0 }, false);
+            clicked(Box::leak(Box::new(Shell { window: popup, tell: Box::new(|_| {}), taskbar_created: 0 })), false);
             assert!(soon(|| !popup.visible()));
             assert!(soon(|| unsafe { GetForegroundWindow() } == before.hwnd()), "it stayed with a window that's gone");
         }
@@ -1915,6 +2018,7 @@ pub use elsewhere::*;
 #[cfg(any(not(windows), test))]
 mod elsewhere {
     use super::Shortcut;
+    use crate::fill::{Edges, Order, Seen, Why};
     use std::{
         cell::Cell,
         path::{Path, PathBuf},
@@ -1938,6 +2042,7 @@ mod elsewhere {
         Quit,
         Locked,
         Tick,
+        Seen,
     }
     #[derive(Clone, Copy)]
     pub struct Window;
@@ -1968,6 +2073,24 @@ mod elsewhere {
     }
     pub fn anchor() -> Option<(i32, i32)> {
         None
+    }
+    thread_local! {
+        /// For the tests: what's in front, where the popup goes, what was filled in, and how that went.
+        pub static FRONT: std::cell::RefCell<Option<Seen>> = const { std::cell::RefCell::new(None) };
+        pub static BESIDE: Cell<Option<Edges>> = const { Cell::new(None) };
+        pub static FILLED: std::cell::RefCell<Vec<Order>> = const { std::cell::RefCell::new(Vec::new()) };
+        pub static REFUSES: Cell<Option<Why>> = const { Cell::new(None) };
+    }
+    pub fn set_fills(_: bool) {}
+    pub fn seen() -> Option<Seen> {
+        FRONT.take()
+    }
+    pub fn settle_at(at: Option<Edges>) {
+        BESIDE.set(at);
+    }
+    pub fn fill(order: Order, done: impl FnOnce(Result<(), Why>) + Send + 'static) {
+        FILLED.with_borrow_mut(|all| all.push(order));
+        done(REFUSES.get().map_or(Ok(()), Err));
     }
     pub fn is_open() -> bool {
         true

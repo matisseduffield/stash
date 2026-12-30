@@ -264,7 +264,7 @@ impl App {
     fn calm(&self) -> bool {
         let typed = [&self.first, &self.second, &self.third].iter().any(|typed| !typed.is_empty()) || !self.query.is_empty();
         let kept = self.unfinished.is_some() || self.waiting_import.is_some() || self.note.as_ref().is_some_and(|note| note.undo.is_some());
-        let busy = self.lent || self.asking.is_some() || self.scan.is_some() || self.picker.is_some() || self.coming.is_some() || self.listening || self.copied.is_some();
+        let busy = self.lent || self.asking.is_some() || self.scan.is_some() || self.picker.is_some() || self.coming.is_some() || self.listening || self.copied.is_some() || self.sheet.is_some();
         // In the popup something would move under the pointer, or another one would be the chosen one.
         let used = matches!(self.page, Page::List) && self.window.visible() && (self.selected > 0 || self.scrolled > 0 || self.ctx.input(|i| i.pointer.has_pointer()));
         matches!(self.page, Page::List | Page::Settings | Page::Keys | Page::Phone(_)) && !typed && !kept && !busy && !used
