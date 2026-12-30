@@ -1262,7 +1262,7 @@ public class PretendPhone {
         assertArrayEquals(newer, drive.there);
         assertTrue(InStep.newCode());
         assertTrue(sees("Link your PC again"));
-        assertFalse(sees("Your PC has a new code. Link it again in the settings."));
+        assertNull(of(app, "note"));
     }
 
     @Test public void what_is_half_typed_is_still_there_afterwards() throws Exception {
@@ -3347,16 +3347,22 @@ public class PretendPhone {
         assertFalse(InStep.on(app));
     }
 
-    /** The PC in the settings while it's linked, and once something's in the way. */
     private android.view.ViewParent card(String name) { return ((View) one(name).getParent()).getParent(); }
 
+    private static boolean within(View one, View card) {
+        for (Object at = one; at instanceof View; at = ((View) at).getParent()) if (at == card) return true;
+        return false;
+    }
+
+    /** The PC in the settings while it's linked, and once something's in the way. */
     @Test public void the_linked_pc_in_the_settings() throws Exception {
         unlock();
         linked();
         shadowOf(app.getSystemService(android.view.autofill.AutofillManager.class)).setAutofillSupported(true);
         press("Settings");
         // It would look lost in a card of its own.
-        assertSame(card("Groups"), card("Fill in passwords"));
+        View card = (View) card("Groups");
+        assertTrue(within(one("Fill in passwords"), card) && within(one("Security"), card) && !within(one("About"), card));
         assertTrue(sees("Linked with your PC") && sees("Synced just now") && !sees("Not linked"));
         List<String> two = all().stream().filter(view -> view instanceof TextView).map(PretendPhone::said).filter(said -> said.contains("\n")).toList();
         assertEquals(1, two.size());
