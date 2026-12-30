@@ -39,12 +39,18 @@ final class SettingsPage extends Page {
         if (fill != null && fill.isAutofillSupported()) option(first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
 
         LinearLayout second = card(in);
-        int groups = Core.<org.json.JSONArray>ask("groups").length(), wrong = CheckPage.many(Core.ask("checkup"));
+        int groups = Core.<org.json.JSONArray>ask("groups").length();
         option(second, Sign.GROUPS, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
-        option(second, Sign.LOCK, "Security", wrong == 0 ? null : wrong + " to look at", go(), () -> app.go(new SecurityPage(app)));
+        LinearLayout security = option(second, Sign.LOCK, "Security", null, go(), () -> app.go(new SecurityPage(app)));
+        if (CheckPage.known() != null) wrong(security); else CheckPage.look(this, () -> wrong(security));
         option(second, Sign.DOWN, "Backup", null, go(), () -> app.go(new BackupPage(app)));
 
         option(card(in), Sign.INFO, "About", Renew.found(app) != null ? "New version" : version(app), go(), () -> app.go(new AboutPage(app)));
+    }
+
+    private void wrong(LinearLayout security) {
+        int wrong = CheckPage.many(CheckPage.known());
+        if (wrong > 0) value(security, wrong + " to look at");
     }
 
     static String version(MainActivity app) {
@@ -68,8 +74,10 @@ final class SettingsPage extends Page {
             head(all, "Security");
             LinearLayout in = scroll(all);
             hero(in, Look.tile(app, Sign.LOCK, 26, 14, Look.TEXT), "Encrypted", "Only on this phone", "Lock now");
-            LinearLayout tiles = CheckPage.tiles(app, Core.ask("checkup"), () -> app.go(new CheckPage(app)));
+            Runnable check = () -> app.go(new CheckPage(app));
+            LinearLayout tiles = CheckPage.tiles(app, CheckPage.known(), check);
             Look.margins(Look.add(in, tiles, -1, 0), 0, 0, 0, 12);
+            if (CheckPage.known() == null) CheckPage.look(this, () -> swap(tiles, CheckPage.tiles(app, CheckPage.known(), check)));
 
             LinearLayout first = card(in);
             if (Finger.possible(app)) toggle(first, Sign.FINGER, "Unlock with a finger", Finger.on(app), on -> {
@@ -197,8 +205,8 @@ final class SettingsPage extends Page {
                 number.setGravity(Gravity.CENTER);
                 number.setBackground(Look.round(Look.INK, 10));
                 Look.margins(Look.add(line, number, 32, 32), 0, 0, 14, 0);
-                Look.fill(line, Look.text(app, steps[i], 16, true, Look.TEXT));
-                Look.add(card, line, -1, 60);
+                Look.fill(line, Look.whole(Look.text(app, steps[i], 16, true, Look.TEXT), 3));
+                high(card, line, 60);
             }
             for (String[] one : new String[][] {{"Brave", "com.brave.browser"}, {"Chrome", "com.android.chrome"}}) {
                 Intent open = app.getPackageManager().getLaunchIntentForPackage(one[1]);
@@ -279,6 +287,9 @@ final class SettingsPage extends Page {
 
     /** What was removed, and can come back. */
     static final class BinPage extends Page {
+        /** When one was last put back. The rest moves up then, so the second press of a double one would land on another. */
+        private long last = -1000;
+
         BinPage(MainActivity app) {
             super(app);
             again();
@@ -303,19 +314,29 @@ final class SettingsPage extends Page {
                 logo.setImageDrawable(Look.logo(one.isNull("icon") ? null : one.optInt("icon"), one.optString("name"), 34));
                 Look.margins(Look.add(line, logo, 34, 34), 0, 0, 16, 0);
                 LinearLayout words = Look.column(app);
-                Look.add(words, Look.text(app, one.optString("name"), 16, true, Look.TEXT), 0, 0);
+                TextView name = Look.whole(Look.text(app, one.optString("name"), 16, true, Look.TEXT), 2);
+                Look.add(words, name, 0, 0);
                 String user = one.optString("user");
-                Look.margins(Look.add(words, Look.text(app, user.isEmpty() ? one.optBoolean("code") ? "Code" : "Password" : user, 13.5f, false, Look.QUIET), 0, 0), 0, 4, 0, 0);
+                TextView more = Look.whole(Look.text(app, user.isEmpty() ? one.optBoolean("code") ? "Code" : "Password" : user, 13.5f, false, Look.QUIET), 2);
+                Look.margins(Look.add(words, more, 0, 0), 0, 4, 0, 0);
                 Look.fill(line, words);
-                TextView back = Look.button(app, "Put back", false, () -> app.tried(() -> {
-                    Core.ask("restore", "at", one.optInt("at"), "code", one.optBoolean("code"));
-                    app.changed();
-                    app.say(one.optString("name") + " is back.");
-                }));
+                TextView back = Look.button(app, "Put back", false, () -> {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - last >= 500) app.tried(() -> {
+                        Core.ask("restore", "at", one.optInt("at"), "id", one.optString("id"), "code", one.optBoolean("code"));
+                        last = now;
+                        app.changed();
+                        app.say(one.optString("name") + " is back.");
+                    });
+                });
                 back.setTextSize(14);
                 Look.pad(back, 14, 0, 14, 0);
-                Look.add(line, back, 0, 38);
-                Look.add(card, line, -1, 66);
+                float room = Look.across(app) - 28 - 28 - 50 - 28 - Look.wide(back);
+                // With large letters it's under what it belongs to.
+                boolean under = Look.tight(app) && Math.max(Look.wide(name), Look.wide(more)) > room;
+                if (under) Look.margins(Look.add(words, back, 0, 38), 0, 10, 0, 0); else Look.margins(Look.add(line, back, 0, 38), Look.tight(app) ? 8 : 0, 0, 0, 0);
+                Look.reach(under ? words : line);
+                high(card, line, 66);
             }
         }
     }

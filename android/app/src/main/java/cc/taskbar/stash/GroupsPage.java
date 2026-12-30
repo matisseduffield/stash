@@ -4,16 +4,21 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** All groups, or for one login the ones it's in. */
 final class GroupsPage extends Page {
+    private static final int LONGEST = 24;
     private final String of;
     private boolean mine;
 
@@ -57,13 +62,17 @@ final class GroupsPage extends Page {
             String name = group.optString("name");
             int colour = colour(group.optJSONArray("rgb"));
             if (of == null) option(card, Sign.GROUPS, colour, name, "" + group.optInt("many"), go(), () -> app.go(new One(app, group, null)));
-            else toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> app.tried(() -> {
-                Core.ask("member", "key", of, "name", name, "on", on);
-                // The switch has shown it already.
-                mine = true;
-                app.changed();
+            else toggle(card, Sign.GROUPS, colour, name, group.optBoolean("has"), on -> {
+                boolean done = app.tried(() -> {
+                    Core.ask("member", "key", of, "name", name, "on", on);
+                    // The switch has shown it already.
+                    mine = true;
+                    app.changed();
+                });
                 mine = false;
-            }));
+                // It wasn't kept, so the switch goes back.
+                if (!done) again();
+            });
         }
         if (of == null) Look.margins(Look.add(in, Look.button(app, "Sort the rest for me", false, this::sort), -1, 52), 0, 2, 0, 0);
     }
@@ -76,16 +85,32 @@ final class GroupsPage extends Page {
         });
     }
 
+    /** The group that's called that by now, or null if it's gone. */
+    private static JSONObject called(String name) {
+        JSONArray groups = Core.ask("groups");
+        for (int i = 0; i < groups.length(); i++) if (groups.optJSONObject(i).optString("name").equalsIgnoreCase(name)) return groups.optJSONObject(i);
+        return null;
+    }
+
     /** One group: what it's called, its colour and what's in it. */
     static final class One extends Page {
-        private final String was;
+        private String was;
+        private View remove;
         private final EditText name;
-        private final Set<String> in = new HashSet<>();
+        /** What's in it, and what was ticked and unticked in here. Only those two are saved, so nothing that came in from the PC since is undone. */
+        private final Set<String> in = new HashSet<>(), put = new HashSet<>(), out = new HashSet<>();
         private int colour;
         private final LinearLayout dots;
-        private boolean touched, warned;
+        private final Members members;
+        private JSONArray rows;
+        private boolean touched, warned, picked;
 
-        One(MainActivity app, JSONObject group, String with) {
+        One(MainActivity app, JSONObject group, String with) { this(app, group, with, null); }
+
+        /** What was half made when Stash was left. If the group was removed on the PC meanwhile, it's a new one. */
+        One(MainActivity app, JSONObject draft) { this(app, called(draft.optString("was")), null, draft); }
+
+        private One(MainActivity app, JSONObject group, String with, JSONObject draft) {
             super(app);
             was = group == null ? "" : group.optString("name");
             LinearLayout all = whole();
@@ -100,12 +125,24 @@ final class GroupsPage extends Page {
             for (int i = 0; i < groups.length(); i++) used.add(groups.optJSONObject(i).optInt("colour"));
             if (group != null) colour = group.optInt("colour");
             else while (used.contains(colour) && colour < 7) colour++;
+            if (with != null) put.add(with);
+            if (draft != null) {
+                touched = true;
+                picked = draft.optBoolean("picked");
+                if (picked || group == null) colour = draft.optInt("colour");
+                if (group == null) add(draft, "in", put);
+                add(draft, "put", put);
+                add(draft, "out", out);
+                if (group == null) put.removeAll(out);
+            }
 
             LinearLayout first = card(page);
             name = Look.field(app, "Name", false);
             name.setTextSize(17);
-            name.setText(was);
+            name.setText(draft == null || draft.optString("name").equals(draft.optString("was")) && group != null ? was : draft.optString("name"));
             Look.pad(name, 18, 0, 18, 0);
+            // No more than is kept of it.
+            name.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(LONGEST)});
             name.setContentDescription("Name");
             Look.add(first, name, -1, 58);
             Look.rule(first, 18);
@@ -114,27 +151,22 @@ final class GroupsPage extends Page {
             Look.add(first, dots, -1, 62);
             dots();
 
-            JSONArray rows = Core.rows("", "");
-            if (!was.isEmpty()) {
-                JSONArray has = Core.ask("rows", "search", "", "only", "", "group", was);
-                for (int i = 0; i < has.length(); i++) in.add(has.optJSONObject(i).optString("key"));
-            }
-            if (with != null) in.add(with);
-            if (rows.length() > 0) {
-                LinearLayout card = card(page);
-                for (int i = 0; i < rows.length(); i++) member(card, rows.optJSONObject(i), i);
-            }
+            members = new Members((ScrollView) page.getParent());
+            Look.margins(Look.add(page, members, -1, 0), 0, 0, 0, 12);
+            again();
             if (group != null) {
-                TextView remove = Look.text(app, "Remove the group", 16, true, Look.RED);
-                remove.setGravity(Gravity.CENTER);
+                TextView gone = Look.text(app, "Remove the group", 16, true, Look.RED);
+                remove = gone;
+                gone.setGravity(Gravity.CENTER);
                 remove.setBackground(Look.round(0xFF2B2325, 16));
-                Look.press(remove, 16, () -> app.tried(() -> {
-                    Core.ask("ungroup", "name", was);
-                    touched = false;
-                    app.close(this);
-                    app.changed();
-                    app.say("The group is gone. What was in it is still here.");
-                }));
+                Look.press(remove, 16, () -> {
+                    if (app.pages.contains(this)) app.tried(() -> {
+                        Core.ask("ungroup", "name", was);
+                        left();
+                        app.changed();
+                        app.say("The group is gone. What was in it is still here.");
+                    });
+                });
                 Look.add(page, remove, -1, 54);
             }
             name.addTextChangedListener(new android.text.TextWatcher() {
@@ -142,7 +174,34 @@ final class GroupsPage extends Page {
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
                 @Override public void afterTextChanged(android.text.Editable now) { touch(); }
             });
-            if (group == null) app.main.postDelayed(() -> { if (isAttachedToWindow()) app.showKeys(name); }, Look.SMOOTH);
+            if (group == null && draft == null) app.main.postDelayed(() -> { if (isAttachedToWindow()) app.showKeys(name); }, Look.SMOOTH);
+        }
+
+        private static void add(JSONObject draft, String what, Set<String> to) {
+            JSONArray keys = draft.optJSONArray(what);
+            for (int i = 0; keys != null && i < keys.length(); i++) to.add(keys.optString(i));
+        }
+
+        /** The logos may have other numbers now, and the group may have more in it. */
+        @Override void again() {
+            rows = Core.rows("", "");
+            // Asked for a group that's gone, it would be all there is.
+            if (!was.isEmpty() && called(was) != null) {
+                in.clear();
+                JSONArray has = Core.ask("rows", "search", "", "only", "", "group", was);
+                for (int i = 0; i < has.length(); i++) in.add(has.optJSONObject(i).optString("key"));
+            } else if (!was.isEmpty()) {
+                // Removed on the PC, or called something else there. What's in here is saved as a new one, like a draft of it.
+                put.addAll(in);
+                put.removeAll(out);
+                in.clear();
+                out.clear();
+                was = "";
+                touched = true;
+                remove.setVisibility(GONE);
+                app.say("This group is gone on your PC. Save to keep it.");
+            }
+            members.show(true);
         }
 
         private void touch() {
@@ -150,32 +209,100 @@ final class GroupsPage extends Page {
             warned = false;
         }
 
-        private void member(LinearLayout card, JSONObject row, int at) {
-            String key = row.optString("key"), called = row.optString("name");
-            if (at > 0) Look.rule(card, 64);
-            LinearLayout line = Look.row(app);
-            Look.pad(line, 16, 0, 18, 0);
-            ImageView logo = new ImageView(app);
-            logo.setImageDrawable(Look.logo(row.isNull("icon") ? null : row.optInt("icon"), called, 32));
-            Look.margins(Look.add(line, logo, 32, 32), 0, 0, 16, 0);
-            Look.fill(line, Look.text(app, called, 16, true, Look.TEXT));
-            ImageView tick = Look.sign(app, Sign.CHECK, 16, 0xFFFFFFFF);
-            Look.add(line, tick, 26, 26);
-            Runnable show = () -> {
-                boolean on = in.contains(key);
-                tick.getDrawable().setAlpha(on ? 255 : 0);
-                GradientDrawable back = Look.round(on ? Look.BLUE : 0, 13);
-                if (!on) back.setStroke(Look.dp(1.5f), 0xFF5A5E61);
-                tick.setBackground(back);
-                line.setContentDescription(called + (on ? ", in it" : ", not in it"));
-            };
-            show.run();
-            Look.press(line, 16, () -> {
-                if (!in.remove(key)) in.add(key);
-                touch();
-                show.run();
-            });
-            Look.add(card, line, -1, 58);
+        private boolean has(String key) { return put.contains(key) || in.contains(key) && !out.contains(key); }
+
+        /** The card with everything that can be in it. Only the lines near the screen are there, and move along: thousands at once take seconds. */
+        private final class Members extends FrameLayout {
+            /** From the top of one line to the next, with what's drawn between them. */
+            private final int between = Math.max(1, Look.dp(.7f)), step = Look.dp(58) + between;
+            private final ScrollView page;
+            private final List<Line> lines = new ArrayList<>();
+            private int from, to;
+
+            Members(ScrollView page) {
+                super(app);
+                this.page = page;
+                setBackground(Look.round(Look.CARD, 16));
+                setClipToOutline(true);
+                page.setOnScrollChangeListener((view, x, y, oldX, oldY) -> show(false));
+                // Turned on its side, or with the keyboard gone.
+                page.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> post(() -> show(false)));
+            }
+
+            @Override protected void onMeasure(int width, int height) {
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(Math.max(0, rows.length() * step - between), MeasureSpec.EXACTLY));
+            }
+
+            /** Has the lines that can be seen, and half a screen more on both sides. */
+            void show(boolean anew) {
+                int screen = getResources().getDisplayMetrics().heightPixels, top = page.getScrollY() - getTop(), many = rows.length();
+                int first = Math.min(many, Math.max(0, (top - screen / 2) / step)), end = Math.min(many, Math.max(0, (top + screen * 3 / 2) / step + 1));
+                if (!anew && first == from && end == to) return;
+                from = first;
+                to = end;
+                Set<Integer> there = new HashSet<>();
+                List<Line> free = new ArrayList<>();
+                for (Line line : lines) {
+                    if (line.at >= from && line.at < to) there.add(line.at); else free.add(line);
+                    if (anew) line.show(line.at);
+                }
+                for (int at = from; at < to; at++) if (!there.contains(at)) (free.isEmpty() ? new Line() : free.remove(free.size() - 1)).show(at);
+                if (!anew) return;
+                setVisibility(many == 0 ? GONE : VISIBLE);
+                requestLayout();
+            }
+
+            private final class Line extends LinearLayout {
+                private final LinearLayout line = Look.row(app);
+                private final ImageView logo = new ImageView(app), tick = Look.sign(app, Sign.CHECK, 16, 0xFFFFFFFF);
+                private final TextView words = Look.text(app, "", 16, true, Look.TEXT);
+                private String key;
+                private int at;
+
+                Line() {
+                    super(app);
+                    setOrientation(VERTICAL);
+                    Look.rule(this, 64);
+                    Look.pad(line, 16, 0, 18, 0);
+                    Look.margins(Look.add(line, logo, 32, 32), 0, 0, 16, 0);
+                    Look.fill(line, words);
+                    Look.add(line, tick, 26, 26);
+                    Look.press(line, 16, () -> {
+                        if (has(key)) { if (!put.remove(key) || in.contains(key)) out.add(key); }
+                        else if (!out.remove(key) || !in.contains(key)) put.add(key);
+                        touch();
+                        tick();
+                    });
+                    Look.add(this, line, -1, 58);
+                    lines.add(this);
+                    Members.this.addView(this, new FrameLayout.LayoutParams(-1, step));
+                }
+
+                void show(int at) {
+                    this.at = at;
+                    JSONObject row = rows.optJSONObject(at);
+                    // Fewer than there were.
+                    setVisibility(row == null ? GONE : VISIBLE);
+                    if (row == null) return;
+                    key = row.optString("key");
+                    words.setText(row.optString("name"));
+                    logo.setImageDrawable(Look.logo(row.isNull("icon") ? null : row.optInt("icon"), row.optString("name"), 32));
+                    FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) getLayoutParams();
+                    // What's drawn above the first one lies outside the card.
+                    place.topMargin = at * step - between;
+                    setLayoutParams(place);
+                    tick();
+                }
+
+                private void tick() {
+                    boolean on = has(key);
+                    tick.getDrawable().setAlpha(on ? 255 : 0);
+                    GradientDrawable back = Look.round(on ? Look.BLUE : 0, 13);
+                    if (!on) back.setStroke(Look.dp(1.5f), 0xFF5A5E61);
+                    tick.setBackground(back);
+                    line.setContentDescription(words.getText() + (on ? ", in it" : ", not in it"));
+                }
+            }
         }
 
         private void dots() {
@@ -196,6 +323,7 @@ final class GroupsPage extends Page {
                 box.setContentDescription("Colour " + (i + 1));
                 Look.press(box, 20, () -> {
                     colour = at;
+                    picked = true;
                     touch();
                     dots();
                 });
@@ -203,17 +331,35 @@ final class GroupsPage extends Page {
             }
         }
 
+        /** Puts it away sealed, for when Stash is opened again. */
+        void keep() {
+            if (touched) Core.ask("keep draft", "draft", new JSONObject(java.util.Map.of("group", true, "was", was, "name", name.getText().toString(), "colour", colour, "picked", picked, "in", in, "put", put, "out", out)));
+        }
+
+        /** Saved or gone, so there's nothing left to keep. */
+        private void left() {
+            Core.ask("drop draft");
+            touched = false;
+            app.close(this);
+        }
+
         private void save() {
+            // It's on its way out already.
+            if (!app.pages.contains(this)) return;
+            String now = name.getText().toString();
+            boolean fresh = was.isEmpty();
             app.tried(() -> {
-                Core.ask("group", "was", was, "name", name.getText().toString(), "colour", colour, "members", new JSONArray(in));
-                touched = false;
-                app.close(this);
+                Core.ask("group", "was", was, "name", fresh || !now.equals(was) ? now : null, "colour", fresh || picked ? colour : null, "put", new JSONArray(put), "out", new JSONArray(out));
+                left();
                 app.changed();
             });
         }
 
         @Override boolean back() {
-            if (!touched || warned) return false;
+            if (!touched || warned) {
+                app.tried(() -> Core.ask("drop draft"));
+                return false;
+            }
             warned = true;
             app.say("Not saved yet. Back again to leave it.");
             return true;

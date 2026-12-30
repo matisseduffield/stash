@@ -97,15 +97,20 @@ final class InStep {
                 }
                 trouble = null;
             } catch (IOException e) {
-                trouble = "The file in Google Drive can't be reached.";
+                trouble(app, kept, "The file in Google Drive can't be reached.");
             } catch (IllegalStateException e) {
                 // Locked meanwhile isn't trouble.
-                trouble = "Stash is locked.".equals(e.getMessage()) ? null : e.getMessage();
+                trouble(app, kept, "Stash is locked.".equals(e.getMessage()) ? null : e.getMessage());
             } finally {
                 boolean out = changed;
                 main.post(() -> done.accept(out));
             }
         });
+    }
+
+    /** Only if it's still about the same file: it may have been unlinked meanwhile. */
+    private static void trouble(Context app, String about, String what) {
+        if (java.util.Objects.equals(about, Look.settings(app).getString("letter", null))) trouble = what;
     }
 
     /** How much of a letter tells it from all others: what it is, and what's random in it. */

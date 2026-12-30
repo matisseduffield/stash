@@ -561,3 +561,251 @@ fn an_older_copy_still_gets_what_came_from_the_pc() {
     assert!(phone.rescue("made up", (NOW + 90_100) * 1000).unwrap().is_some());
     assert_eq!((phone.password(&key).unwrap().as_str(), ask(&mut phone, "counts", json!({}))["passwords"].as_u64()), ("from the PC", Some(2)));
 }
+
+const GITHUB: &str = "otpauth://totp/GitHub:alexplays?secret=JBSWY3DPEHPK3PXP&issuer=GitHub";
+
+#[test]
+fn a_group_form_that_was_open_changes_only_what_was_changed_in_it() {
+    let folder = Folder::new("group form");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let [a, b, c] = ["A", "B", "C"].map(|title| ask(&mut phone, "save", json!({"title": title, "password": "x"})));
+    ask(&mut phone, "group", json!({"name": "Mine", "colour": 1, "put": [a, c]}));
+    // The form is open with A and C in it. Meanwhile the PC puts B in and gives it another colour.
+    ask(&mut phone, "member", json!({"key": b, "name": "Mine", "on": true}));
+    ask(&mut phone, "group", json!({"was": "Mine", "colour": 6}));
+    let inside = |phone: &mut Phone, name: &str| ask(phone, "rows", json!({"group": name})).as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    ask(&mut phone, "group", json!({"was": "Mine", "name": "Ours", "out": [c]}));
+    assert_eq!(inside(&mut phone, "Ours"), ["A", "B"]);
+    assert_eq!(ask(&mut phone, "groups", json!({}))[0]["colour"], 6);
+    ask(&mut phone, "group", json!({"was": "Ours", "colour": 3, "put": [c]}));
+    assert_eq!((ask(&mut phone, "groups", json!({}))[0]["name"].clone(), inside(&mut phone, "Ours").len()), (json!("Ours"), 3));
+    for with in [json!({"was": "Ours", "name": " "}), json!({"put": [a]}), json!({"was": "Gone", "put": [a]})] {
+        assert!(phone.call("group", &with, NOW * 1000).is_err(), "{with}");
+    }
+    // A code that was ticked, and got its login before that was saved.
+    let code = ask(&mut phone, "save", json!({"title": "", "password": "", "code": GITHUB}));
+    ask(&mut phone, "save", json!({"title": "GitHub", "username": "alexplays", "password": "x", "url": "github.com"}));
+    ask(&mut phone, "group", json!({"was": "Ours", "put": [code]}));
+    assert!(inside(&mut phone, "Ours").contains(&"GitHub".to_owned()));
+}
+
+#[test]
+fn a_code_comes_back_only_where_nobody_has_it() {
+    let folder = Folder::new("back");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let codes = |phone: &mut Phone| ask(phone, "rows", json!({"only": "codes"})).as_array().unwrap().len();
+    let key = ask(&mut phone, "save", json!({"title": "", "password": "", "code": GITHUB}));
+    ask(&mut phone, "remove", json!({"key": key}));
+    // Another entry got the same key meanwhile.
+    ask(&mut phone, "save", json!({"title": "Work", "username": "sam", "password": "x", "code": "JBSWY3DPEHPK3PXP"}));
+    assert_eq!(phone.call("restore", &json!({"at": 0, "code": true}), NOW * 1000).unwrap_err(), "Work has this code already.");
+    assert_eq!((codes(&mut phone), ask(&mut phone, "bin", json!({})).as_array().unwrap().len()), (1, 1));
+    // Two in the bin, and the first one pressed twice.
+    for title in ["One", "Two"] {
+        let key = ask(&mut phone, "save", json!({"title": title, "password": "x"}));
+        ask(&mut phone, "remove", json!({"key": key}));
+    }
+    let first = ask(&mut phone, "bin", json!({}))[0].clone();
+    ask(&mut phone, "restore", first.clone());
+    assert!(phone.call("restore", &first, NOW * 1000).unwrap_err().contains("any more"));
+    assert_eq!(ask(&mut phone, "bin", json!({})).as_array().unwrap().iter().map(|one| one["name"].as_str().unwrap()).collect::<Vec<_>>(), ["One", "GitHub"]);
+}
+
+#[test]
+fn how_many_wear_a_logo_of_ones_own() {
+    let folder = Folder::new("worn");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let key = ask(&mut phone, "save", json!({"title": "Corner Bakery", "username": "alex", "password": "one", "code": "JBSWY3DPEHPK3PXP"}));
+    ask(&mut phone, "save", json!({"title": "Else", "password": "two"}));
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(60, 60, image::Rgba([224, 122, 47, 255])).write_to(&mut picture, image::ImageFormat::Png).unwrap();
+    phone.add_logo(key.as_str().unwrap(), picture.get_ref(), NOW).unwrap();
+    let own = ask(&mut phone, "logos", json!({}))["own"][0].clone();
+    // A login and its code are one entry. One that goes by the name counts too.
+    assert_eq!(ask(&mut phone, "worn", json!({"icon": own})), 1);
+    ask(&mut phone, "save", json!({"title": "Corner Bakery", "username": "sam", "password": "three"}));
+    assert_eq!(ask(&mut phone, "worn", json!({"icon": own})), 2);
+    assert_eq!((ask(&mut phone, "worn", json!({"icon": 40_250})), ask(&mut phone, "worn", json!({}))), (json!(0), json!(0)));
+}
+
+#[test]
+fn thousands_with_the_same_name_take_no_longer() {
+    let folder = Folder::new("thousands");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let mut table = String::from("name,url,username,password\n");
+    for i in 0..4000 {
+        table += &format!("Shop,https://site{i}.example,alex,made up {i}\n");
+    }
+    phone.read_file("made up.csv", table.as_bytes(), None).unwrap();
+    ask(&mut phone, "bring in", json!({}));
+    let start = std::time::Instant::now();
+    let rows = ask(&mut phone, "rows", json!({}));
+    let took = start.elapsed();
+    // Still told apart, by the site.
+    assert!(rows.as_array().unwrap().iter().all(|row| row["apart"].as_str().unwrap().ends_with(".example")));
+    assert!(took.as_millis() < 500, "{took:?}");
+}
+
+/// A new code for an entry that has one takes its place, as after setting two-factor up again on a site.
+#[test]
+fn a_new_code_takes_the_place_of_the_old_one() {
+    let folder = Folder::new("newcode");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let ask = |phone: &mut Phone, what: &str, with: Value| phone.call(what, &with, NOW * 1000).unwrap_or_else(|e| panic!("{what}: {e}"));
+    for password in ["", "secret"] {
+        let title = format!("Corner {password}");
+        let key = ask(&mut phone, "save", json!({"title": title, "username": "alex", "password": password, "code": if password.is_empty() { "NB2W45DFOIZA2345" } else { "NB2W45DFOIZA2346" }}));
+        ask(&mut phone, "group", json!({"was": "", "name": title, "put": [key], "out": []}));
+        let before = ask(&mut phone, "entry", json!({"key": key}));
+        let new = if password.is_empty() { "GEZDGNBVGY3TQOJQ" } else { "GEZDGNBVGY3TQOJR" };
+        let saved = ask(&mut phone, "save", json!({"key": key, "title": title, "username": "alex", "password": password, "code": format!("otpauth://totp/Other:sam?secret={new}&issuer=Other")}));
+        let after = ask(&mut phone, "entry", json!({"key": saved}));
+        assert_eq!((&after["name"], &after["user"]), (&before["name"], &before["user"]));
+        assert_ne!(after["code"], before["code"]);
+        let group = ask(&mut phone, "rows", json!({"search": "", "only": "", "group": title}));
+        assert_eq!(group.as_array().unwrap().len(), 1);
+    }
+    assert_eq!(ask(&mut phone, "bin", json!({})).as_array().unwrap().len(), 2);
+    // One that belongs to another entry stays there.
+    let other = ask(&mut phone, "save", json!({"title": "Else", "username": "", "password": "x"}));
+    let no = phone.call("save", &json!({"key": other, "title": "Else", "password": "x", "code": "GEZDGNBVGY3TQOJR"}), NOW * 1000).unwrap_err();
+    assert_eq!(no, "Corner secret has this code already.");
+}
+
+#[test]
+fn a_new_name_or_a_second_login_leaves_the_code_where_it_is() {
+    let folder = Folder::new("rename");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let ask = |phone: &mut Phone, what: &str, with: Value| phone.call(what, &with, NOW * 1000).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let key = ask(&mut phone, "save", json!({"title": "GitLab", "username": "alexplays", "password": "x"}));
+    ask(&mut phone, "add codes", json!({"text": "otpauth://totp/GitLab:alexplays?secret=NB2W45DFOIZA2345&issuer=GitLab"}));
+    let has = |phone: &mut Phone| phone.call("entry", &json!({"key": key}), NOW * 1000).unwrap()["code"].is_string();
+    assert!(has(&mut phone));
+    ask(&mut phone, "save", json!({"title": "GitLab", "username": "sam", "password": "y"}));
+    assert!(has(&mut phone));
+    ask(&mut phone, "save", json!({"key": key, "title": "Work repo", "username": "al", "password": "x"}));
+    assert!(has(&mut phone));
+}
+
+fn code_of(phone: &mut Phone, key: &Value) -> Value {
+    ask(phone, "entry", json!({"key": key}))["code"].clone()
+}
+
+#[test]
+fn a_new_code_never_makes_another_entry_vanish() {
+    let folder = Folder::new("vanish");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let a = ask(&mut phone, "save", json!({"title": "Router", "username": "alex", "password": "", "code": "NB2W45DFOIZA2345"}));
+    ask(&mut phone, "save", json!({"title": "Garage", "username": "sam", "password": "", "code": "GEZDGNBVGY3TQOJQ"}));
+    // The key of the garage, put in at the router by mistake.
+    let done = phone.call("save", &json!({"key": a, "title": "Router", "username": "alex", "password": "", "code": "GEZDGNBVGY3TQOJQ"}), NOW * 1000);
+    let names: Vec<String> = ask(&mut phone, "rows", json!({})).as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_owned()).collect();
+    assert!(names.contains(&"Garage".to_owned()) && names.contains(&"Router".to_owned()), "{names:?} {done:?}");
+    assert_eq!(done.unwrap_err(), "Garage has this code already.");
+}
+
+#[test]
+fn a_counter_goes_on_where_it_was_in_its_new_place() {
+    let folder = Folder::new("counter");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let link = "otpauth://hotp/Door:alex?secret=GEZDGNBVGY3TQOJQ&issuer=Door&counter=0";
+    let alone = ask(&mut phone, "save", json!({"title": "", "password": "", "code": link}));
+    for _ in 0..5 {
+        ask(&mut phone, "next", json!({"key": alone}));
+    }
+    let now = code_of(&mut phone, &alone);
+    // It belongs to a login that has an old one.
+    let login = ask(&mut phone, "save", json!({"title": "Office", "username": "x", "password": "y", "code": "NB2W45DFOIZA2345"}));
+    ask(&mut phone, "save", json!({"key": login, "title": "Office", "username": "x", "password": "y", "code": link}));
+    assert_eq!(code_of(&mut phone, &login), now);
+}
+
+#[test]
+fn the_same_key_with_other_details_puts_them_right() {
+    let folder = Folder::new("details");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    for password in ["", "y"] {
+        let key = if password.is_empty() { "NB2W45DFOIZA2345" } else { "NB2W45DFOIZA2346" };
+        let entry = ask(&mut phone, "save", json!({"title": format!("Office{password}"), "username": "x", "password": password, "code": key}));
+        // The site's QR code says eight digits.
+        ask(&mut phone, "save", json!({"key": entry, "title": format!("Office{password}"), "username": "x", "password": password, "code": format!("otpauth://totp/Office:x?secret={key}&issuer=Office&digits=8")}));
+        assert_eq!(code_of(&mut phone, &entry).as_str().unwrap().len(), 8, "{password:?}");
+        // The key alone says nothing about them, so they stay.
+        ask(&mut phone, "save", json!({"key": entry, "title": format!("Office{password}"), "username": "x", "password": password, "code": key}));
+        assert_eq!(code_of(&mut phone, &entry).as_str().unwrap().len(), 8, "{password:?}");
+    }
+}
+
+#[test]
+fn a_code_stays_through_a_new_name_after_its_first_login_went() {
+    let folder = Folder::new("stale");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    let first = ask(&mut phone, "save", json!({"title": "GitHub", "username": "alexplays", "password": "a", "code": "JBSWY3DPEHPK3PXP"}));
+    ask(&mut phone, "remove", json!({"key": first}));
+    let next = ask(&mut phone, "save", json!({"title": "GitHub", "username": "alexplays", "password": "b"}));
+    assert!(code_of(&mut phone, &next).is_string());
+    ask(&mut phone, "save", json!({"key": next, "title": "Work repo", "username": "al", "password": "b"}));
+    assert!(code_of(&mut phone, &next).is_string(), "the code fell off");
+}
+
+#[test]
+fn a_new_code_keeps_what_was_said_about_the_old_one() {
+    let folder = Folder::new("kept apart");
+    // Set apart on the PC from the login with its name, and used a lot.
+    let mut contents = Contents::default();
+    contents.accounts.push(Account::from_key("GitHub", "alexplays", "JBSWY3DPEHPK3PXP").unwrap());
+    let old = contents.accounts[0].id();
+    contents.links.insert(old.clone(), None);
+    contents.uses.insert(old.clone(), 9);
+    contents.uses.insert("a".into(), 3);
+    let copy = vault_of("made up", vec![login("a", "GitHub", "alexplays", "p", "github.com")], contents);
+    let mut phone = Phone::new(&folder.0);
+    phone.take(&copy, "made up", NOW).unwrap();
+    let new = ask(&mut phone, "save", json!({"key": old, "title": "GitHub", "username": "alexplays", "password": "", "code": "NB2W45DFOIZA2345"}));
+    let rows = ask(&mut phone, "rows", json!({}));
+    assert_eq!(rows.as_array().unwrap().len(), 2, "it went to the login");
+    assert_eq!(rows[0]["key"], new, "it's not at the top any more");
+}
+
+#[test]
+fn unlinked_and_linked_again_undoes_nothing() {
+    let folder = Folder::new("relink");
+    let (mut phone, mut pc, mut contents, mut open, letter, _) = linked(&folder);
+    let mut file = phone.step(Some(&letter), NOW * 1000).unwrap().letter.unwrap_or(letter);
+    let mut clock = (NOW + 10) * 1000;
+    file = pc.step(Some(&file), &mut contents, &mut open, clock).unwrap().letter.unwrap_or(file);
+    let of = |phone: &mut Phone| ask(phone, "rows", json!({"only": "passwords"})).as_array().unwrap().iter().map(|row| row["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let first = of(&mut phone)[0].clone();
+    let extra = ask(&mut phone, "save", json!({"title": "Only here", "password": "x"})).as_str().unwrap().to_owned();
+    file = phone.step(Some(&file), clock + 1000).unwrap().letter.unwrap_or(file);
+    file = pc.step(Some(&file), &mut contents, &mut open, clock + 2000).unwrap().letter.unwrap_or(file);
+    ask(&mut phone, "unlink", json!({}));
+    assert!(ask(&mut phone, "linked", json!({})).is_null() && phone.step(Some(&file), clock).is_err());
+    // Apart, one is removed here and another added there. It's locked and opened in between.
+    phone.call("remove", &json!({"key": extra}), clock + 60_000).unwrap();
+    phone.lock();
+    assert!(phone.unlock("made up").unwrap());
+    assert!(ask(&mut phone, "linked", json!({})).is_null());
+    open.logins.push(login("new", "There", "", "y", ""));
+    clock += 100_000;
+    file = pc.step(Some(&file), &mut contents, &mut open, clock).unwrap().letter.unwrap_or(file);
+    assert!(phone.link(&pc.code(), "on the PC", "phone", &file).unwrap());
+    for n in 1..4 {
+        file = phone.step(Some(&file), clock + n * 2000).unwrap().letter.unwrap_or(file);
+        file = pc.step(Some(&file), &mut contents, &mut open, clock + n * 2000 + 1000).unwrap().letter.unwrap_or(file);
+    }
+    let here = of(&mut phone);
+    assert!(here.contains(&"new".to_owned()) && here.contains(&first) && !here.contains(&extra), "{here:?}");
+    assert!(!open.logins.iter().any(|l| l.id == extra) && open.removed.iter().any(|l| l.id == extra));
+    assert!(phone.step(Some(&file), clock + 20_000).unwrap().letter.is_none());
+}

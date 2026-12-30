@@ -9,6 +9,7 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -18,8 +19,11 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -47,6 +51,51 @@ final class Look {
     static int dp(float n) { return Math.round(n * density); }
 
     static boolean moves(Context context) { return ValueAnimator.areAnimatorsEnabled(); }
+
+    /** The green tick once something is copied, for a second and a half. With Android's animations off it's there at once, and gone at once. */
+    static void tick(View page, java.util.function.Consumer<Float> shown, Runnable over) {
+        page.removeCallbacks(over);
+        if (!moves(page.getContext())) {
+            shown.accept(1f);
+            page.postDelayed(over, 1500);
+            return;
+        }
+        ValueAnimator out = ValueAnimator.ofFloat(0, 1, 1, 1, 1, 0).setDuration(1500);
+        out.addUpdateListener(a -> shown.accept((float) a.getAnimatedValue()));
+        out.start();
+    }
+
+    /** What a press and holding it do, for who hears Stash instead of seeing it. What it is comes first, from its own words. */
+    static void does(View view, String press, String hold) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View of, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(of, info);
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, press));
+                if (hold != null) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, hold));
+            }
+        });
+    }
+
+    /** A narrow screen, or larger letters than usual, so not everything fits on one line. */
+    static boolean tight(Context context) {
+        android.content.res.Configuration now = context.getResources().getConfiguration();
+        return now.fontScale > 1 || now.screenWidthDp < 400;
+    }
+
+    /** Goes on to another line where it would be cut off, but only on such a screen. */
+    static TextView whole(TextView words, int lines) {
+        if (!tight(words.getContext())) return words;
+        words.setSingleLine(false);
+        words.setMaxLines(lines);
+        words.setEllipsize(TextUtils.TruncateAt.END);
+        return words;
+    }
+
+    /** How wide those words are, in dp. */
+    static float wide(TextView words) { return words.getPaint().measureText(words.getText().toString()) / density; }
+
+    /** How wide the screen is, or Stash's part of it, in dp. */
+    static float across(Context context) { return context.getResources().getConfiguration().screenWidthDp; }
 
     static SharedPreferences settings(Context context) { return context.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
@@ -215,11 +264,31 @@ final class Look {
         card.addView(line, at);
     }
 
-    /** How long ago that was, in words. In unix seconds. */
+    private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+
+    /** How long ago that was, in words. In unix seconds. All of Stash is in English, so this is too, whatever the phone is in. */
     static String ago(long when) {
-        if (Math.abs(Core.now() / 1000 - when) < 90) return "Just now";
-        return android.text.format.DateUtils.getRelativeTimeSpanString(when * 1000, Core.now(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+        String out = since(when);
+        return Character.toUpperCase(out.charAt(0)) + out.substring(1);
     }
+
+    /** The same to go on with after another word, like "Changed". */
+    static String since(long when) {
+        long gone = Core.now() / 1000 - when;
+        // The clocks of two devices are never quite the same.
+        if (gone < 90 && gone > -86_400) return "just now";
+        if (gone >= 0 && gone < 3600) return many(gone / 60, "minute");
+        if (gone >= 0 && gone < 86_400) return many(gone / 3600, "hour");
+        java.time.LocalDate day = day(when);
+        long days = java.time.temporal.ChronoUnit.DAYS.between(day, day(Core.now() / 1000));
+        if (days == 1) return "yesterday";
+        if (days > 1 && days < 7) return many(days, "day");
+        return day.getDayOfMonth() + " " + MONTHS[day.getMonthValue() - 1] + " " + day.getYear();
+    }
+
+    private static String many(long many, String what) { return many + " " + what + (many == 1 ? " ago" : "s ago"); }
+
+    private static java.time.LocalDate day(long when) { return java.time.Instant.ofEpochSecond(when).atZone(java.time.ZoneId.systemDefault()).toLocalDate(); }
 
     static int mix(int from, int to, float much) {
         float less = 1 - much;
@@ -338,6 +407,8 @@ final class Look {
             paint.setTextSize(size * .46f);
             paint.setTextAlign(Paint.Align.CENTER);
             canvas.drawText(letter, spot.centerX(), spot.centerY() + size * .165f, paint);
+            // Or it would be a little paler each time it's drawn.
+            paint.setAlpha(before);
         }
 
         @Override public int getIntrinsicWidth() { return size; }
@@ -345,6 +416,58 @@ final class Look {
         @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
         @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Lets what's small to press be pressed a little beside it too, where nothing else is, as a finger is wider than it looks. */
+    static void reach(ViewGroup in) { in.setTouchDelegate(new Reach(in)); }
+
+    private static final class Reach extends TouchDelegate {
+        private final ViewGroup in;
+        private View on;
+
+        Reach(ViewGroup in) {
+            super(new Rect(), in);
+            this.in = in;
+        }
+
+        /** Where a finger finds it: at least 44 by 44. */
+        private static Rect around(View one) {
+            Rect out = new Rect(one.getLeft(), one.getTop(), one.getRight(), one.getBottom());
+            out.inset(-Math.max(0, dp(44) - out.width() + 1) / 2, -Math.max(0, dp(44) - out.height() + 1) / 2);
+            return out;
+        }
+
+        private View at(float x, float y) {
+            for (int i = 0; i < in.getChildCount(); i++) {
+                View one = in.getChildAt(i);
+                if (one.getVisibility() == View.VISIBLE && one.isClickable() && around(one).contains((int) x, (int) y)) return one;
+            }
+            return null;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent touch) {
+            int what = touch.getActionMasked();
+            if (what == MotionEvent.ACTION_DOWN) on = at(touch.getX(), touch.getY());
+            if (on == null) return false;
+            View one = on;
+            if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) on = null;
+            MotionEvent there = MotionEvent.obtain(touch);
+            // In its middle, or well outside of it once the finger has moved away.
+            Rect near = around(one);
+            near.inset(-dp(8), -dp(8));
+            if (near.contains((int) touch.getX(), (int) touch.getY())) there.setLocation(one.getWidth() / 2f, one.getHeight() / 2f);
+            else there.setLocation(-dp(99), -dp(99));
+            boolean out = one.dispatchTouchEvent(there);
+            there.recycle();
+            return out;
+        }
+
+        @Override public AccessibilityNodeInfo.TouchDelegateInfo getTouchDelegateInfo() {
+            java.util.Map<android.graphics.Region, View> out = new java.util.HashMap<>();
+            for (int i = 0; i < in.getChildCount(); i++) if (in.getChildAt(i).getVisibility() == View.VISIBLE && in.getChildAt(i).isClickable()) out.put(new android.graphics.Region(around(in.getChildAt(i))), in.getChildAt(i));
+            // Android wants at least one.
+            return out.isEmpty() ? super.getTouchDelegateInfo() : new AccessibilityNodeInfo.TouchDelegateInfo(out);
+        }
     }
 
     /** What shows that something is pressed: it grows from the middle. */

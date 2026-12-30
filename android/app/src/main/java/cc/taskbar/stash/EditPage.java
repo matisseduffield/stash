@@ -21,11 +21,14 @@ import org.json.JSONObject;
 
 /** A new login, or changing one. A new one starts with a strong password of its own. */
 final class EditPage extends Page {
-    private final String key;
+    private String key;
     private final EditText title, username, password, url, notes, code;
     private final TextView save, heading;
     private final ImageView eye;
     private boolean seen, warned, touched;
+    /** It has a password, or could have: not a code by itself. */
+    private boolean whole;
+    private View remove;
     private Runnable after;
     /** What it all said at first, so that only what's changed in here is saved, and nothing that came in from the PC since is undone. */
     private JSONObject from;
@@ -35,11 +38,15 @@ final class EditPage extends Page {
     private String logo;
     /** A new one of someone's own, which only gets kept with the rest. */
     private byte[] picture;
+    /** One that was chosen is still being read. */
+    boolean reading;
     private final ImageView face;
     /** The logo as it will be: whether it goes by the name, its number, or the new picture. */
     boolean named;
     Integer icon;
     private Bitmap mine;
+    /** What the logo is kept as that was picked for it before, for when the entry goes while it's changed in here. */
+    private String had;
 
     EditPage(MainActivity app, JSONObject entry, String name) {
         super(app);
@@ -96,8 +103,9 @@ final class EditPage extends Page {
             if (login) app.tried(() -> password.setText(Core.passwordOf(key)));
             url.setText(entry.optString("url"));
             notes.setText(entry.optString("notes"));
-            TextView remove = Look.text(app, "Remove", 16, true, Look.RED);
-            remove.setGravity(Gravity.CENTER);
+            whole = login;
+            remove = Look.text(app, "Remove", 16, true, Look.RED);
+            ((TextView) remove).setGravity(Gravity.CENTER);
             remove.setBackground(Look.round(0xFF2B2325, 16));
             Look.press(remove, 16, this::remove);
             Look.add(in, remove, -1, 54);
@@ -139,13 +147,16 @@ final class EditPage extends Page {
         try {
             if (picture != null) mine = Core.preview(picture);
         } catch (IllegalStateException e) {
+            // Then it keeps what it had.
             picture = null;
+            logo = null;
         }
         if (mine == null) app.tried(() -> {
             String name = name(), site = url.getText().toString();
             JSONObject found = logo == null ? Core.ask("look", "key", key, "title", name, "url", site) : Core.ask("look", "key", key, "title", name, "url", site, "logo", logo);
             icon = found.isNull("icon") ? null : found.optInt("icon");
             named = found.optBoolean("named");
+            if (!key.isEmpty() && logo == null) had = named || icon == null ? null : Core.ask("kept", "icon", icon);
         });
         show(face, 52, 22);
     }
@@ -172,8 +183,19 @@ final class EditPage extends Page {
 
     int tint() { return mine != null ? Look.tint(mine) : icon == null && name().isEmpty() ? 0xFF454A51 : Look.tint(icon, name()); }
 
-    /** One of someone's own may be gone. */
-    @Override void again() { face(); }
+    /** The entry may be gone, removed on the PC, and one of someone's own logos too. */
+    @Override void again() {
+        if (!key.isEmpty() && from != null && !bare && whole && known(key) == null) {
+            // What's in here is all there is of it, so saving makes a new one.
+            key = "";
+            from = null;
+            if (logo == null && picture == null) logo = had;
+            touched = true;
+            remove.setVisibility(GONE);
+            app.say("This was removed on your PC. Save to keep it.");
+        }
+        face();
+    }
 
     /** A code by itself, from a key that's typed or pasted. */
     EditPage(MainActivity app) {
@@ -212,9 +234,13 @@ final class EditPage extends Page {
     }
 
     private static JSONObject known(JSONObject draft) {
-        if (draft.optString("key").isEmpty()) return null;
+        return known(draft.optString("key"));
+    }
+
+    private static JSONObject known(String key) {
+        if (key.isEmpty()) return null;
         try {
-            return Core.ask("entry", "key", draft.optString("key"));
+            return Core.ask("entry", "key", key);
         } catch (IllegalStateException gone) {
             return null;
         }
@@ -240,7 +266,7 @@ final class EditPage extends Page {
         }
     }
 
-    private static View line(EditText of) { return (View) of.getParent(); }
+    private static View line(EditText of) { return (View) of.getTag(); }
 
     private static void without(EditText field) {
         LinearLayout card = (LinearLayout) line(field).getParent();
@@ -267,14 +293,23 @@ final class EditPage extends Page {
         LinearLayout line = Look.row(app);
         line.setMinimumHeight(Look.dp(58));
         Look.pad(line, 17, 0, 8, 0);
-        Look.margins(Look.add(line, Look.text(app, name, 15, false, Look.QUIET), 84, 0), 0, 0, 8, 0);
+        TextView words = Look.text(app, name, 15, false, Look.QUIET);
+        // With large letters the name goes above, or there'd be room for neither.
+        boolean above = Look.tight(app) && Look.wide(words) > 84;
+        LinearLayout both = above ? Look.column(app) : line;
+        Look.margins(Look.add(both, words, above ? -1 : 84, 0), 0, above ? 12 : 0, 8, 0);
         EditText out = Look.field(app, hint, secret);
         out.setTextSize(15.5f);
-        Look.pad(out, 0, 18, 0, 18);
+        Look.pad(out, 0, above ? 6 : 18, 0, above ? 12 : 18);
         out.setContentDescription(name);
-        Look.fill(line, out);
+        if (above) {
+            Look.add(both, out, -1, 0);
+            Look.fill(line, both);
+        } else Look.fill(line, out);
+        out.setTag(line);
         for (View one : right) Look.add(line, one, 42, 48);
         line.setOnClickListener(v -> app.showKeys(out));
+        Look.reach(line);
         Look.add(card, line, -1, 0);
         return out;
     }
@@ -304,13 +339,21 @@ final class EditPage extends Page {
         });
     }
 
-    private void scanned(String text) { code.setText(text); }
+    private void scanned(String text) {
+        code.setText(text);
+        if (!code.isEnabled()) app.say("This takes the place of the code that's here once you save.");
+    }
 
     private void save() {
         // It's on its way out already.
         if (!app.pages.contains(this)) return;
+        if (reading) {
+            app.say("Still reading the picture. One moment.");
+            return;
+        }
         app.tried(() -> {
-            String saved = Core.ask("save", "logo", logo, "from", from, "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
+            // Until a new picture is really kept, the logo it had stays.
+            String saved = Core.ask("save", "logo", picture == null ? logo : null, "from", from, "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
                 "url", url.getText().toString(), "notes", notes.getText().toString(), "code", code.getText().toString());
             if (after == null) Core.ask("drop draft");
             touched = false;
@@ -325,12 +368,13 @@ final class EditPage extends Page {
     private void remove() {
         if (!app.pages.contains(this)) return;
         app.tried(() -> {
+            JSONObject gone = Core.ask("entry", "key", key);
             Core.ask("remove", "key", key);
             Core.ask("drop draft");
             touched = false;
             app.close(this);
             app.changed();
-            app.say("Removed. You can put it back in the settings.");
+            app.say(gone.optBoolean("login") && gone.has("code") ? "Password removed. Its code is still here." : "Removed. You can put it back in the settings.");
         });
     }
 

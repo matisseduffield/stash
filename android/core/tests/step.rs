@@ -1,5 +1,5 @@
 //! Two or three devices with one letter between them.
-use stash::{groups::Group, logins::{Login, Passwords}, otp::Account, step::{self, Notebook, Step, Trouble}, vault::{self, Contents, Lock}};
+use stash::{groups::Group, own, logins::{Login, Passwords}, otp::Account, step::{self, Notebook, Step, Trouble}, vault::{self, Contents, Lock}};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -628,4 +628,56 @@ fn an_older_store_that_got_there_by_itself() {
     phone.step(&mut file, T + 10_000);
     same(&pc, &phone);
     assert!(pc.ids().contains("on the pc") && pc.contents.groups.len() == 1 && pc.login("github").notes.as_str() == "written on the phone" && pc.login("netflix").username == "newer");
+}
+
+fn drawn(shade: u8, name: &str) -> own::Logo {
+    own::Logo::drawn(&image::RgbaImage::from_fn(80, 80, |x, _| image::Rgba([x as u8, shade, 90, 255])), name).unwrap()
+}
+
+#[test]
+fn quiet_after_a_logo_was_removed() {
+    let (mut pc, mut phone, mut file) = pair();
+    let logo = drawn(10, "github");
+    assert!(own::add(&mut pc.contents, Some(&mut pc.open), logo.clone()));
+    pc.step(&mut file, T + 100_000);
+    phone.step(&mut file, T + 101_000);
+    own::remove(&mut phone.contents, Some(&mut phone.open), &logo.id);
+    for n in 0..3 {
+        phone.step(&mut file, T + 200_000 + n * 2000);
+        pc.step(&mut file, T + 201_000 + n * 2000);
+    }
+    assert!(pc.open.logos.is_empty());
+    let kept = file.clone();
+    for n in 0..6 {
+        let time = T + 300_000 + n * 60_000;
+        assert!(phone.step(&mut file, time).letter.is_none() && pc.step(&mut file, time + 1).letter.is_none());
+    }
+    assert!(file == kept);
+}
+
+#[test]
+fn a_logo_picked_here_while_it_is_removed_there_stays() {
+    let (mut pc, mut phone, mut file) = pair();
+    let logo = drawn(20, "somewhere");
+    assert!(own::add(&mut pc.contents, Some(&mut pc.open), logo.clone()));
+    pc.step(&mut file, T + 100_000);
+    phone.step(&mut file, T + 101_000);
+    own::remove(&mut pc.contents, Some(&mut pc.open), &logo.id);
+    phone.login("netflix").icon = Some(format!("{}{}", own::KEPT, logo.id));
+    pc.step(&mut file, T + 200_000);
+    phone.step(&mut file, T + 201_000);
+    pc.step(&mut file, T + 202_000);
+    for device in [&pc, &phone] {
+        assert!(device.open.logos.iter().any(|kept| kept.id == logo.id));
+    }
+}
+
+#[test]
+fn logos_come_along_with_a_copy() {
+    let (mut contents, mut open) = (Contents::default(), Passwords::default());
+    let (used, not) = (drawn(30, "a"), drawn(40, "b"));
+    open.logos_gone = vec![used.id.clone(), not.id.clone()];
+    open.logins.push(Login { id: "x".into(), icon: Some(format!("{}{}", own::KEPT, used.id)), ..Default::default() });
+    own::bring(&mut contents, &mut open, &[drawn(50, "c"), used.clone(), not]);
+    assert_eq!(open.logos.iter().map(|logo| logo.name.as_str()).collect::<Vec<_>>(), ["c", "a"]);
 }

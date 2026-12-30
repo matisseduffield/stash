@@ -157,7 +157,7 @@ final class BringPage extends Page {
         app.showKeys(password);
     }
 
-    private void unlock() { if (password != null && password.length() > 0) open(Core.typed(password.getText())); }
+    private void unlock() { if (!busy && password != null && password.length() > 0) open(Core.typed(password.getText())); }
 
     static String both(int passwords, int codes) {
         String one = passwords + (passwords == 1 ? " password" : " passwords"), two = codes + (codes == 1 ? " code" : " codes");
@@ -231,7 +231,8 @@ final class BringPage extends Page {
             int passwords = done.optInt("passwords"), codes = done.optInt("codes"), updated = done.optInt("updated"), groups = done.optInt("groups");
             app.close(this);
             app.changed();
-            app.say(passwords + codes > 0 ? both(passwords, codes) + " added." : updated > 0 ? both(updated, 0) + " updated." : groups + (groups == 1 ? " group added." : " groups added."));
+            // All of it may have come from the PC while this was open.
+            app.say(passwords + codes > 0 ? both(passwords, codes) + " added." : updated > 0 ? both(updated, 0) + " updated." : groups == 0 ? "Nothing new in it." : groups + (groups == 1 ? " group added." : " groups added."));
         });
     }
 
@@ -247,7 +248,8 @@ final class BringPage extends Page {
 
     @Override protected void onDetachedFromWindow() {
         forget();
-        if (Core.open()) Core.ask("leave");
+        // After whatever is still being read, or the screen would stand still until that's done.
+        InStep.work.execute(() -> Core.ask("leave"));
         super.onDetachedFromWindow();
     }
 }

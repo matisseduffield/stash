@@ -31,6 +31,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,6 +49,8 @@ final class ListPage extends Page {
     private final EditText search;
     private final ListView list;
     private final LinearLayout empty;
+    /** With large letters or on a small phone what's on an empty page doesn't fit either. */
+    private final ScrollView around;
     private final LinearLayout all;
     private final Name codes, logins;
     private final Glass glass;
@@ -81,6 +84,7 @@ final class ListPage extends Page {
     }
     private String copied;
     private float copiedMuch;
+    private final Runnable over = () -> copied(0);
     private long second = -1;
     private int tilesAcross = 3, cardsAcross = 1;
     private final Runnable tick = this::tick;
@@ -153,6 +157,7 @@ final class ListPage extends Page {
         chips = Look.row(app);
         // On the row itself, or the last one would end at the edge.
         Look.pad(chips, 14, 2, 14, 8);
+        Look.reach(chips);
         groups.addView(chips);
         Look.add(all, groups, -1, 0);
         FrameLayout middle = new FrameLayout(app);
@@ -166,9 +171,13 @@ final class ListPage extends Page {
         middle.addView(list, new FrameLayout.LayoutParams(-1, -1));
         empty = Look.column(app);
         empty.setGravity(Gravity.CENTER_HORIZONTAL);
-        FrameLayout.LayoutParams place = Look.at(-1, 0, Gravity.TOP);
-        Look.margins(place, 28, 84, 28, 0);
-        middle.addView(empty, place);
+        around = new ScrollView(app);
+        around.setVerticalScrollBarEnabled(false);
+        around.setClipToPadding(false);
+        // The search lies over the foot of it.
+        Look.pad(around, 28, 84, 28, 84);
+        around.addView(empty);
+        middle.addView(around, new FrameLayout.LayoutParams(-1, -1));
 
         View fade = new View(app);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x0016181A, Look.BACK}));
@@ -188,6 +197,7 @@ final class ListPage extends Page {
         plus = Look.button(app, Sign.PLUS, 23, Look.TEXT, "New", this::add);
         plus.setForeground(new Look.Grow(plus, Look.dp(23)));
         Look.add(glass, plus, 50, 48);
+        Look.reach(glass);
         glass.setOnClickListener(v -> app.showKeys(search));
         middle.addView(glass, place(0));
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -236,7 +246,7 @@ final class ListPage extends Page {
         }
         int was = onLogins ? 1 : 0, now = to ? 1 : 0;
         first[was] = list.getFirstVisiblePosition();
-        down[was] = list.getChildCount() == 0 ? 0 : list.getChildAt(0).getTop() - list.getPaddingTop();
+        down[was] = top();
         onLogins = to;
         Look.settings(app).edit().putBoolean("logins", to).apply();
         codes.set(!to, true);
@@ -325,6 +335,7 @@ final class ListPage extends Page {
         empty.removeAllViews();
         renewed();
         list.setVisibility(lines.isEmpty() ? GONE : VISIBLE);
+        around.setVisibility(lines.isEmpty() ? VISIBLE : GONE);
         if (lines.isEmpty()) nothing();
     }
 
@@ -346,7 +357,7 @@ final class ListPage extends Page {
             Look.margins(Look.add(card, mark, 38, 38), 0, 0, 14, 0);
         } else Look.margins(Look.add(card, new Coming(app), 44, 44), 0, 0, 13, 0);
         LinearLayout words = Look.column(app);
-        TextView name = Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT);
+        TextView name = Look.whole(Look.text(app, first ? "Update by itself?" : "Stash " + found, 15.5f, true, Look.TEXT), 3);
         TextView more = Look.words(app, first ? "Asks GitHub once a day" : going ? "Updating. Closes for a moment" : "A new version is out", 13, Look.QUIET);
         Look.add(words, name, 0, 0);
         Look.margins(Look.add(words, more, 0, 0), 0, 4, 0, 0);
@@ -372,6 +383,7 @@ final class ListPage extends Page {
             if (Math.max(name.getPaint().measureText(name.getText().toString()), more.getPaint().measureText(more.getText().toString())) <= left) Look.margins(Look.add(card, yes, 0, high), 10, 0, 0, 0);
             else {
                 if (no != null) Look.add(card, no, 42, 48);
+                Look.reach(card);
                 LinearLayout both = Look.column(app);
                 both.setBackground(card.getBackground());
                 card.setBackground(null);
@@ -382,6 +394,7 @@ final class ListPage extends Page {
             }
         }
         if (no != null) Look.add(card, no, 42, 48);
+        Look.reach(card);
         Look.add(strip, card, -1, 0);
         if (was || !isLaidOut()) return;
         // It pushes the codes down, so nobody should press the wrong one just then.
@@ -493,7 +506,7 @@ final class ListPage extends Page {
         String name = search.getText().toString().trim();
         boolean looked = !name.isEmpty();
         if (!group.isEmpty()) {
-            Look.margins(Look.add(empty, Look.text(app, onLogins ? "No passwords in " + group : "No codes in " + group, 19, true, Look.TEXT), 0, 0), 0, 24, 0, 22);
+            Look.margins(Look.add(empty, title(onLogins ? "No passwords in " + group : "No codes in " + group), 0, 0), 0, 24, 0, 22);
             offer(onLogins ? "Look in Codes" : "Look in Passwords", true, () -> turn(!onLogins));
             offer("Show all", false, () -> only(""));
             return;
@@ -503,12 +516,18 @@ final class ListPage extends Page {
         ImageView mark = Look.sign(app, looked ? Sign.SEARCH : onLogins ? Sign.KEY : Sign.CLOCK, 38, 0xFFFFFFFF);
         mark.setBackground(Look.round(looked ? Look.GREY : onLogins ? Look.BLUE : Look.ORANGE, 22));
         Look.margins(Look.add(empty, mark, 80, 80), 0, 0, 0, 20);
-        Look.margins(Look.add(empty, Look.text(app, looked ? "Not in here" : onLogins ? "No passwords yet" : "No codes yet", 19, true, Look.TEXT), 0, 0), 0, 0, 0, 22);
+        Look.margins(Look.add(empty, title(looked ? "Not in here" : onLogins ? "No passwords yet" : "No codes yet"), 0, 0), 0, 0, 0, 22);
         if (looked && other[0] > 0) offer(onLogins ? "Look in Codes" : "Look in Passwords", true, () -> turn(!onLogins));
         else if (onLogins) offer(looked ? "Add \"" + name + "\"" : "Add a password", true, () -> app.go(new EditPage(app, null, name)));
         else offer("Scan a code", true, () -> app.go(new ScanPage(app, null)));
         if (!looked && other[0] == 0) offer("Bring passwords in", false, () -> app.go(new BringPage(app)));
         if (!looked && other[0] == 0) offer("Link my PC", false, () -> app.go(new PcPage(app, null)));
+    }
+
+    private TextView title(String words) {
+        TextView out = Look.whole(Look.text(app, words, 19, true, Look.TEXT), 3);
+        out.setGravity(Gravity.CENTER);
+        return out;
     }
 
     private void offer(String words, boolean main, Runnable action) { Look.margins(Look.add(empty, Look.button(app, words, main, action), -1, 52), 0, 0, 0, 10); }
@@ -520,18 +539,22 @@ final class ListPage extends Page {
             Clip.copy(app, item.row.optString("code"));
             // This one is used up with that.
             if (item.row.optLong("period") == 0) Core.ask("next", "key", item.key());
-            Core.ask("used", "key", item.key());
             if (item.row.optLong("period") == 0) fresh(item, Core.<JSONObject>ask("entry", "key", item.key()).optString("code"));
-            // It has no tile to open it with.
-            if (!item.row.optBoolean("login")) app.say("Hold it to open it.");
+            Core.used(item.key());
+            // It has no tile to open it with. Once is enough to know that.
+            if (!item.row.optBoolean("login") && !Look.settings(app).getBoolean("held", false)) {
+                Look.settings(app).edit().putBoolean("held", true).apply();
+                app.say("Hold it to open it.");
+            }
             copied = item.key();
-            ValueAnimator shown = ValueAnimator.ofFloat(0, 1, 1, 1, 1, 0).setDuration(1500);
-            shown.addUpdateListener(a -> {
-                copiedMuch = (float) a.getAnimatedValue();
-                touch();
-            });
-            shown.start();
+            Look.tick(this, this::copied, over);
+            announceForAccessibility("Code copied");
         });
+    }
+
+    private void copied(float much) {
+        copiedMuch = much;
+        touch();
     }
 
     private static void fresh(Item item, String code) {
@@ -553,7 +576,7 @@ final class ListPage extends Page {
     private void tick() {
         // Nothing has to run while nobody can see it.
         if (!app.seen) return;
-        if (Core.slow) {
+        if (Core.slow || CheckPage.busy) {
             postDelayed(tick, 100);
             return;
         }
@@ -576,7 +599,7 @@ final class ListPage extends Page {
                 }
             });
         }
-        if (isShown()) touch();
+        if (!onLogins && !lines.isEmpty() && isShown()) touch();
         postDelayed(tick, 100);
     }
 
@@ -588,15 +611,68 @@ final class ListPage extends Page {
         });
         // A tablet or a phone on its side has room for more.
         float room = width / Look.density;
-        int tiles = Math.max(3, Math.round(room / 137)), cards = Math.max(1, Math.round(room / 410));
+        int tiles = tiles(room), cards = Math.max(1, Math.round(room / 410));
         if (tiles == tilesAcross && cards == cardsAcross) return;
         tilesAcross = tiles;
         cardsAcross = cards;
         post(() -> {
+            int other = onLogins ? 0 : 1, seen = list.getFirstVisiblePosition(), top = top();
+            boolean same = onLogins && inLines;
+            int at = before(same ? seen : mostly(seen, top)), there = mostly(first[other], down[other]) * (onLogins ? cardsWere : tilesWere);
             // Lines made for another width can't be used again.
             list.setAdapter(adapter);
-            if (Core.open()) again();
+            if (!Core.open()) return;
+            again();
+            list.setSelectionFromTop(line(at), same ? top : 0);
+            // The other tab too, for when that's opened again.
+            if (onLogins || !inLines) {
+                first[other] = there / (onLogins ? cardsAcross : tilesAcross);
+                down[other] = 0;
+            }
+            cardsWere = cardsAcross;
+            tilesWere = tilesAcross;
         });
+    }
+
+    /** How many tiles fit beside each other. Very large letters need wider ones, or little would be left of the names. */
+    private static int tiles(float room) {
+        int out = Math.max(3, Math.round(room / 137));
+        float letter = Look.sp(13.5f) / Look.density;
+        return letter < 13.5f * 1.4f ? out : Math.max(2, Math.min(out, (int) ((room - 28 + 10) / (letter * 5 + 12 + 10))));
+    }
+
+    /** How many were beside each other when the places in the two tabs were written down. */
+    private int tilesWere = 3, cardsWere = 1;
+
+    /** The first line that's really seen, as of the one above it there may only be the edge. */
+    private static int mostly(int line, int top) { return top < -Look.dp(50) ? line + 1 : line; }
+
+    /** How many logins or codes come before that line. */
+    private int before(int line) {
+        int out = 0;
+        for (int i = 0; i < Math.min(line, lines.size()); i++) out += many(lines.get(i));
+        return out;
+    }
+
+    /** The line that one is on. */
+    private int line(int item) {
+        for (int i = 0; i < lines.size(); i++) if ((item -= many(lines.get(i))) < 0) return i;
+        return 0;
+    }
+
+    private static int many(Object line) { return line instanceof Cards cards ? cards.items.size() : line instanceof Tiles tiles ? tiles.items.size() : 1; }
+
+    /** How far the first line that's seen is from where the list begins. */
+    private int top() { return list.getChildCount() == 0 ? 0 : list.getChildAt(0).getTop() - list.getPaddingTop(); }
+
+    /** Made anew with all it was on. */
+    @Override void resized() {
+        int at = before(mostly(list.getFirstVisiblePosition(), top()));
+        ListPage now = new ListPage(app);
+        replace(now);
+        now.group = group;
+        if (search.length() > 0) now.search.setText(search.getText()); else now.again();
+        now.list.setSelection(now.line(at));
     }
 
     @Override void wake() {
@@ -662,6 +738,7 @@ final class ListPage extends Page {
             logo = Look.logo(now.icon(), now.name, 40);
             setBackground(Look.slope(Look.tint(now.icon(), now.row.optString("name")), 0xFF25282B, 18));
             setContentDescription("Copy the code for " + now.said());
+            Look.does(this, "Copy", "Open");
             invalidate();
         }
 

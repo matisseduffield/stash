@@ -36,9 +36,21 @@ public class MainActivity extends Activity {
     private boolean away;
     private long left;
     private boolean back;
-    private final Runnable shut = this::lock;
+    /** The screen went dark since this window was last seen. */
+    private boolean went;
+    /** Locks later, also if Android takes the window away before that. */
+    private static final Handler clock = new Handler(Looper.getMainLooper());
+    /** When Stash was last left, and until when it may stay open. A timer stands still while the phone sleeps, so every new window looks at this too. */
+    private static long since, until;
+    private final Runnable shut = () -> {
+        // A window that's gone has no say over the one someone is at now. That one locks when it's left itself.
+        if (!isDestroyed() || there.stream().noneMatch(one -> one.seen)) lock();
+    };
     private final BroadcastReceiver dark = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { lock(); }
+        @Override public void onReceive(Context context, Intent intent) {
+            went = true;
+            lock();
+        }
     };
 
     @Override protected void onCreate(Bundle state) {
@@ -52,6 +64,7 @@ public class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         Look.ready(this);
         Core.start(this);
+        if (Core.open() && since != 0 && there.stream().noneMatch(one -> one.seen) && (Core.now() >= until || Core.now() < since)) lock();
         root = new FrameLayout(this);
         root.setBackgroundColor(Look.BACK);
         root.setFilterTouchesWhenObscured(true);
@@ -71,7 +84,7 @@ public class MainActivity extends Activity {
     /** Would nothing be lost if Android ended Stash right now? Only on pages where nothing is typed or half done, and never while something is being filled in. */
     static boolean idle() {
         for (MainActivity one : there) {
-            if (one.away || one instanceof FillActivity && !one.isFinishing()) return false;
+            if (one.away || one instanceof FillActivity over && over.busy()) return false;
             for (Page page : one.pages) if (!(page instanceof ListPage || page instanceof EntryPage || page instanceof CheckPage || page instanceof SettingsPage || page instanceof SettingsPage.AboutPage || page instanceof Door)) return false;
         }
         return true;
@@ -89,7 +102,7 @@ public class MainActivity extends Activity {
         tried(() -> {
             JSONObject draft = Core.ask("draft");
             if (draft == null) return;
-            go(new EditPage(this, draft));
+            go(draft.optBoolean("group") ? new GroupsPage.One(this, draft) : new EditPage(this, draft));
             say("This wasn't saved yet.");
         });
         step();
@@ -98,7 +111,7 @@ public class MainActivity extends Activity {
 
     /** What's half typed on a page is sealed and put away, so that leaving for a moment, or Stash locking, doesn't lose it. */
     void draft() {
-        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof EditPage edit) tried(edit::keep);
+        if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof EditPage edit) tried(edit::keep); else if (page instanceof GroupsPage.One group) tried(group::keep);
     }
 
     /** Runs something that needs Stash to be open. If it was locked meanwhile, that's what shows. */
@@ -160,6 +173,8 @@ public class MainActivity extends Activity {
         List<Page> old = new ArrayList<>(pages);
         pages.clear();
         pages.add(page);
+        // One that's still sliding away isn't among the pages any more.
+        if (page instanceof Door) root.removeAllViews();
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         if (page instanceof Door) {
             // Nothing of what was there stays on for even a moment, or could still be typed in.
@@ -178,7 +193,7 @@ public class MainActivity extends Activity {
         page.setAlpha(0);
         page.setTranslationX(Look.dp(36));
         page.animate().alpha(1).translationX(0).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
-        under.animate().translationX(-Look.dp(18)).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
+        under.animate().translationX(-Look.dp(18)).setInterpolator(Look.EASE).setDuration(Look.SMOOTH).withEndAction(() -> { if (pages.indexOf(under) < pages.size() - 1) under.setVisibility(View.INVISIBLE); });
     }
 
     void close(Page page) {
@@ -186,6 +201,7 @@ public class MainActivity extends Activity {
         if (at < 1) return;
         hideKeys();
         pages.remove(at);
+        if (at == pages.size()) pages.get(at - 1).setVisibility(View.VISIBLE);
         if (at == pages.size()) pages.get(at - 1).animate().translationX(0).setInterpolator(Look.EASE).setDuration(Look.SMOOTH);
         page.animate().alpha(0).translationX(Look.dp(36)).setInterpolator(Look.EASE).setDuration(Look.SMOOTH).withEndAction(() -> root.removeView(page));
         page.setEnabled(false);
@@ -207,6 +223,7 @@ public class MainActivity extends Activity {
     /** A few words at the foot that go away by themselves. */
     void say(String what) {
         if (what == null) return;
+        if (what.contains("os error 28")) what = "Your phone is full, so that wasn't saved.";
         if (note != null) root.removeView(note);
         TextView now = note = Look.words(this, what, 15, Look.TEXT);
         now.setBackground(Look.round(0xFF34383B, 14));
@@ -218,8 +235,15 @@ public class MainActivity extends Activity {
         root.addView(now, at);
         now.setAlpha(0);
         now.setTranslationY(Look.dp(10));
-        now.animate().alpha(1).translationY(0).setDuration(Look.SMOOTH).setInterpolator(Look.EASE);
-        main.postDelayed(() -> now.animate().alpha(0).setDuration(Look.SMOOTH).withEndAction(() -> root.removeView(now)), 2800);
+        // Only once it can be seen, as that's what makes TalkBack say it.
+        now.animate().alpha(1).translationY(0).setDuration(Look.SMOOTH).setInterpolator(Look.EASE).withEndAction(() -> now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE));
+        main.postDelayed(() -> now.animate().alpha(0).setDuration(Look.SMOOTH).withEndAction(() -> root.removeView(now)), stays(what));
+    }
+
+    /** The longer it is, the longer it takes to read. Whoever told Android they need more time gets that. */
+    private int stays(String what) {
+        int out = Math.max(2800, Math.min(6000, 1200 + 55 * what.length()));
+        return getSystemService(android.view.accessibility.AccessibilityManager.class).getRecommendedTimeoutMillis(out, android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT);
     }
 
     /** Runs something that can fail, and says why if it does. */
@@ -245,17 +269,17 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ locking
 
     void lock() {
-        main.removeCallbacks(shut);
+        clock.removeCallbacks(shut);
         for (MainActivity one : there) one.draft();
         if (Core.open()) Core.close();
         doors();
     }
 
     /** It's locked, so no window shows anything any more. */
-    static void doors() { for (MainActivity one : new ArrayList<>(there)) if (!one.isFinishing() && !one.isDestroyed() && one.root != null && (one.pages.isEmpty() || !(one.pages.get(0) instanceof Door))) one.door(); }
+    static void doors() { for (MainActivity one : new ArrayList<>(there)) if (!one.isFinishing() && !one.isDestroyed() && one.root != null && (one.pages.isEmpty() || !(one.pages.get(0) instanceof Door door && door.forget()))) one.door(); }
 
     /** Someone left while the password was still being looked at, when there was nothing to lock yet. */
-    boolean gone() { return isDestroyed() || left != 0 && lockAfter(this) == 0; }
+    boolean gone() { return isDestroyed() || left != 0 && (went || lockAfter(this) == 0); }
 
     static int lockAfter(Context context) { return Look.settings(context).getInt("lock", 0); }
 
@@ -263,12 +287,13 @@ public class MainActivity extends Activity {
         super.onStop();
         seen = false;
         Renew.seen--;
+        draft();
         if (isChangingConfigurations()) return;
         if (!away) Renew.left(this);
-        left = Core.now();
-        draft();
+        left = since = Core.now();
         int after = away ? 120 : lockAfter(this);
-        if (after == 0) lock(); else main.postDelayed(shut, after * 1000L);
+        until = since + after * 1000L;
+        if (after == 0) lock(); else clock.postDelayed(shut, after * 1000L);
     }
 
     @Override protected void onStart() {
@@ -278,7 +303,9 @@ public class MainActivity extends Activity {
         Renew.seen++;
         getSystemService(android.app.NotificationManager.class).cancel(Renew.NOTICE);
         back = true;
-        main.removeCallbacks(shut);
+        went = false;
+        since = 0;
+        clock.removeCallbacks(shut);
         // Android may have put the app to sleep before it could lock itself.
         int after = away ? 120 : lockAfter(this);
         away = false;
@@ -307,6 +334,11 @@ public class MainActivity extends Activity {
         back = false;
     }
 
+    @Override public void onWindowFocusChanged(boolean now) {
+        super.onWindowFocusChanged(now);
+        if (now && !Clip.waits) Clip.left(this);
+    }
+
     @Override protected void onPause() {
         here = false;
         if (Renew.front == this) {
@@ -324,6 +356,8 @@ public class MainActivity extends Activity {
         unregisterReceiver(dark);
         main.removeCallbacksAndMessages(null);
         if (isFinishing() && closes() && Core.open()) {
+            clock.removeCallbacks(shut);
+            for (MainActivity one : there) one.draft();
             Core.close();
             doors();
         }
@@ -367,6 +401,8 @@ public class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         Consumer<Uri> then = chosen;
         chosen = null;
+        // It never stopped if the list only lay over it. If it did, coming back asks how long that was, and on Android 11 that's only after this.
+        if (seen) away = false;
         if (request == 1 && result == RESULT_OK && data != null && data.getData() != null && then != null) then.accept(data.getData());
     }
 

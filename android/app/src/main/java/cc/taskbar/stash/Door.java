@@ -252,6 +252,7 @@ final class Door extends Page {
             ImageView arrow = Look.button(app, Sign.ARROW, 20, 0xFFD5D8DA, "Open", action);
             arrow.setBackground(Look.round(0xFF33373A, 20));
             Look.add(box, arrow, 42, 42);
+            Look.reach(box);
         }
         Look.margins(Look.add(to, box, -1, 58), 0, 0, 0, 12);
         return out;
@@ -282,6 +283,10 @@ final class Door extends Page {
         byte[] password = Core.typed(field.getText());
         // Making the key from a password takes a moment on purpose, and longer after every few misses.
         long wait = misses < 5 ? 0 : Math.min(30_000, 1000L << Math.min(5, misses - 5));
+        if (wait > 0) {
+            wrong.setText("One moment. After so many tries it takes " + wait / 1000 + " seconds.");
+            wrong.setTextColor(Look.QUIET);
+        }
         chest.animate().scaleX(.94f).scaleY(.94f).setDuration(Look.SMOOTH);
         InStep.work.execute(() -> {
             boolean open = false;
@@ -339,6 +344,13 @@ final class Door extends Page {
             app.entered();
             if (from > 0 && Core.open()) app.say("This is the copy from " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(from * 1000)) + ".");
         }, 160);
+    }
+
+    /** What was typed doesn't wait for whoever comes next. */
+    boolean forget() {
+        if (field != null) field.getText().clear();
+        if (second != null) second.getText().clear();
+        return true;
     }
 
     @Override boolean back() {

@@ -84,7 +84,7 @@ public final class FillActivity extends MainActivity {
             JSONObject entry = Core.ask("entry", "key", key);
             Dataset.Builder out = new Dataset.Builder(new RemoteViews(getPackageName(), R.layout.fill));
             boolean any = false;
-            if (user != null) { out.setValue(user, AutofillValue.forText(entry.optString("username"))); any = true; }
+            if (user != null && !entry.optString("username").isEmpty()) { out.setValue(user, AutofillValue.forText(entry.optString("username"))); any = true; }
             if (password != null && entry.optBoolean("login")) { out.setValue(password, AutofillValue.forText(Core.passwordOf(key))); any = true; }
             if (code != null && entry.has("code")) {
                 out.setValue(code, AutofillValue.forText(entry.optString("code")));
@@ -95,8 +95,12 @@ public final class FillActivity extends MainActivity {
                 say("There's nothing in it for this.");
                 return;
             }
-            Core.ask("used", "key", key);
             setResult(RESULT_OK, new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, out.build()));
+            try {
+                Core.ask("used", "key", key);
+            } catch (IllegalStateException e) {
+                // Only how often it was used. On a full phone it goes in all the same.
+            }
             finish();
         });
     }
@@ -109,7 +113,6 @@ public final class FillActivity extends MainActivity {
 
     private void keep() {
         Form<AutofillId> typed = FillService.typed;
-        FillService.typed = null;
         if (typed == null) { finish(); return; }
         JSONObject same = null;
         JSONArray fits = fits();
@@ -132,9 +135,15 @@ public final class FillActivity extends MainActivity {
 
     @Override public void finish() {
         // Whoever opened it for this closes it with this.
-        if (!done && !was && Core.open()) Core.close();
+        boolean close = !done && !was && Core.open();
+        if (close) {
+            for (MainActivity one : there) one.draft();
+            Core.close();
+        }
         done = true;
+        if (save) FillService.typed = null;
         super.finish();
+        if (close) doors();
     }
 
     @Override protected void onDestroy() {
@@ -142,6 +151,9 @@ public final class FillActivity extends MainActivity {
         if (save && isFinishing()) FillService.typed = null;
         super.onDestroy();
     }
+
+    /** Someone is at it, or something typed waits to be kept. One that was left behind waits for nobody. */
+    boolean busy() { return !isFinishing() && (seen || save); }
 
     @Override boolean closes() { return !was; }
 }

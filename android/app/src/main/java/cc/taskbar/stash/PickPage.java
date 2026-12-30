@@ -15,6 +15,8 @@ final class PickPage extends Page {
     private final EditText search;
     private final LinearLayout list;
     private String sure;
+    /** When it asked. A double press isn't an answer: nobody has read it yet. */
+    private long asked;
 
     PickPage(FillActivity app, JSONArray fits) {
         super(app);
@@ -85,11 +87,12 @@ final class PickPage extends Page {
 
     private void pick(JSONObject row, JSONObject near) {
         String key = row.optString("key");
-        if (near != null && fill.sure(near) || key.equals(sure)) {
+        if (near != null && fill.sure(near) || key.equals(sure) && android.os.SystemClock.uptimeMillis() - asked >= 700) {
             fill.picked(key, near != null);
             return;
         }
         // This is how a page that only looks like the real one gets a password.
+        if (!key.equals(sure)) asked = android.os.SystemClock.uptimeMillis();
         sure = key;
         String site = Core.<JSONObject>ask("entry", "key", key).optString("site");
         app.say(site.isEmpty() || !fill.page() ? "Give this to " + fill.where() + "? Press again." : "This is for " + site + ", not " + fill.where() + ". Press again if you're sure.");

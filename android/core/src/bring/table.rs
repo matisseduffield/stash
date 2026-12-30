@@ -11,6 +11,8 @@ type Row = Vec<Zeroizing<String>>;
 
 /// Every cell costs memory of its own, however empty it is.
 const MOST_CELLS: usize = 4_000_000;
+/// No table is this wide. Every cell of the first line is held against every heading there is.
+const WIDEST: usize = 20_000;
 
 struct Rows<'a> {
     text: &'a str,
@@ -19,7 +21,7 @@ struct Rows<'a> {
     backslashes: bool,
 }
 
-/// The file ended inside quotes, so there's no telling where that cell was meant to stop.
+/// The file ended inside quotes, so there's no telling where that cell was meant to stop. Or a line doesn't stop at all.
 struct CutShort;
 
 impl Iterator for Rows<'_> {
@@ -43,6 +45,10 @@ impl Iterator for Rows<'_> {
                 }
             };
             row.push(cell);
+            if row.len() > WIDEST {
+                self.text = "";
+                return Some(Err(CutShort));
+            }
             if !more {
                 return Some(Ok(row));
             }

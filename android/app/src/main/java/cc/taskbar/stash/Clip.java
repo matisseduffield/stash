@@ -23,10 +23,18 @@ public final class Clip extends Service {
     /** Something is still to be cleared, so Stash can't be renewed just now. */
     static boolean waits;
     private final Runnable clear = () -> {
-        getSystemService(ClipboardManager.class).clearPrimaryClip();
+        clear(this);
         Look.settings(this).edit().remove("copied").apply();
         stopSelf();
     };
+
+    /** Something else that was copied since stays, as far as Android lets Stash see that: only while it's in front. */
+    private static void clear(Context context) {
+        ClipboardManager board = context.getSystemService(ClipboardManager.class);
+        ClipDescription there = board.getPrimaryClipDescription();
+        if (there != null && (there.getExtras() == null || !there.getExtras().getBoolean("android.content.extra.IS_SENSITIVE"))) return;
+        board.clearPrimaryClip();
+    }
 
     static int after(Context context) { return Look.settings(context).getInt("clear", 30); }
 
@@ -46,7 +54,7 @@ public final class Clip extends Service {
     /** Clears it at once, as Android is about to end Stash. The service stays: stopped too soon after it started, it would take Stash down with it. */
     static void wipe(Context context) {
         if (!waits) return;
-        context.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        clear(context);
         Look.settings(context).edit().remove("copied").commit();
     }
 
@@ -55,7 +63,7 @@ public final class Clip extends Service {
         long when = Look.settings(context).getLong("copied", 0);
         if (when == 0) return;
         Look.settings(context).edit().remove("copied").apply();
-        if (Math.abs(System.currentTimeMillis() - when) < 10 * 60_000) context.getSystemService(ClipboardManager.class).clearPrimaryClip();
+        if (Math.abs(System.currentTimeMillis() - when) < 10 * 60_000) clear(context);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {

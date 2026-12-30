@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 /// Fewer letters than this can be guessed by trying.
 const SHORT: usize = 10;
+/// The form for a group takes no more than this either.
 const LONGEST_NAME: usize = 24;
 /// The logos most people know.
 const COMMON: [&str; 44] = [
@@ -23,12 +24,15 @@ pub(super) struct Coming {
     whole: Vec<Login>,
     groups: Vec<Group>,
     links: rows::Links,
+    /// Someone's own pictures in a copy.
+    logos: Vec<own::Logo>,
     /// Groups the file could become, with the positions of the logins in each.
     folders: Vec<(String, Vec<usize>)>,
 }
 
 impl Coming {
     fn copy(contents: Contents, passwords: Passwords) -> Self {
+        let logos = own::all(&contents, Some(&passwords));
         let logins = passwords.logins.iter().map(|l| bring::Login {
             title: l.title.clone(),
             username: l.username.clone(),
@@ -39,7 +43,7 @@ impl Coming {
             changed: l.changed,
         });
         let found = bring::Found { source: "A copy of Stash".into(), logins: logins.collect(), codes: contents.accounts, ..Default::default() };
-        Self { found, whole: passwords.logins, groups: contents.groups, links: contents.links, folders: Vec::new() }
+        Self { found, whole: passwords.logins, groups: contents.groups, links: contents.links, logos, folders: Vec::new() }
     }
 }
 
@@ -69,7 +73,7 @@ fn folders(logins: &[bring::Login]) -> Vec<(String, Vec<usize>)> {
     out
 }
 
-fn put(accounts: &mut Vec<Account>, code: Account) {
+pub(super) fn put(accounts: &mut Vec<Account>, code: Account) {
     let counter = |a: &Account| if let Kind::Counter { next } = a.kind { Some(next) } else { None };
     // One key is one account. If the rest is different, one of the two was wrong, and the newer one is meant to put that right.
     match accounts.iter_mut().find(|a| a.secret == code.secret) {
@@ -115,7 +119,7 @@ impl Phone {
             }
         } else {
             match bring::read(name, bytes, password, None) {
-                Ok(found) => Coming { folders: folders(&found.logins), found, whole: Vec::new(), groups: Vec::new(), links: Default::default() },
+                Ok(found) => Coming { folders: folders(&found.logins), found, whole: Vec::new(), groups: Vec::new(), links: Default::default(), logos: Vec::new() },
                 Err(Trouble::NeedsPassword | Trouble::WrongPassword) => return locked,
                 Err(Trouble::Unreadable(why)) => return Err(why),
             }
@@ -199,6 +203,12 @@ impl Phone {
                 }
             }
             passwords.logins.extend(new);
+            for code in &found.codes {
+                for old in contents.accounts.iter_mut().filter(|a| a.icon.is_none() && a.secret == code.secret) {
+                    old.icon.clone_from(&code.icon);
+                }
+            }
+            own::bring(contents, passwords, &coming.logos);
             let mut more = 0;
             if group {
                 let mut free = colours(&contents.groups);
@@ -239,7 +249,7 @@ impl Phone {
     pub fn add_logo(&mut self, key: &str, picture: &[u8], now: u64) -> Answer {
         // A code that was just added may belong to a login by now.
         let row = self.open()?.rows.iter().find(|row| row.ids.iter().any(|id| id == key)).ok_or("That isn't here any more.")?.clone();
-        let logo = own::Logo::make(picture, &row.name)?;
+        let logo = own::Logo::make(picture, &row.name.replace([',', ';'], " "))?;
         let kept = format!("{}{}", own::KEPT, logo.id);
         self.edit(now, |contents, passwords| {
             if !own::add(contents, Some(passwords), logo) {
@@ -265,29 +275,40 @@ impl Phone {
                 Ok(open.contents.groups.iter().map(shown).collect())
             }
             "colours" => Ok(json!(COLOURS)),
-            // A new one, or another name or colour for the one that `was` called something. `members` are the keys of all that's in it.
+            // A new one, or what was changed about the one that `was` called something: its name, its colour, and the keys of what was
+            // `put` in it and taken `out`. Whatever isn't said stays as it is by now. `members` are the keys of all that's in it.
             "group" => {
-                let (was, name) = (text("was"), text("name").trim().chars().take(LONGEST_NAME).collect::<String>().trim().to_owned());
-                if name.is_empty() {
+                let was = text("was");
+                let name = ask["name"].as_str().map(|name| name.trim().chars().take(LONGEST_NAME).collect::<String>().trim().to_owned());
+                if name.as_ref().map_or(was.is_empty(), String::is_empty) {
                     return Err("It needs a name.".into());
                 }
-                let members = ask["members"].as_array().map(|keys| {
-                    let picked: BTreeSet<&str> = keys.iter().filter_map(Value::as_str).collect();
-                    self.open().map(|open| open.rows.iter().map(|row| (row.clone(), picked.contains(row.key().as_str()))).collect::<Vec<_>>())
-                }).transpose()?;
+                let keys = |what: &str| ask[what].as_array().map(|keys| keys.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>());
+                let (all, put, out) = (keys("members"), keys("put").unwrap_or_default(), keys("out").unwrap_or_default());
+                let said = |row: &Row| {
+                    // A code may belong to a login by now, and then its key is another.
+                    let among = |keys: &BTreeSet<&str>| row.ids.iter().any(|id| keys.contains(id.as_str()));
+                    if among(&put) { Some(true) } else if among(&out) { Some(false) } else { all.as_ref().map(among) }
+                };
+                let members: Vec<(Row, bool)> = self.open()?.rows.iter().filter_map(|row| Some((row.clone(), said(row)?))).collect();
                 self.edit(now, |contents, _| {
                     let at = if was.is_empty() { None } else { Some(named(&contents.groups, &was).ok_or("That isn't here any more.")?) };
-                    if groups::taken(&contents.groups, &name, at) {
+                    if name.as_ref().is_some_and(|name| groups::taken(&contents.groups, name, at)) {
                         return Err("There's a group called that already.".into());
                     }
-                    let colour = ask["colour"].as_u64().map_or_else(|| colours(&contents.groups).next().unwrap_or(0), |c| c as usize % COLOURS.len());
+                    let free = colours(&contents.groups).next().unwrap_or(0);
                     let at = at.unwrap_or(contents.groups.len());
                     if at == contents.groups.len() {
-                        contents.groups.push(Group::default());
+                        contents.groups.push(Group { colour: free, ..Default::default() });
                     }
                     let group = &mut contents.groups[at];
-                    (group.name, group.colour) = (name, colour);
-                    for (row, on) in members.into_iter().flatten() {
+                    if let Some(name) = name {
+                        group.name = name;
+                    }
+                    if let Some(colour) = ask["colour"].as_u64() {
+                        group.colour = colour as usize % COLOURS.len();
+                    }
+                    for (row, on) in members {
                         group.set(&row, on);
                     }
                     Ok(Value::Null)
@@ -374,6 +395,8 @@ impl Phone {
                 let picked = kept.as_deref().and_then(icons::chosen);
                 Ok(json!({"icon": picked.or_else(|| icons::find(name, &host)), "named": picked.is_none()}))
             }
+            // How many are shown with that logo, by its name or because it was picked.
+            "worn" => Ok(json!(self.open()?.rows.iter().filter(|row| row.icon.is_some() && row.icon.map(u64::from) == ask["icon"].as_u64()).count())),
             "drop logo" => {
                 let logo = icons::own(ask["icon"].as_u64().unwrap_or(0) as u16).ok_or("That isn't here any more.")?;
                 self.edit(now, |contents, passwords| {

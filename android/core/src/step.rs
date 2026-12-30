@@ -227,6 +227,7 @@ impl Board {
         let now = clock / 1000;
         let first = self.items.is_empty();
         let all = look(contents, passwords);
+        let mut picked = BTreeSet::new();
         for (name, here) in all.iter().filter(|(name, _)| !older || !self.items.contains_key(*name)).collect::<Vec<_>>() {
             let item = self.items.entry(name.clone()).or_default();
             // On the first time everything is new to the board but not to its owner, so how old it is counts, not the day it was linked.
@@ -240,6 +241,9 @@ impl Board {
                     continue;
                 }
                 touched = true;
+                if field == "icon" {
+                    picked.extend(what.as_str().and_then(|icon| icon.strip_prefix(own::KEPT)).map(|id| format!("logo:{id}")));
+                }
                 if field == "password" {
                     let replaced = item.fields.get(&field).into_iter().flat_map(|field| &field.now).filter_map(|said| said.what.as_str());
                     let replaced: Vec<Earlier> = replaced.map(|password| Earlier { password: Zeroizing::new(password.to_owned()), until: now }).collect();
@@ -254,13 +258,19 @@ impl Board {
                 item.fields.entry(PLACE.into()).or_default().say(me, clock, at, here.place.into());
             }
         }
+        // One that was just picked stays too, even if another device is removing it right now.
+        for name in picked.iter().filter(|name| !older && all.contains_key(*name)) {
+            if let Some(item) = self.items.get_mut(name) {
+                item.fields.entry(PLACE.into()).or_default().say(me, clock, now, "here".into());
+            }
+        }
         for (name, item) in self.items.iter_mut().filter(|(name, _)| !older && !all.contains_key(*name)) {
             let kind = name.split(':').next().unwrap_or_default();
             let gone = match kind {
                 // Only what was in the bin can be thrown out. Anything else that's missing went missing, as when an old copy
                 // of the store is put back, and it comes back.
                 "login" | "code" => item.is("removed"),
-                "logo" => name.split_once(':').is_some_and(|(_, id)| passwords.logos_gone.iter().any(|gone| gone == id)),
+                "logo" => item.is("here") && name.split_once(':').is_some_and(|(_, id)| passwords.logos_gone.iter().any(|gone| gone == id)),
                 "group" | "link" => item.is("here"),
                 _ => false,
             };
@@ -477,6 +487,12 @@ pub struct Notebook {
     /// When a letter from another device was last read, in unix seconds.
     #[serde(default)]
     pub heard: u64,
+    /// `Contents::saved` of the store this goes with.
+    #[serde(default)]
+    pub saved: u64,
+    /// Unlinked. It only goes on writing down what's changed here, so that nothing's undone if it's ever linked again.
+    #[serde(default)]
+    pub apart: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -542,7 +558,7 @@ impl Notebook {
     fn with(secret: &[u8; 32], password: &str) -> Result<Self, String> {
         let key = vault::key_from_both(password, secret).ok_or("The password couldn't be processed.")?;
         let me = Login::new_id()?[..12].to_owned();
-        Ok(Self { secret: Zeroizing::new(URL_SAFE_NO_PAD.encode(secret)), key: Zeroizing::new(URL_SAFE_NO_PAD.encode(*key)), me, home: String::new(), name: String::new(), kind: String::new(), board: Board::default(), speaks: SPEAKS, folder: None, heard: 0 })
+        Ok(Self { secret: Zeroizing::new(URL_SAFE_NO_PAD.encode(secret)), key: Zeroizing::new(URL_SAFE_NO_PAD.encode(*key)), me, home: String::new(), name: String::new(), kind: String::new(), board: Board::default(), speaks: SPEAKS, folder: None, heard: 0, saved: 0, apart: false })
     }
 
     /// For another device, with what the first one showed and the first one's master password. Whether that was right only
@@ -555,7 +571,11 @@ impl Notebook {
     /// changed meanwhile comes back.
     pub fn relinked(&self, code: &str, password: &str) -> Result<Self, String> {
         let new = Self::linked(code, password)?;
-        Ok(Self { secret: new.secret, key: new.key, heard: 0, ..self.clone() })
+        let mut book = Self { secret: new.secret, key: new.key, heard: 0, apart: false, ..self.clone() };
+        if self.apart {
+            book.alone();
+        }
+        Ok(book)
     }
 
     pub fn is_code(text: &str) -> bool {
@@ -575,10 +595,15 @@ impl Notebook {
     /// Changes the locks: a new code, that takes this password. What was linked before reads nothing written from here on.
     pub fn again(&mut self, password: &str) -> Result<(), String> {
         let new = Self::new(password)?;
-        (self.secret, self.key, self.heard) = (new.secret, new.key, 0);
+        (self.secret, self.key, self.heard, self.apart) = (new.secret, new.key, 0, false);
+        self.alone();
+        Ok(())
+    }
+
+    /// Forgets who the others were. Whoever's still there says so.
+    fn alone(&mut self) {
         let mine = format!("{DEVICE}:{}", self.me);
         self.board.items.retain(|name, _| !name.starts_with("device:") || *name == mine);
-        Ok(())
     }
 
     /// Can this letter be read?

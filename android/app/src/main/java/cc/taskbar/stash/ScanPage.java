@@ -133,7 +133,7 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
     private void begin() {
         try {
             SurfaceTexture texture = view.getSurfaceTexture();
-            if (texture == null) return;
+            if (texture == null || camera == null || reader == null) { shut(); return; }
             texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
             straighten();
             Surface shown = new Surface(texture), read = reader.getSurface();

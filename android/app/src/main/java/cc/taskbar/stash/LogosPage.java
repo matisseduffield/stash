@@ -39,7 +39,10 @@ final class LogosPage extends Page {
     private final View glow, top, bar;
     private final TextView name;
     private final LinearLayout tabs, box;
-    private int tab, colour, across = 5, sure = -1;
+    private int tab, colour, across = 5;
+    /** What's removed with one more press is kept as this. Only for as long as it says so. */
+    private String sure;
+    private final Runnable calm = this::calm;
     private boolean looking, passed;
 
     private final BaseAdapter adapter = new BaseAdapter() {
@@ -73,6 +76,7 @@ final class LogosPage extends Page {
         ((LinearLayout.LayoutParams) small.getLayoutParams()).rightMargin = Look.dp(10);
 
         LinearLayout first = Look.column(app);
+        Look.reach(first);
         big = new ImageView(app);
         big.setScaleType(ImageView.ScaleType.CENTER);
         Look.margins(Look.add(first, big, 108, 108), 0, 8, 0, 15);
@@ -115,10 +119,12 @@ final class LogosPage extends Page {
         tabs = Look.row(app);
         tabs.setBackground(Look.round(Look.CARD, 14));
         Look.pad(tabs, 4, 4, 4, 4);
+        Look.reach(tabs);
         for (int i = 0; i < TABS.length; i++) tabs.addView(tab(i), new LinearLayout.LayoutParams(0, -1, 1));
         Look.add(tabs, Look.button(app, Sign.SEARCH, 20, Look.QUIET, "Search logos", () -> look(true)), 46, -1);
         pinned.addView(tabs, new FrameLayout.LayoutParams(-1, -1));
         box = Look.row(app);
+        Look.reach(box);
         box.setBackground(Look.round(Look.TILE, 14));
         Look.pad(box, 14, 0, 4, 0);
         Look.margins(Look.add(box, Look.sign(app, Sign.SEARCH, 20, Look.QUIET), 20, 20), 0, 0, 12, 0);
@@ -163,6 +169,7 @@ final class LogosPage extends Page {
         out.setContentDescription(TABS[which]);
         Look.press(out, 11, () -> {
             if (tab == which) return;
+            calm();
             tab = which;
             light(true);
             again();
@@ -190,6 +197,7 @@ final class LogosPage extends Page {
 
     private void look(boolean on) {
         if (looking == on) return;
+        calm();
         looking = on;
         box.setVisibility(on ? VISIBLE : GONE);
         tabs.setVisibility(on ? GONE : VISIBLE);
@@ -235,6 +243,7 @@ final class LogosPage extends Page {
             if (goes != null || !form.name().isEmpty() || !form.named) logos.add(0, NAMED);
             section(null, logos);
         } else if (tab == 1) {
+            drawings = plain;
             lines.add(COLOURS);
             section(null, plain);
         } else if (own.isEmpty()) lines.add(NONE);
@@ -286,8 +295,12 @@ final class LogosPage extends Page {
         out.setBackground(Look.round(Look.CARD, 16));
         Look.pad(out, 20, 24, 20, 20);
         Look.margins(Look.add(out, Look.tile(app, Sign.PICTURE, 28, 16, Look.TEXT), 56, 56), 0, 0, 0, 14);
-        Look.margins(Look.add(out, Look.text(app, "Your own logos end up here", 15.5f, true, Look.TEXT), 0, 0), 0, 0, 0, 18);
-        Look.add(out, Look.button(app, "Choose a picture", true, () -> app.choosePicture(this::picture)), 200, 46);
+        TextView words = Look.whole(Look.text(app, "Your own logos end up here", 15.5f, true, Look.TEXT), 3);
+        words.setGravity(Gravity.CENTER);
+        Look.margins(Look.add(out, words, 0, 0), 0, 0, 0, 18);
+        TextView choose = Look.button(app, "Choose a picture", true, () -> app.choosePicture(this::picture));
+        boolean wider = Look.tight(app) && Look.wide(choose) > 200 - 28;
+        Look.add(out, choose, wider ? -1 : 200, 46);
         return out;
     }
 
@@ -303,9 +316,13 @@ final class LogosPage extends Page {
             box.setGravity(Gravity.CENTER);
             Look.add(box, dot, 30, 30);
             box.setContentDescription("Colour " + (i + 1));
+            box.setSelected(i == colour);
             Look.press(box, 20, () -> {
+                // A drawing that's picked gets the colour too.
+                int which = form.fresh() || form.icon == null ? -1 : drawings.indexOf(form.icon);
                 colour = at;
                 again();
+                if (which >= 0 && which < drawings.size()) app.tried(() -> picked(Core.ask("kept", "icon", drawings.get(which)), null));
             });
             out.addView(box, new LinearLayout.LayoutParams(0, Look.dp(48), 1));
         }
@@ -345,7 +362,10 @@ final class LogosPage extends Page {
             }
             tile.setImageDrawable(Look.logo(icon, "", 34));
             tile.setContentDescription(Core.ask("label", "icon", icon));
-            Look.press(tile, 15, () -> app.tried(() -> picked(Core.ask("kept", "icon", icon), null)));
+            Look.press(tile, 15, () -> app.tried(() -> {
+                String kept = Core.ask("kept", "icon", icon);
+                if (kept.equals(sure)) drop(icon); else picked(kept, null);
+            }));
             // Someone's own can go again.
             if (icon >= 40_000 && icon < 50_000) tile.setOnLongClickListener(v -> {
                 drop(icon);
@@ -357,6 +377,7 @@ final class LogosPage extends Page {
 
     private void picked(String kept, byte[] picture) {
         if (!app.pages.contains(this)) return;
+        calm();
         form.picked(kept, picture);
         shown();
         adapter.notifyDataSetChanged();
@@ -368,22 +389,39 @@ final class LogosPage extends Page {
         }
     }
 
+    /** The drawings as they're shown, in the colour that's on. */
+    private List<Integer> drawings = new ArrayList<>();
+
+    private void calm() {
+        sure = null;
+        app.main.removeCallbacks(calm);
+    }
+
+    /** The first time it only says what would change. Their numbers move up when one goes, so the second time it's what it's kept as that counts. */
     private void drop(int icon) {
-        if (sure != icon) {
-            sure = icon;
-            app.say("Hold it once more to remove it.");
-            return;
-        }
-        sure = -1;
         app.tried(() -> {
-            Core.ask("drop logo", "icon", icon);
-            app.changed();
+            String kept = Core.ask("kept", "icon", icon);
+            boolean yes = kept.equals(sure);
+            calm();
+            if (yes) {
+                app.quiet();
+                Core.ask("drop logo", "icon", icon);
+                app.changed();
+                return;
+            }
+            int many = Core.<Integer>ask("worn", "icon", icon);
+            sure = kept;
+            app.main.postDelayed(calm, 3000);
+            app.say((many == 0 ? "" : many == 1 ? "1 entry uses it. " : many + " entries use it. ") + "Press again to remove it.");
         });
     }
 
     /** Android reads the picture, whatever kind it is, and only a small square of it is kept. */
     private void picture(Uri from) {
-        InStep.work.execute(() -> {
+        form.reading = true;
+        app.main.postDelayed(slow, 500);
+        // Not where Google Drive is waited for.
+        Core.aside.execute(() -> {
             String why = null;
             byte[] made = null;
             try {
@@ -400,12 +438,20 @@ final class LogosPage extends Page {
             }
             String say = why;
             byte[] picture = made;
-            later(() -> {
-                if (say != null) app.say(say);
-                else picked("", picture);
+            app.main.post(() -> {
+                form.reading = false;
+                app.main.removeCallbacks(slow);
+                // This page may be closed by now. It's the form that wants it.
+                if (Core.open() && app.pages.contains(form)) app.tried(() -> {
+                    if (say != null) app.say(say);
+                    else if (app.pages.contains(this)) picked("", picture);
+                    else form.picked("", picture);
+                });
             });
         });
     }
+
+    private final Runnable slow = () -> { if (app.pages.contains(this)) app.say("Reading the picture."); };
 
     private Bitmap small(Uri from) throws IOException {
         try {
@@ -426,6 +472,14 @@ final class LogosPage extends Page {
         if (now == across) return;
         across = now;
         post(() -> { if (Core.open()) again(); });
+    }
+
+    @Override void resized() {
+        LogosPage now = new LogosPage(app, form);
+        now.tab = tab;
+        now.colour = colour;
+        replace(now);
+        now.again();
     }
 
     @Override boolean back() {

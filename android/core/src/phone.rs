@@ -254,7 +254,8 @@ impl Phone {
         let Some(mut book) = open.book.clone() else { return };
         // If the store was saved and then nothing was written down any more, the copy is the newer of the two. What it has more is found
         // by the next look, as a change made here.
-        if last_told(&book).is_none_or(|told| told <= open.contents.saved) {
+        let last = if book.saved > 0 { Some(book.saved) } else { last_told(&book) };
+        if last.is_none_or(|last| last <= open.contents.saved) {
             return;
         }
         let (mut contents, mut passwords) = (open.contents.clone(), open.passwords.clone());
@@ -353,6 +354,20 @@ impl Phone {
         let (mut contents, mut passwords) = (open.contents.clone(), open.passwords.clone());
         let out = change(&mut contents, &mut passwords)?;
         own::sort(&mut contents, &mut passwords);
+        // Codes go with logins by their names. What has a new one, or stands beside another of that name now, still has its own code.
+        if contents.accounts != open.contents.accounts || passwords.logins != open.passwords.logins {
+            let pairs = |rows: &[Row], logins: &[Login], accounts: &[Account]| rows.iter().filter_map(|row| Some((accounts[row.code?].id(), logins[row.login?].id.clone()))).collect::<HashMap<_, _>>();
+            let before = pairs(&open.rows, &open.passwords.logins, &open.contents.accounts);
+            let after = pairs(&rows::build(&passwords.logins, &contents.accounts, &contents.links, &contents.uses), &passwords.logins, &contents.accounts);
+            for (code, login) in before {
+                if after.get(&code) != Some(&login) && contents.accounts.iter().any(|a| a.id() == code) && passwords.logins.iter().any(|l| l.id == login) {
+                    // One that says a login that's gone by now says nothing any more.
+                    if contents.links.get(&code).is_none_or(|link| link.as_ref().is_some_and(|id| !passwords.logins.iter().any(|l| l.id == *id))) {
+                        contents.links.insert(code, Some(login));
+                    }
+                }
+            }
+        }
         vault::save(&folder, &mut contents, Some(&passwords), &mut open.lock, now)?;
         (open.contents, open.passwords) = (contents, passwords);
         // Written down right away, as by the next look something may be thrown out too. If that fails it's found then.
@@ -389,7 +404,7 @@ impl Phone {
     pub fn step(&mut self, letter: Option<&[u8]>, clock: u64) -> Result<step::Step, String> {
         let (folder, file) = (self.folder.clone(), self.book_file());
         let open = self.open.as_mut().ok_or(CLOSED)?;
-        let mut book = open.book.clone().ok_or("This phone isn't linked to your PC.")?;
+        let mut book = open.book.clone().filter(|book| !book.apart).ok_or("This phone isn't linked to your PC.")?;
         let (mut contents, mut passwords) = (open.contents.clone(), open.passwords.clone());
         let step = book.step(letter, &mut contents, &mut passwords, clock).map_err(|e| e.to_string())?;
         if step.changed {
@@ -397,11 +412,11 @@ impl Phone {
             (open.contents, open.passwords) = (contents, passwords);
         }
         open.book = Some(book);
-        open.write_book(&file)?;
+        let written = open.write_book(&file);
         self.both.extend(step.both.iter().cloned());
         self.logos += 1;
         self.arrange();
-        Ok(step)
+        written.map(|()| step)
     }
 
     fn unique(&self, key: &str) -> Result<&Row, String> {
@@ -429,11 +444,23 @@ impl Phone {
                     "passwords" => row.login.is_some(),
                     _ => true,
                 };
-                // Among all of them, so one that's looked for says the same as it does in the whole list.
-                let mut same: HashMap<String, Vec<&Row>> = HashMap::new();
+                // Among all of them, so one that's looked for says the same as it does in the whole list. It's counted once: holding
+                // each against all others takes far too long where thousands have the same name.
+                let called = |row: &Row| row.name.trim().to_lowercase();
+                let (mut same, mut said): (HashMap<String, usize>, HashMap<(String, usize, String), usize>) = Default::default();
                 for row in open.rows.iter().filter(|row| fits(row)) {
-                    same.entry(row.name.trim().to_lowercase()).or_default().push(row);
+                    *same.entry(called(row)).or_default() += 1;
                 }
+                for row in open.rows.iter().filter(|row| fits(row) && same[&called(row)] > 1) {
+                    for (which, says) in open.tells(row).into_iter().enumerate() {
+                        *said.entry((called(row), which, says.to_ascii_lowercase())).or_default() += 1;
+                    }
+                }
+                // The first that only this one says. Nothing if it's the only one with its name, or if nothing tells.
+                let apart = |row: &Row| {
+                    let only = |(which, says): &(usize, String)| !says.trim().is_empty() && said[&(called(row), *which, says.to_ascii_lowercase())] == 1;
+                    if same[&called(row)] < 2 { None } else { open.tells(row).into_iter().enumerate().find(only) }
+                };
                 let shown = |row: &&Row| {
                     let mut out = open.shown(row, now);
                     // A login without a username may have a code that does say whose it is.
@@ -443,7 +470,7 @@ impl Phone {
                     {
                         out["user"] = json!(open.contents.accounts[at].subtitle());
                     }
-                    out["apart"] = json!(open.apart(row, &same[&row.name.trim().to_lowercase()]));
+                    out["apart"] = json!(apart(row).map_or(String::new(), |(_, says)| says));
                     out
                 };
                 Ok(found.iter().filter(|row| fits(row) && group.is_none_or(|group| group.has(row))).map(shown).collect())
@@ -515,20 +542,25 @@ impl Phone {
             }
             "bin" => {
                 let open = self.open()?;
-                let login = |(at, login): (usize, &Login)| json!({"at": at, "code": false, "name": login.title, "user": login.username, "icon": rows::login_icon(login, &login.title)});
-                let code = |(at, code): (usize, &Account)| json!({"at": at, "code": true, "name": code.title(), "user": code.subtitle(), "icon": rows::code_icon(code, code.title())});
+                let login = |(at, login): (usize, &Login)| json!({"at": at, "id": login.id, "code": false, "name": login.title, "user": login.username, "icon": rows::login_icon(login, &login.title)});
+                let code = |(at, code): (usize, &Account)| json!({"at": at, "id": code.id(), "code": true, "name": code.title(), "user": code.subtitle(), "icon": rows::code_icon(code, code.title())});
                 Ok(open.passwords.removed.iter().enumerate().map(login).chain(open.contents.removed.iter().enumerate().map(code)).collect())
             }
             "restore" => {
-                let (at, code) = (ask["at"].as_u64().unwrap_or(u64::MAX) as usize, ask["code"] == true);
+                let (at, code, id) = (ask["at"].as_u64().unwrap_or(u64::MAX) as usize, ask["code"] == true, text("id"));
+                let open = self.open()?;
+                let there = if code { open.contents.removed.get(at).map(Account::id) } else { open.passwords.removed.get(at).map(|login| login.id.clone()) };
+                // With an `id` it's only that one, whatever moved up to its place since.
+                let there = there.filter(|there| id.is_empty() || *there == id).ok_or("That isn't here any more.")?;
+                // One key is one code. Beside the entry that has it now there would be two of it, or it would go from one to the other.
+                if let Some(has) = open.rows.iter().find(|row| code && row.code.is_some_and(|at| open.contents.accounts[at].id() == there)) {
+                    return Err(format!("{} has this code already.", has.name));
+                }
                 self.edit(now, |contents, passwords| {
-                    let gone = "That isn't here any more.";
                     if code {
-                        let back = (at < contents.removed.len()).then(|| contents.removed.remove(at)).ok_or(gone)?;
-                        contents.accounts.push(back);
+                        contents.accounts.push(contents.removed.remove(at));
                     } else {
-                        let back = (at < passwords.removed.len()).then(|| passwords.removed.remove(at)).ok_or(gone)?;
-                        passwords.logins.push(back);
+                        passwords.logins.push(passwords.removed.remove(at));
                     }
                     Ok(Value::Null)
                 })
@@ -558,14 +590,18 @@ impl Phone {
                     Ok(json!(contents.accounts.len() - before))
                 })
             }
-            "linked" => Ok(json!(self.open()?.book.as_ref().map(|book| book.heard))),
+            "linked" => Ok(json!(self.open()?.book.as_ref().filter(|book| !book.apart).map(|book| book.heard))),
+            // The notebook stays, only for this phone: linked again without it, whatever was changed meanwhile would be undone.
             "unlink" => {
                 let file = self.book_file();
-                self.open.as_mut().ok_or(CLOSED)?.book = None;
-                match fs::remove_file(file) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("That couldn't be undone: {e}")),
-                    _ => Ok(Value::Null),
+                let open = self.open.as_mut().ok_or(CLOSED)?;
+                let Some(book) = &mut open.book else { return Ok(Value::Null) };
+                book.apart = true;
+                if let Err(why) = open.write_book(&file) {
+                    open.book.iter_mut().for_each(|book| book.apart = false);
+                    return Err(format!("That couldn't be undone: {why}"));
                 }
+                Ok(Value::Null)
             }
             "fits" => {
                 let open = self.open()?;
@@ -618,6 +654,8 @@ impl Phone {
     fn save(&mut self, mut entry: Entry, now: u64) -> Answer {
         let alone = entry.key.is_empty() && entry.password.is_empty() && entry.url.trim().is_empty() && entry.notes.trim().is_empty();
         let mut named = false;
+        // A link says how the codes are made, and a key alone doesn't.
+        let told = otp::import_text(&entry.code).is_ok();
         let code = if entry.code.trim().is_empty() {
             None
         } else if let Ok(mut import) = otp::import_text(&entry.code) {
@@ -642,9 +680,49 @@ impl Phone {
             return Err("It needs a name.".into());
         }
         let known = if entry.key.is_empty() { None } else { Some(self.unique(&entry.key)?.clone()) };
+        // One key is one code, so it can't quietly go from one entry to another. One by itself does get its login with this, but doesn't
+        // make way for another one by itself.
+        if let Some(code) = &code {
+            let open = self.open()?;
+            let other = |row: &&Row| (row.login.is_some() || known.as_ref().is_some_and(|known| known.login.is_none())) && known.as_ref().is_none_or(|known| known.key() != row.key()) && row.code.is_some_and(|at| open.contents.accounts[at].id() == code.id());
+            if let Some(has) = open.rows.iter().find(other) {
+                return Err(format!("{} has this code already.", has.name));
+            }
+        }
         let new = Login::new_id()?;
         let logo = entry.logo.take().map(|kept| Some(kept).filter(|kept| !kept.is_empty()));
         let id = self.edit(now, |contents, passwords| {
+            // The same key again puts right what was wrong about it, but a counter never goes back.
+            if let Some(code) = code.as_ref().filter(|code| told && contents.accounts.iter().any(|have| have.id() == code.id())) {
+                extra::put(&mut contents.accounts, code.clone());
+            }
+            // A new code takes the place of the one there was, which can be put back.
+            let mut known = known;
+            if let (Some(row), Some(new)) = (&mut known, &code)
+                && let Some(at) = row.code.filter(|&at| contents.accounts[at].id() != new.id())
+            {
+                let old = contents.accounts.remove(at);
+                // One that was here by itself comes along as it is, or a counter would begin again.
+                let mut new = contents.accounts.iter().position(|have| have.id() == new.id()).map_or_else(|| new.clone(), |at| contents.accounts.remove(at));
+                // It goes on as the same entry: its name, its logo, its groups, its place in the list, and what was said about its login.
+                if let Some(link) = contents.links.remove(&old.id()) {
+                    contents.links.insert(new.id(), link);
+                }
+                if let Some(used) = contents.uses.remove(&old.id()) {
+                    contents.uses.insert(new.id(), used);
+                }
+                (new.issuer, new.name, new.icon) = (old.issuer.clone(), old.name.clone(), old.icon.clone());
+                for group in &mut contents.groups {
+                    if group.members.remove(&old.id()) {
+                        group.members.insert(new.id());
+                    }
+                }
+                let at = at.min(contents.accounts.len());
+                contents.accounts.insert(at, new);
+                contents.removed.insert(0, old);
+                contents.removed.truncate(REMOVED);
+                row.code = Some(at);
+            }
             // A new code by itself.
             if let (None, Some(code)) = (&known, &code) && entry.password.is_empty() && entry.url.trim().is_empty() && entry.notes.trim().is_empty() {
                 if contents.accounts.iter().any(|have| have.id() == code.id()) {
@@ -717,6 +795,8 @@ impl Phone {
 impl Open {
     fn sealed_book(&self, lock: &Lock) -> Result<Option<Vec<u8>>, String> {
         let (Some(book), Some(key)) = (&self.book, lock.key_for(step::FOR)) else { return Ok(None) };
+        let mut book = book.clone();
+        book.saved = self.contents.saved;
         book.seal(&key).map(Some).map_err(|e| e.to_string())
     }
 
@@ -733,18 +813,14 @@ impl Open {
         self.sealed_apps(&self.lock)?.map_or(Ok(()), |sealed| vault::write(file, &sealed))
     }
 
-    /// What tells one from the others with the same name: whose it is, or else its site or its group. Nothing if it's the only one.
-    fn apart(&self, row: &Row, same: &[&Row]) -> String {
-        if same.len() < 2 {
-            return String::new();
-        }
-        let tells: [&dyn Fn(&Row) -> String; 4] = [
-            &|row| row.shown.clone(),
-            &|row| row.code.map_or(String::new(), |at| self.contents.accounts[at].subtitle().to_owned()),
-            &|row| row.login.map_or(String::new(), |at| site::short(&self.passwords.logins[at].url)),
-            &|row| self.contents.groups.iter().find(|group| group.has(row)).map_or(String::new(), |group| group.name.clone()),
-        ];
-        tells.iter().map(|tell| (tell(row), tell)).find(|(says, tell)| !says.trim().is_empty() && same.iter().filter(|other| tell(other).eq_ignore_ascii_case(says)).count() == 1).map_or(String::new(), |(says, _)| says)
+    /// What can tell one from the others with the same name, the best first: whose it is, whose its code is, its site and its group.
+    fn tells(&self, row: &Row) -> [String; 4] {
+        [
+            row.shown.clone(),
+            row.code.map_or(String::new(), |at| self.contents.accounts[at].subtitle().to_owned()),
+            row.login.map_or(String::new(), |at| site::short(&self.passwords.logins[at].url)),
+            self.contents.groups.iter().find(|group| group.has(row)).map_or(String::new(), |group| group.name.clone()),
+        ]
     }
 
     fn shown(&self, row: &Row, now: u64) -> Value {

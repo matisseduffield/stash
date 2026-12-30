@@ -51,7 +51,8 @@ public final class FillService extends AutofillService {
     private static final Set<String> BROWSERS = Set.of("com.brave.browser", "com.brave.browser_beta", "com.brave.browser_nightly", "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
         "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix", "org.mozilla.focus", "com.microsoft.emmx", "com.sec.android.app.sbrowser", "com.opera.browser", "com.opera.gx", "com.vivaldi.browser",
         "com.duckduckgo.mobile.android", "app.vanadium.browser", "org.chromium.chrome", "org.cromite.cromite");
-    private static int asks;
+    /** Starts anywhere, so one from before Stash was ended is never mistaken for a new one. */
+    private static int asks = new java.security.SecureRandom().nextInt(1 << 30);
 
     @Override public void onFillRequest(FillRequest request, CancellationSignal cancel, FillCallback back) {
         List<FillContext> contexts = request.getFillContexts();

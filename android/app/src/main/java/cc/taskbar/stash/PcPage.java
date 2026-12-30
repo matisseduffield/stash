@@ -22,6 +22,8 @@ final class PcPage extends Page {
     private EditText field;
     /** It's linked, but the PC has a new code, or someone wants to start over. */
     private boolean anew;
+    /** When unlinking was last asked about. */
+    private long asked = -10_000;
     /** How it was drawn last. */
     private int before = -1;
 
@@ -61,6 +63,13 @@ final class PcPage extends Page {
             off.setGravity(Gravity.CENTER);
             off.setBackground(Look.round(0xFF2B2325, 16));
             Look.press(off, 16, () -> app.tried(() -> {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - asked > 5000) {
+                    asked = now;
+                    app.say("Changes stop going across. Press again to unlink.");
+                    return;
+                }
+                asked = -10_000;
                 Core.ask("unlink");
                 InStep.off(app);
                 again();
@@ -188,11 +197,11 @@ final class PcPage extends Page {
         mark.setBackground(Look.round(done ? Look.GREEN : action == null ? 0xFF45494D : Look.BLUE, 17));
         Look.margins(Look.add(line, mark, 34, 34), 0, 0, 16, 0);
         LinearLayout words = Look.column(app);
-        Look.add(words, Look.text(app, name, 16, true, action == null ? Look.QUIET : Look.TEXT), 0, 0);
-        Look.margins(Look.add(words, Look.text(app, more, 13.5f, false, Look.QUIET), 0, 0), 0, 5, 0, 0);
+        Look.add(words, Look.whole(Look.text(app, name, 16, true, action == null ? Look.QUIET : Look.TEXT), 3), 0, 0);
+        Look.margins(Look.add(words, Look.whole(Look.text(app, more, 13.5f, false, Look.QUIET), 3), 0, 0), 0, 5, 0, 0);
         Look.fill(line, words);
         if (action != null) Look.press(line, 16, action);
-        Look.add(card, line, -1, 74);
+        high(card, line, 74);
     }
 
     /** The step that's done in Android's own list of files, which opens anywhere but where the file is. So it shows the way first. */

@@ -1,6 +1,5 @@
 package cc.taskbar.stash;
 
-import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -28,6 +27,7 @@ final class EntryPage extends Page {
     private long turn = -1;
     private final Runnable tick = this::tick;
     private final Runnable cover = () -> { if (seen) see(); };
+    private final Runnable over = () -> copied(0);
 
     EntryPage(MainActivity app, String key) {
         super(app);
@@ -53,18 +53,18 @@ final class EntryPage extends Page {
         ((LinearLayout.LayoutParams) in.getChildAt(0).getLayoutParams()).bottomMargin = Look.dp(12);
 
         String user = entry.optString("username");
-        boolean login = entry.optBoolean("login");
-        if (login || !user.isEmpty()) {
+        boolean login = entry.optBoolean("login"), has = login && Core.hasPassword(key);
+        if (has || !user.isEmpty()) {
             LinearLayout card = card(in);
-            if (!user.isEmpty()) field(card, "Username", user, false, () -> { Clip.copy(app, user); app.say("Username copied"); });
-            if (login) {
+            if (!user.isEmpty()) field(card, "Username", user, false, () -> copy(user, "Username"));
+            if (has) {
                 eye = Look.button(app, Sign.EYE, 23, Look.QUIET, "Show password", this::see);
                 secret = field(card, "Password", DOTS, true, this::copyPassword, eye);
             }
         }
         if (login) {
             LinearLayout card = Look.card(app);
-            if (!entry.isNull("page")) plain(card, "Website", entry.optString("site"), Sign.OUT, () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse(entry.optString("page")))));
+            if (!entry.isNull("page")) site(card);
             String notes = entry.optString("notes");
             if (!notes.trim().isEmpty()) {
                 if (card.getChildCount() > 0) Look.rule(card, 18);
@@ -72,10 +72,12 @@ final class EntryPage extends Page {
                 Look.pad(more, 18, 15, 18, 16);
                 Look.margins(Look.add(more, Look.text(app, "Notes", 13.5f, false, Look.QUIET), 0, 0), 0, 0, 0, 8);
                 Look.add(more, Look.words(app, notes, 15.5f, Look.TEXT), -1, 0);
+                Look.press(more, 16, () -> copy(notes, "Notes"));
+                Look.does(more, "Copy", null);
                 Look.add(card, more, -1, 0);
             }
             if (card.getChildCount() > 0) Look.margins(Look.add(in, card, -1, 0), 0, 0, 0, 12);
-            strength(in);
+            if (has) strength(in);
         }
         LinearLayout more = card(in);
         int before = entry.optInt("earlier");
@@ -99,7 +101,7 @@ final class EntryPage extends Page {
         LinearLayout words = Look.column(app);
         Look.add(words, Look.text(app, name, 13.5f, false, Look.QUIET), 0, 0);
         TextView value = Look.text(app, what, 17, true, Look.TEXT);
-        value.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        if (Look.tight(app) && right.length == 0) Look.whole(value, 3); else value.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         Look.margins(Look.add(words, value, -1, 0), 0, 6, 0, 0);
         Look.fill(line, words);
         for (View one : right) Look.add(line, one, 46, 46);
@@ -107,20 +109,43 @@ final class EntryPage extends Page {
         copy.setBackground(Look.round(main ? Look.BLUE : 0xFF2D3134, 13));
         Look.margins(Look.add(line, copy, 46, 46), 6, 0, 0, 0);
         Look.press(line, 16, action);
-        line.setContentDescription("Copy " + name.toLowerCase(java.util.Locale.ROOT));
+        // What's hidden isn't said either.
+        line.setContentDescription(name + ", " + (main ? "hidden" : what));
+        Look.does(line, "Copy", null);
         Look.add(card, line, -1, 0);
         return value;
     }
 
-    private void plain(LinearLayout card, String name, String what, String sign, Runnable action) {
+    /** A press opens it, and holding it copies it. */
+    private void site(LinearLayout card) {
+        String what = entry.optString("site"), page = entry.optString("page"), url = entry.optString("url");
         LinearLayout line = Look.row(app);
         Look.pad(line, 18, 0, 12, 0);
-        Look.margins(Look.add(line, Look.text(app, name, 15, false, Look.QUIET), 78, 0), 0, 0, 14, 0);
-        Look.fill(line, Look.text(app, what, 15.5f, true, Look.TEXT));
-        Look.add(line, Look.sign(app, sign, 21, Look.QUIET), 46, 46);
-        Look.press(line, 16, action);
-        line.setContentDescription("Open " + what);
-        Look.add(card, line, -1, 58);
+        TextView name = Look.text(app, "Website", 15, false, Look.QUIET), value = Look.whole(Look.text(app, what, 15.5f, true, Look.TEXT), 3);
+        if (Look.tight(app) && (Look.wide(name) > 77 || Look.wide(value) > Look.across(app) - 28 - 30 - 92 - 46 - 1)) {
+            // Both don't fit beside each other, so one goes under the other, like the username above it.
+            LinearLayout words = Look.column(app);
+            Look.add(words, name, -1, 0);
+            Look.margins(Look.add(words, value, -1, 0), 0, 6, 0, 0);
+            Look.fill(line, words);
+        } else {
+            Look.margins(Look.add(line, name, 78, 0), 0, 0, 14, 0);
+            Look.fill(line, value);
+        }
+        Look.add(line, Look.sign(app, Sign.OUT, 21, Look.QUIET), 46, 46);
+        Look.press(line, 16, () -> app.visit(new Intent(Intent.ACTION_VIEW, Uri.parse(page))));
+        line.setOnLongClickListener(v -> {
+            copy(url, "Website");
+            return true;
+        });
+        line.setContentDescription("Website, " + what);
+        Look.does(line, "Open", "Copy");
+        high(card, line, 58);
+    }
+
+    private void copy(String what, String name) {
+        Clip.copy(app, what);
+        app.say(name + " copied");
     }
 
     /** The large card: whose it is, on that one's own colour, and the code. Pressing it copies the code. */
@@ -136,9 +161,10 @@ final class EntryPage extends Page {
             int tint = Look.tint(icon, name);
             setBackground(Look.slope(Look.mix(tint, 0xFF2A2D30, .35f), 0xFF25282B, 22));
             hero = this;
+            setContentDescription(name);
             if (!entry.has("code")) return;
             Look.press(this, 22, EntryPage.this::copyCode);
-            setContentDescription("Copy code");
+            setContentDescription("Copy code for " + name);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -180,16 +206,16 @@ final class EntryPage extends Page {
         int again = entry.optInt("again");
         int colour = again > 0 || strong == 1 ? Look.RED : strong == 2 ? Look.AMBER : Look.GREEN;
         String[] words = {"", "Weak", "Fair", "Good", "Strong"};
-        Look.fill(line, Look.text(app, again > 0 ? "Used on " + (again + 1) + " sites" : words[strong], 15, true, colour));
+        Look.fill(line, Look.whole(Look.text(app, again > 0 ? "Used on " + (again + 1) + " sites" : words[strong], 15, true, colour), 3));
         for (int i = 1; i <= 4; i++) {
             View bar = new View(app);
             bar.setBackground(Look.round(i <= strong ? colour : 0xFF3A3E41, 2));
             Look.margins(Look.add(line, bar, 22, 4), 5, 0, 0, 0);
         }
-        Look.add(card, line, -1, 48);
+        high(card, line, 48);
         long changed = entry.optLong("changed");
         if (changed > 0) {
-            TextView when = Look.text(app, "Changed " + Look.ago(changed).toLowerCase(java.util.Locale.getDefault()), 13.5f, false, Look.FAINT);
+            TextView when = Look.text(app, "Changed " + Look.since(changed), 13.5f, false, Look.FAINT);
             when.setGravity(Gravity.CENTER);
             Look.margins(Look.add(in, when, -1, 0), 0, 4, 0, 16);
         }
@@ -202,6 +228,7 @@ final class EntryPage extends Page {
         secret.setSingleLine(!seen);
         eye.setImageDrawable(new Sign(seen ? Sign.SHUT : Sign.EYE, 22, Look.QUIET));
         eye.setContentDescription(seen ? "Hide password" : "Show password");
+        ((View) eye.getParent()).setContentDescription("Password, " + (seen ? secret.getText() : "hidden"));
         secret.requestLayout();
         // It covers itself again.
         if (seen) postDelayed(cover, 30_000);
@@ -209,9 +236,8 @@ final class EntryPage extends Page {
 
     private void copyPassword() {
         app.tried(() -> {
-            Clip.copy(app, Core.passwordOf(key));
-            Core.ask("used", "key", key);
-            app.say("Password copied");
+            copy(Core.passwordOf(key), "Password");
+            Core.used(key);
         });
     }
 
@@ -219,22 +245,23 @@ final class EntryPage extends Page {
         app.tried(() -> {
             Clip.copy(app, entry.optString("code"));
             if (entry.optLong("period") == 0) Core.ask("next", "key", key);
-            Core.ask("used", "key", key);
             // The one that was copied is used up, so the next press gives the one after it.
             if (entry.optLong("period") == 0) entry = Core.ask("entry", "key", key);
-            ValueAnimator shown = ValueAnimator.ofFloat(0, 1, 1, 1, 1, 0).setDuration(1500);
-            shown.addUpdateListener(a -> {
-                copied = (float) a.getAnimatedValue();
-                hero.invalidate();
-            });
-            shown.start();
+            Core.used(key);
+            Look.tick(this, this::copied, over);
+            announceForAccessibility("Code copied");
         });
+    }
+
+    private void copied(float much) {
+        copied = much;
+        hero.invalidate();
     }
 
     private void tick() {
         // Nothing has to run while nobody can see it.
         if (!app.seen) return;
-        if (Core.slow) {
+        if (Core.slow || CheckPage.busy) {
             if (isAttachedToWindow()) postDelayed(tick, 100);
             return;
         }

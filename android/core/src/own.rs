@@ -331,6 +331,17 @@ pub fn add(contents: &mut Contents, passwords: Option<&mut Passwords>, new: Logo
     room
 }
 
+/// Takes in the ones from a copy. One that was removed here only comes back if something's shown with it.
+pub fn bring(contents: &mut Contents, passwords: &mut Passwords, logos: &[Logo]) {
+    let logins = passwords.logins.iter().map(|login| &login.icon);
+    let picked: HashSet<String> = logins.chain(contents.accounts.iter().map(|account| &account.icon)).filter_map(|icon| Some(icon.as_deref()?.strip_prefix(KEPT)?.to_owned())).collect();
+    let gone = passwords.logos_gone.clone();
+    // The last one added comes first.
+    for logo in logos.iter().rev().filter(|logo| picked.contains(&logo.id) || !gone.contains(&logo.id)) {
+        add(contents, Some(passwords), logo.clone());
+    }
+}
+
 pub fn remove(contents: &mut Contents, passwords: Option<&mut Passwords>, id: &str) {
     contents.logos.retain(|logo| logo.id != id);
     if let Some(open) = passwords {

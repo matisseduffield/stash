@@ -81,6 +81,7 @@ public class PretendPhone {
     private void rest() throws Exception {
         for (int i = 0; i < 12; i++) {
             InStep.work.submit(() -> {}).get();
+            Core.aside.submit(() -> {}).get();
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
         }
     }
@@ -227,9 +228,9 @@ public class PretendPhone {
         press("Netflix");
         assertTrue(app.pages.get(app.pages.size() - 1) instanceof EntryPage && sees("alex@example.com"));
         photo("09 entry");
-        press("Copy username");
+        press("Username, alex@example.com");
         assertEquals("alex@example.com", copied());
-        press("Copy password");
+        press("Password, hidden");
         String password = copied();
         assertEquals(20, password.length());
         assertFalse(sees(password));
@@ -390,7 +391,7 @@ public class PretendPhone {
 
     /** A second Discord and a second GitHub, one with a login and one that's only a code, and a long one. */
     private void two_of_the_same() throws Exception {
-        more("Discord", "alex.work", "discord.com", "GEZDGNBVGY3TQOJQ");
+        more("Discord", "alex.work", "discord.com", "GEZDGNBVGY3TQOJR");
         more("", "", "", "otpauth://totp/GitHub:alexandra.longname.with.a.lot.more%40mail.example.com?secret=MZXW6YTBOJQWCYLB&issuer=GitHub");
         app.pages.get(0).again();
         rest();
@@ -776,7 +777,7 @@ public class PretendPhone {
         String[] before = {""};
         for (String[] one : new String[][] {{"Netflix", "summer-Boat-1984"}, {"Spotify", "summer-Boat-1984"}, {"Reddit", "abc12"}, {"Twitch", "password123"}}) {
             press(one[0]);
-            press("Copy password");
+            press("Password, hidden");
             if (before[0].isEmpty()) before[0] = copied();
             press("Change");
             type("Password", one[1], false);
@@ -797,7 +798,7 @@ public class PretendPhone {
         press("Show password");
         assertTrue(sees(before[0]));
         photo("39 earlier");
-        press("Copy earlier password");
+        press("Password until");
         assertEquals(before[0], copied());
         back();
         photo("40 entry with earlier");
@@ -2025,5 +2026,1298 @@ public class PretendPhone {
         renewed();
         assertEquals(2, asked.size());
         assertEquals(0, times[0]);
+    }
+
+    // ------------------------------------------------------------ left, dark, slept, ended
+
+    private Intent asks(String host) { return new Intent(RuntimeEnvironment.getApplication(), FillActivity.class).setAction("fill 1").putExtra("host", host).putExtra("app", "com.brave.browser 00ff").putExtra("package", "com.brave.browser").putExtra("browser", true).putExtra("user", box(1)).putExtra("password", box(2)); }
+
+    /** Left with "after 5 minutes", then the phone slept for three hours: its own clock for timers stands still in that, and Android 14 drops the word that the screen went dark. */
+    @Test public void asks_again_after_hours_asleep() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        phone.pause().stop();
+        Core.pretend += 3 * 3600_000L;
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, asks("netflix.com")).setup();
+        boolean filled = made.get().isFinishing() && shadowOf(made.get()).getResultIntent() != null;
+        assertFalse("it was filled in without asking", filled);
+    }
+
+    /** Android takes the window away, not the app. */
+    @Test public void locks_without_a_window() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        phone.pause().stop().destroy();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofHours(1));
+        Core.pretend += 3600_000L;
+        begin(false);
+        assertTrue(app.pages.get(0) instanceof Door);
+    }
+
+    @Test public void every_window_locks() throws Exception {
+        store();
+        Look.settings(RuntimeEnvironment.getApplication()).edit().putInt("lock", 60).putBoolean("logins", true).commit();
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, asks("example.org")).setup();
+        app = made.get();
+        rest();
+        type("Master password", MASTER, true);
+        assertTrue(app.pages.get(0) instanceof PickPage);
+        made.pause().stop();
+        begin(false);
+        phone.pause().stop();
+        made.restart().start().resume();
+        made.get().finish();
+        made.pause().stop().destroy();
+        rest();
+        phone.restart().start().resume();
+        rest();
+        assertTrue(!Core.open() && app.pages.get(0) instanceof Door);
+    }
+
+    @Test public void a_password_to_be_kept_survives_a_lock() throws Exception {
+        store();
+        Form<android.view.autofill.AutofillId> typed = new Form<>();
+        typed.typedUser = "alex";
+        typed.typedPassword = "just made at the site";
+        FillService.typed = typed;
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, new Intent(RuntimeEnvironment.getApplication(), FillActivity.class).setAction("save 1").putExtra("host", "example.org").putExtra("app", "x").putExtra("package", "x")).setup();
+        app = made.get();
+        phone = (ActivityController) made;
+        rest();
+        type("Master password", MASTER, true);
+        assertTrue(app.pages.get(0) instanceof EditPage);
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        rest();
+        assertTrue(app.pages.get(0) instanceof Door);
+        type("Master password", MASTER, true);
+        boolean closed = app.isFinishing();
+        phone.pause().stop().destroy();
+        begin(false);
+        type("Master password", MASTER, true);
+        assertTrue(!closed || app.pages.size() > 1);
+    }
+
+    @Test public void choosing_a_file_counts_once() throws Exception {
+        unlock();
+        app.chooseFile(uri -> {});
+        Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+        // The list of files only lay over it, so it never stopped.
+        phone.pause();
+        shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_CANCELED, null);
+        phone.resume();
+        rest();
+        phone.pause().stop();
+        assertFalse(Core.open());
+    }
+
+    @Test public void no_username_leaves_the_box_alone() throws Exception {
+        unlock();
+        Core.ask("save", "key", "", "title", "Nameless", "username", "", "password", "made up here", "url", "nameless.example", "notes", "", "code", "");
+        phone.pause().stop().destroy();
+        List<String> out = filled(over("nameless.example", "com.brave.browser", false));
+        assertFalse("what was typed as the username is emptied", out.contains(""));
+    }
+
+    @Test public void a_full_phone_still_fills_in() throws Exception {
+        store();
+        File full = new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "stash/vault.dat.tmp");
+        assertTrue(full.mkdirs());
+        try {
+            FillActivity over = over("www.netflix.com", "com.brave.browser", false);
+            assertNotNull(shadowOf(over).getResultIntent());
+        } finally { full.delete(); }
+    }
+
+    private static List<String> noted(MainActivity of) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < of.root.getChildCount(); i++) if (of.root.getChildAt(i) instanceof TextView text) out.add(text.getText().toString());
+        return out;
+    }
+
+    @Test public void a_picker_left_behind_holds_nothing_up() throws Exception {
+        store();
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, asks("netflix.com")).setup();
+        rest();
+        made.pause().stop();
+        github(99, "9.0.0", NEWER, sum(NEWER));
+        Look.settings(RuntimeEnvironment.getApplication()).edit().putBoolean("newAsked", true).commit();
+        unlock();
+        Renew.turn(app, true, () -> {});
+        renewed();
+        press("Update");
+        renewed();
+        for (int i = 0; i < 60; i++) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1)); }
+        renewed();
+        boolean stuck = Renew.going();
+        made.destroy();
+        for (int i = 0; i < 4; i++) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(40)); renewed(); }
+        assertFalse(stuck);
+    }
+
+    @Test public void a_typed_master_password_goes_with_the_light() throws Exception {
+        begin(true);
+        box("Master password").setText(MASTER);
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        phone.pause().stop();
+        Core.pretend += 3600_000L;
+        phone.restart().start().resume();
+        rest();
+        box("Master password").onEditorAction(EditorInfo.IME_ACTION_GO);
+        rest();
+        assertFalse(Core.open());
+    }
+
+    @Test public void dark_while_it_checks() throws Exception {
+        begin(true);
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        EditText box = box("Master password");
+        box.setText(MASTER);
+        // The key takes a moment, longer on a phone than here.
+        var key = new java.util.concurrent.CountDownLatch(1);
+        InStep.work.execute(() -> { try { key.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } });
+        box.onEditorAction(EditorInfo.IME_ACTION_GO);
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idle();
+        key.countDown();
+        rest();
+        assertFalse(Core.open());
+    }
+
+    @Test public void made_anew_keeps_the_form() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("New password");
+        type("Name", "Corner Library", false);
+        phone.recreate();
+        app = phone.get();
+        rest();
+        assertEquals(2, app.pages.size());
+    }
+
+    @Test public void copied_and_then_ended() throws Exception {
+        unlock();
+        press("Copy the code for GitHub");
+        assertNotNull(copied());
+        phone.pause().stop().destroy();
+        // Android or the phone's maker ended the app, and with it what would have cleared it.
+        Clip.waits = false;
+        Core.pretend += 60_000;
+        begin(false);
+        phone.windowFocusChanged(true);
+        rest();
+        assertNull(copied());
+    }
+
+    /** One quick double tap on the wrong line, before anyone could have read the question. */
+    @Test public void a_double_tap_is_one_press() throws Exception {
+        store();
+        FillActivity over = over("netflix.com.example.org", "com.brave.browser", false);
+        type("Search", "netflix", false);
+        View line = all().stream().filter(view -> said(view).equals("Netflix")).findFirst().get();
+        while (!line.isClickable()) line = (View) line.getParent();
+        line.performClick();
+        line.performClick();
+        assertNull(shadowOf(over).getResultIntent());
+    }
+
+    // ---- groups, the bin and own logos
+
+    /** What MainActivity does with it: put away as Stash locks, and there again once it's open. */
+    private GroupsPage.One locked(GroupsPage.One form) throws Exception {
+        form.keep();
+        app.lock();
+        rest();
+        assertFalse(Core.open());
+        assertTrue(Core.unlock(MASTER.getBytes(StandardCharsets.UTF_8)));
+        JSONObject draft = Core.ask("draft");
+        assertTrue(draft.optBoolean("group"));
+        app.only(new ListPage(app));
+        GroupsPage.One again = new GroupsPage.One(app, draft);
+        app.go(again);
+        rest();
+        return again;
+    }
+
+    private static List<String> inside(String group) {
+        org.json.JSONArray rows = Core.ask("rows", "search", "", "only", "", "group", group);
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) out.add(rows.optJSONObject(i).optString("name"));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private static JSONObject group(String name) {
+        org.json.JSONArray groups = Core.ask("groups");
+        for (int i = 0; i < groups.length(); i++) if (groups.optJSONObject(i).optString("name").equals(name)) return groups.optJSONObject(i);
+        return null;
+    }
+
+    @Test public void a_group_half_made_survives_a_lock() throws Exception {
+        unlock();
+        GroupsPage.One form = new GroupsPage.One(app, null, key("Netflix"));
+        app.go(form);
+        rest();
+        form.keep();
+        assertNull("nothing was done in it yet", Core.ask("draft"));
+        type("Name", "Holidays", false);
+        press("Colour 5");
+        press("Spotify");
+        form = locked(form);
+        assertEquals("Holidays", box("Name").getText().toString());
+        line("half made", "Netflix", true);
+        line("half made", "Spotify", true);
+        line("half made", "PayPal", false);
+        // Back asks once, also about what was there again.
+        back();
+        assertEquals(2, app.pages.size());
+        press("Save");
+        assertEquals(1, app.pages.size());
+        assertEquals(List.of("Netflix", "Spotify"), inside("Holidays"));
+        assertEquals(4, group("Holidays").optInt("colour"));
+        assertNull("saved, so there's nothing to keep", Core.ask("draft"));
+        form = new GroupsPage.One(app, group("Holidays"), null);
+        app.go(form);
+        rest();
+        press("Spotify");
+        form.keep();
+        back();
+        back();
+        assertNull("left on purpose", Core.ask("draft"));
+        assertEquals(2, inside("Holidays").size());
+        // Its group is removed on the PC while it waits, so it's a new one with all that was in it.
+        form = new GroupsPage.One(app, group("Holidays"), null);
+        app.go(form);
+        rest();
+        press("Spotify");
+        press("PayPal");
+        form.keep();
+        Core.ask("ungroup", "name", "Holidays");
+        locked(form);
+        press("Save");
+        assertEquals(List.of("Netflix", "PayPal"), inside("Holidays"));
+    }
+
+    @Test public void a_change_from_the_pc_while_a_group_is_open() throws Exception {
+        unlock();
+        String netflix = key("Netflix"), spotify = key("Spotify"), paypal = key("PayPal");
+        Core.ask("group", "was", "", "name", "Mine", "colour", 1, "put", new org.json.JSONArray(List.of(netflix, spotify)));
+        GroupsPage.One form = new GroupsPage.One(app, group("Mine"), null);
+        app.go(form);
+        rest();
+        press("Spotify");
+        // This comes in from the PC now.
+        Core.ask("member", "key", paypal, "name", "Mine", "on", true);
+        Core.ask("group", "was", "Mine", "colour", 6);
+        app.again();
+        rest();
+        line("from the PC", "PayPal", true);
+        line("unticked in here", "Spotify", false);
+        // And this one while it's put away.
+        form.keep();
+        Core.ask("member", "key", key("Reddit"), "name", "Mine", "on", true);
+        locked(form);
+        press("Save");
+        assertEquals(List.of("Netflix", "PayPal", "Reddit"), inside("Mine"));
+        assertEquals(6, group("Mine").optInt("colour"));
+    }
+
+    @Test public void a_group_among_thousands() throws Exception {
+        unlock();
+        StringBuilder csv = new StringBuilder("name,url,username,password\n");
+        for (int i = 0; i < 1500; i++) csv.append("Site ").append(i).append(",https://site").append(i).append(".example,alex").append(i).append(",made up ").append(i).append('\n');
+        Core.read("made up.csv", csv.toString().getBytes(StandardCharsets.UTF_8), null);
+        Core.ask("bring in", "group", false);
+        app.again();
+        rest();
+        long at = System.nanoTime();
+        app.go(new GroupsPage.One(app, null, null));
+        rest();
+        System.out.println("a group among thousands: " + (System.nanoTime() - at) / 1_000_000 + " ms");
+        assertTrue("only what's near the screen", all().size() < 400);
+        type("Name", "Some", false);
+        org.json.JSONArray rows = Core.rows("", "");
+        android.widget.ScrollView page = (android.widget.ScrollView) all().stream().filter(view -> view instanceof android.widget.ScrollView).findFirst().get();
+        List<String> ticked = new ArrayList<>();
+        // All the way down, with one ticked here and there, and what's at the foot can be reached.
+        for (int line : new int[] {3, 700, 701, 1200, rows.length() - 1}) {
+            page.scrollTo(0, Look.dp(58) * line);
+            rest();
+            Rect seen = new Rect();
+            for (View view : all()) if (said(view).endsWith(", not in it") && view.getGlobalVisibleRect(seen) && view.getHeight() == seen.height()) {
+                ticked.add(said(view).replace(", not in it", ""));
+                view.performClick();
+                assertTrue(said(view), said(view).endsWith(", in it"));
+                break;
+            }
+        }
+        assertEquals(5, ticked.size());
+        assertTrue(all().size() < 600);
+        View last = all().stream().filter(view -> said(view).startsWith(rows.optJSONObject(rows.length() - 1).optString("name") + ",")).findFirst().get();
+        View card = (View) last.getParent().getParent();
+        assertEquals("the card ends with the last one", card.getHeight(), ((View) last.getParent()).getBottom());
+        // Used again further up, a line doesn't keep the tick of another.
+        page.scrollTo(0, 0);
+        rest();
+        assertEquals(1, all().stream().filter(view -> said(view).endsWith(", in it")).count());
+        press("Save");
+        java.util.Collections.sort(ticked);
+        assertEquals(ticked, inside("Some"));
+    }
+
+    @Test public void a_switch_that_was_not_kept_goes_back() throws Exception {
+        unlock();
+        Core.ask("group", "was", "", "name", "Mine");
+        app.go(new GroupsPage(app, key("Netflix")));
+        rest();
+        // No room for the store: a folder is in its way.
+        File way = new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "stash/vault.dat.tmp");
+        assertTrue(way.mkdirs());
+        press("Mine");
+        assertTrue(way.delete());
+        assertEquals(List.of(), inside("Mine"));
+        assertTrue("it says it's in there", sees("Mine, off") && all().stream().noneMatch(view -> view instanceof Look.Toggle one && one.on()));
+        press("Mine");
+        assertEquals(List.of("Netflix"), inside("Mine"));
+    }
+
+    @Test public void removing_a_logo_takes_two_presses() throws Exception {
+        unlock();
+        String bakery = key("Corner Bakery");
+        Core.logo(bakery, orange(), Core.now());
+        Core.ask("save", "key", "", "title", "Corner Bakery", "username", "sam", "password", "made up", "url", "", "notes", "", "code", "");
+        app.again();
+        app.go(new EditPage(app, Core.ask("entry", "key", bakery), ""));
+        rest();
+        press("Logo");
+        press("Yours");
+        hold();
+        assertTrue(note(), note().equals("2 entries use it. Press again to remove it."));
+        // Too late, on another tab in between, and with something picked in between.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        hold();
+        press("Logos");
+        press("Yours");
+        hold();
+        ((LogosPage) app.pages.get(app.pages.size() - 1)).again();
+        press("Search logos");
+        back();
+        hold();
+        assertEquals("one that was held once is gone", 1, own());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        // Another one takes its place in the list, so its number is another's now.
+        hold();
+        Core.logo(key("Netflix"), small(0xFF2FA0E0), Core.now());
+        app.again();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        hold();
+        assertEquals("another one was removed", 2, own());
+        assertTrue(note(), note().equals("1 entry uses it. Press again to remove it."));
+        tap("Netflix");
+        rest();
+        assertEquals(1, own());
+        assertNotNull("the bakery's went", icon("Corner Bakery"));
+    }
+
+    /** Holds the first of someone's own. */
+    private void hold() {
+        all().stream().filter(View::isLongClickable).findFirst().get().performLongClick();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+    }
+
+    private static byte[] small(int colour) throws Exception {
+        ByteArrayOutputStream picture = new ByteArrayOutputStream();
+        java.awt.image.BufferedImage drawn = new java.awt.image.BufferedImage(60, 60, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 60; x++) drawn.setRGB(x, y, colour);
+        javax.imageio.ImageIO.write(drawn, "png", picture);
+        return picture.toByteArray();
+    }
+
+    @Test public void a_picture_is_drawn_once() throws Exception {
+        unlock();
+        byte[] one = orange(), other = small(0xFF2FA0E0);
+        Bitmap first = Core.preview(one);
+        assertSame(first, Core.preview(one));
+        assertNotSame(first, Core.preview(other));
+        Bitmap last = Core.preview(other);
+        assertThrows(IllegalStateException.class, () -> Core.preview(new byte[] {1, 2, 3}));
+        assertSame(last, Core.preview(other));
+        // Nothing of it stays when Stash locks.
+        app.lock();
+        assertNotSame(last, Core.preview(other));
+    }
+
+    @Test public void an_earlier_password_covers_itself_again() throws Exception {
+        unlock();
+        String key = key("Netflix"), before = Core.passwordOf(key);
+        Core.ask("save", "key", key, "title", "Netflix", "username", "alex@example.com", "password", "another", "url", "netflix.com", "notes", "", "code", "");
+        app.go(new EarlierPage(app, key));
+        rest();
+        press("Show password");
+        assertTrue(sees(before) && sees("Hide password"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+        assertFalse(sees(before));
+        press("Show password");
+        press("Hide password");
+        assertFalse(sees(before));
+    }
+
+    @Test public void leaving_while_a_file_is_opened_waits_for_nothing() throws Exception {
+        unlock();
+        byte[] copy = Files.readAllBytes(TRIAL.resolve("vault.dat"));
+        long at = System.nanoTime();
+        Core.read("vault.dat", copy, MASTER.getBytes(StandardCharsets.UTF_8));
+        long takes = System.nanoTime() - at;
+        app.go(new BringPage(app));
+        rest();
+        press("A copy from my PC");
+        chosen(file("vault.dat", copy));
+        box("Master password").setText(MASTER);
+        tap("Open");
+        while (!Core.slow) Thread.sleep(1);
+        at = System.nanoTime();
+        app.onBackPressed();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        long waited = System.nanoTime() - at;
+        assertTrue(waited / 1_000_000 + " ms of " + takes / 1_000_000, waited < takes / 2);
+        rest();
+        assertEquals(1, app.pages.size());
+        // And nothing of the file is left.
+        assertTrue(assertThrows(IllegalStateException.class, () -> Core.ask("bring in", "group", false)).getMessage().contains("again"));
+    }
+
+    @Test public void what_came_from_the_pc_meanwhile_is_not_brought_in_twice() throws Exception {
+        unlock();
+        app.go(new BringPage(app));
+        rest();
+        press("Another app");
+        chosen(file("Chrome Passwords.csv", "name,url,username,password\nCorner Library,https://library.example,alex,made-up-and-long-1\n".getBytes(StandardCharsets.UTF_8)));
+        Core.ask("save", "key", "", "title", "Corner Library", "username", "alex", "password", "made-up-and-long-1", "url", "https://library.example", "notes", "", "code", "");
+        tap("Add 1 password");
+        assertEquals("Nothing new in it.", note());
+        assertEquals(1, Core.rows("library", "").length());
+    }
+
+    @Test public void a_group_is_called_what_the_box_says() throws Exception {
+        unlock();
+        app.go(new GroupsPage.One(app, null, null));
+        rest();
+        EditText box = box("Name");
+        for (char one : "Everything for the holidays in 2027".toCharArray()) box.append("" + one);
+        String said = box.getText().toString();
+        press("Save");
+        assertNotNull(said, group(said));
+    }
+
+    @Test public void a_group_half_made_is_there_after_a_lock() throws Exception {
+        unlock();
+        app.go(new GroupsPage.One(app, null, null));
+        rest();
+        type("Name", "Holidays", false);
+        press("Netflix");
+        phone.pause().stop().restart().resume();
+        rest();
+        type("Master password", MASTER, true);
+        assertEquals("Holidays", box("Name").getText().toString());
+        line("half made", "Netflix", true);
+        press("Save");
+        assertEquals(List.of("Netflix"), inside("Holidays"));
+    }
+
+    @Test public void put_back_twice_is_once() throws Exception {
+        unlock();
+        for (String name : new String[] {"Netflix", "Spotify", "Corner Bakery"}) Core.ask("remove", "key", key(name));
+        app.go(new SettingsPage.BinPage(app));
+        rest();
+        for (int i = 0; i < 2; i++) {
+            all().stream().filter(view -> said(view).equals("Put back")).findFirst().get().performClick();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));
+        }
+        rest();
+        assertEquals(2, Core.<org.json.JSONArray>ask("bin").length());
+        press("Put back");
+        assertEquals(1, Core.<org.json.JSONArray>ask("bin").length());
+    }
+
+    @Test public void a_code_someone_else_has_stays_in_the_bin() throws Exception {
+        unlock();
+        String link = "otpauth://totp/Corner%20Shop:alex?secret=NB2W45DFOIZA2345&issuer=Corner%20Shop";
+        Core.ask("remove", "key", Core.<String>ask("save", "key", "", "title", "", "password", "", "code", link));
+        Core.ask("save", "key", "", "title", "Work", "username", "sam", "password", "made up", "code", "NB2W45DFOIZA2345");
+        app.go(new SettingsPage.BinPage(app));
+        rest();
+        tap("Put back");
+        assertEquals("Work has this code already.", note());
+        assertEquals(1, Core.<org.json.JSONArray>ask("bin").length());
+    }
+
+    // ---- the list, the settings and the look
+
+    /** Something of a page's own, that can't be seen from outside. */
+    private static Object of(Object it, String name) throws Exception {
+        for (Class<?> in = it.getClass(); in != null; in = in.getSuperclass()) for (java.lang.reflect.Field field : in.getDeclaredFields()) if (field.getName().equals(name)) {
+            field.setAccessible(true);
+            return field.get(it);
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private void animations(float scale) throws Exception { android.animation.ValueAnimator.class.getMethod("setDurationScale", float.class).invoke(null, scale); }
+
+    private String message() throws Exception { return ((TextView) of(app, "note")).getText().toString(); }
+
+    private View one(String said) { return all().stream().filter(view -> said(view).startsWith(said)).findFirst().orElseThrow(() -> new AssertionError("no " + said)); }
+
+    /** Made-up logins that don't need looking at, for a long list. */
+    private void many(int many) throws Exception {
+        StringBuilder csv = new StringBuilder("name,url,username,password,note\n");
+        for (int i = 0; i < many; i++) csv.append(String.format("Made up %04d,https://made%d.example/,person%d@example.com,xK9$mQ2w%dZp!7,\n", i, i, i, i));
+        Core.read("made up.csv", csv.toString().getBytes(StandardCharsets.UTF_8), new byte[0]);
+        Core.ask("bring in", "replace", false, "group", false);
+        app.changed();
+        rest();
+    }
+
+    private void login(String title, String user, String password, String url, String notes) throws Exception {
+        Core.ask("save", "logo", null, "from", null, "key", "", "title", title, "username", user, "password", password, "url", url, "notes", notes, "code", "");
+        app.changed();
+        rest();
+    }
+
+    @Test public void the_tick_is_there_with_animations_off() throws Exception {
+        unlock();
+        animations(0);
+        try {
+            tap("Copy the code for GitHub");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+            assertEquals(1f, of(app.pages.get(0), "copiedMuch"));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700));
+            assertEquals("it goes again", 0f, of(app.pages.get(0), "copiedMuch"));
+            press("Passwords tab");
+            press("GitHub");
+            tap("Copy code");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+            assertEquals(1f, of(app.pages.get(1), "copied"));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700));
+            assertEquals(0f, of(app.pages.get(1), "copied"));
+        } finally {
+            animations(1);
+        }
+    }
+
+    @Test public void what_talkback_says() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Netflix");
+        assertTrue(sees("Username, alex@example.com") && sees("Password, hidden") && sees("Website, netflix.com"));
+        String password = Core.passwordOf(Core.rows("Netflix", "passwords").optJSONObject(0).optString("key"));
+        assertFalse("a hidden password is never said", sees(password));
+        press("Show password");
+        assertTrue(sees("Password, " + password));
+        press("Hide password");
+        assertTrue(sees("Password, hidden") && !sees(password));
+        press("Username");
+        assertEquals("Username copied", message());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, ((View) of(app, "note")).getAccessibilityLiveRegion());
+        List<String> does = one("Website, ").createAccessibilityNodeInfo().getActionList().stream().map(action -> "" + action.getLabel()).toList();
+        assertTrue("" + does, does.contains("Open") && does.contains("Copy"));
+        back();
+        press("GitHub");
+        assertTrue(sees("Copy code for GitHub"));
+    }
+
+    @Test public void a_switch_says_what_it_is_now() throws Exception {
+        unlock();
+        boolean[] heard = {true};
+        app.go(new Page(app) {{ toggle(card(scroll(whole())), Sign.AGAIN, "Made up", true, on -> heard[0] = on); }});
+        rest();
+        press("Made up, on");
+        assertTrue(sees("Made up, off") && !heard[0]);
+        press("Made up, off");
+        assertTrue(sees("Made up, on") && heard[0]);
+    }
+
+    @Test public void the_chosen_colour_and_tab_say_so() throws Exception {
+        unlock();
+        EditPage form = new EditPage(app, null, "Netflix");
+        app.go(form);
+        rest();
+        app.go(new LogosPage(app, form));
+        rest();
+        press("Drawings");
+        assertTrue(one("Drawings").isSelected() && !one("Logos").isSelected());
+        press("Colour 3");
+        for (int i = 1; i <= 8; i++) assertEquals("Colour " + i, i == 3, one("Colour " + i).isSelected());
+    }
+
+    /** Everything on an empty page can be brought above the search, which lies over its foot. */
+    private void empty() throws Exception {
+        begin(false);
+        press("Start fresh");
+        type("Master password", "long enough", false);
+        type("Once more", "long enough", true);
+        android.widget.ScrollView around = (android.widget.ScrollView) of(app.pages.get(0), "around");
+        View glass = (View) of(app.pages.get(0), "glass");
+        for (String tab : new String[] {"Codes tab", "Passwords tab"}) {
+            press(tab);
+            ViewGroup empty = (ViewGroup) of(app.pages.get(0), "empty");
+            assertTrue(sees("Bring passwords in") && sees("Link my PC"));
+            around.scrollTo(0, 100_000);
+            rest();
+            View last = empty.getChildAt(empty.getChildCount() - 1);
+            Rect seen = new Rect(), over = new Rect();
+            assertTrue(last.getGlobalVisibleRect(seen) && glass.getGlobalVisibleRect(over));
+            assertEquals("all of it", last.getHeight(), seen.height());
+            assertTrue(tab + " " + seen + " under " + over, seen.bottom <= over.top);
+        }
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 1.3f) public void an_empty_page_scrolls_on_a_small_phone() throws Exception { empty(); }
+    @Test @Config(sdk = 36, qualifiers = "w892dp-h412dp-land-night-420dpi") public void an_empty_page_scrolls_on_its_side() throws Exception { empty(); }
+
+    @Test public void the_check_up_is_worked_out_once_and_off_to_the_side() throws Exception {
+        unlock();
+        app.go(new SettingsPage(app));
+        assertTrue("it can't hold the page up", CheckPage.known() == null && CheckPage.looking());
+        assertTrue(sees("Security"));
+        rest();
+        JSONObject found = CheckPage.known();
+        assertNotNull(found);
+        press("Security");
+        assertTrue(sees("Reused: 0"));
+        back();
+        assertSame("nothing changed, so it's still that", found, CheckPage.known());
+        login("Made up", "alex", "abc12", "", "");
+        assertNotSame(found, CheckPage.known());
+        assertTrue(sees("1 to look at"));
+        press("Security");
+        assertTrue(sees("Short: 1"));
+    }
+
+    @Test public void a_check_up_for_a_locked_store_is_never_shown() throws Exception {
+        unlock();
+        login("Made up", "alex", "abc12", "", "");
+        app.go(new SettingsPage(app));
+        // It's found, and then Stash locks before it could be shown.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        Core.aside.submit(() -> {}).get();
+        app.lock();
+        rest();
+        assertTrue(!Core.open() && CheckPage.known() == null && !CheckPage.looking());
+        assertTrue(app.pages.get(0) instanceof Door && !sees("to look at"));
+        type("Master password", MASTER, true);
+        press("Settings");
+        assertTrue(sees("1 to look at"));
+        app.lock();
+        assertNull("names are in it", of(new CheckPage(app), "known"));
+    }
+
+    /** The first line that can be seen whole. Of the one above it the edge may still be there. */
+    private static int top(android.widget.ListView list) {
+        int at = 0;
+        while (list.getChildAt(at).getTop() < 0) at++;
+        return at;
+    }
+
+    private void size(int wide, int high) throws Exception {
+        app.pages.get(0).setLayoutParams(new android.widget.FrameLayout.LayoutParams(Look.dp(wide), Look.dp(high)));
+        rest();
+    }
+
+    @Test public void turning_the_phone_keeps_the_place() throws Exception {
+        unlock();
+        many(200);
+        press("Passwords tab");
+        android.widget.ListView list = (android.widget.ListView) of(app.pages.get(0), "list");
+        list.setSelection(30);
+        rest();
+        String before = said(((ViewGroup) list.getChildAt(top(list))).getChildAt(0));
+        size(892, 360);
+        ViewGroup line = (ViewGroup) list.getChildAt(top(list));
+        assertEquals("more beside each other", 7, line.getChildCount());
+        boolean there = false;
+        for (int i = 0; i < line.getChildCount(); i++) there |= said(line.getChildAt(i)).equals(before);
+        assertTrue(before + " isn't on the first line, " + said(line.getChildAt(0)) + " is", there);
+        int now = list.getFirstVisiblePosition() + top(list);
+        // The other tab had its own place, and this one is still where it was after a look at that.
+        press("Codes tab");
+        press("Passwords tab");
+        assertEquals(now, list.getFirstVisiblePosition() + top(list));
+        // It's wider than this window, so it can't be pressed where it is.
+        one("Show a list").performClick();
+        list.setSelection(50);
+        rest();
+        int at = list.getFirstVisiblePosition();
+        size(412, 780);
+        assertEquals("one below the other nothing moves", at, list.getFirstVisiblePosition());
+    }
+
+    @Test public void the_other_tab_keeps_its_place_too() throws Exception {
+        unlock();
+        many(200);
+        press("Passwords tab");
+        android.widget.ListView list = (android.widget.ListView) of(app.pages.get(0), "list");
+        list.setSelection(30);
+        rest();
+        press("Codes tab");
+        size(892, 360);
+        press("Passwords tab");
+        assertEquals("of 7 beside each other instead of 3", 30 * 3 / 7, list.getFirstVisiblePosition() + top(list));
+    }
+
+    /** Android keeps what it measures lines with. What's left of other tests doesn't know how wide letters really are. */
+    private static void letters() throws Exception {
+        // Its paint stands in for the real one, so there's no use for it where that draws.
+        org.junit.Assume.assumeTrue("LEGACY".equals(System.getProperty("robolectric.graphicsMode")));
+        java.lang.reflect.Field lines = Class.forName("android.text.TextLine").getDeclaredField("sCached");
+        lines.setAccessible(true);
+        java.util.Arrays.fill((Object[]) lines.get(null), null);
+        java.lang.reflect.Field pool = Class.forName("android.text.MeasuredParagraph").getDeclaredField("sPool");
+        pool.setAccessible(true);
+        while (((android.util.Pools.Pool<?>) pool.get(null)).acquire() != null);
+    }
+
+    /** Nothing in words is cut off, on any page that has lines of its own. */
+    private void whole(boolean two) throws Exception {
+        letters();
+        unlock();
+        String key = Core.rows("Netflix", "passwords").optJSONObject(0).optString("key");
+        Core.ask("save", "logo", null, "from", null, "key", key, "title", "Netflix", "username", "alex@example.com", "password", "short1", "url", "https://netflix.com", "notes", "Made up", "code", "");
+        login("Spare", "alex", "short1", "", "");
+        press("Passwords tab");
+        ViewGroup line = (ViewGroup) ((ViewGroup) of(app.pages.get(0), "list")).getChildAt(0);
+        assertEquals("beside each other", two ? 2 : 3, line.getChildCount());
+        List<java.util.function.Supplier<Page>> pages = List.of(() -> new SettingsPage(app), () -> new SettingsPage.SecurityPage(app), () -> new SettingsPage.BackupPage(app), () -> new SettingsPage.AboutPage(app), () -> new SettingsPage.MasterPage(app),
+            () -> new SettingsPage.FillPage(app, app.getSystemService(android.view.autofill.AutofillManager.class)), () -> new CheckPage(app), () -> new MakerPage(app), () -> new EarlierPage(app, key), () -> new EntryPage(app, key), () -> new SettingsPage.BinPage(app));
+        Core.ask("remove", "key", Core.rows("GitHub", "passwords").optJSONObject(0).optString("key"));
+        app.changed();
+        for (java.util.function.Supplier<Page> make : pages) {
+            Page page = make.get();
+            app.go(page);
+            rest();
+            for (View view : all()) if (view instanceof TextView words && !(view instanceof EditText) && words.length() > 0 && words.getLayout() != null) {
+                String what = page.getClass().getSimpleName() + ": " + words.getText();
+                int last = words.getLayout().getLineCount() - 1, room = words.getWidth() - words.getPaddingLeft() - words.getPaddingRight();
+                assertTrue(what, words.getMaxLines() != 1 || words.getPaint().measureText(words.getText().toString()) <= room + 1);
+                assertEquals(what, 0, words.getLayout().getEllipsisCount(last));
+                assertTrue(what + " is too low", words.getLayout().getHeight() * .85f <= words.getHeight() + 1);
+                View in = (View) words.getParent();
+                assertTrue(what + " sticks out", in instanceof android.widget.ScrollView || words.getTop() >= 0 && words.getBottom() <= in.getHeight());
+            }
+            app.close(page);
+            rest();
+        }
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 1.3f, shadows = {RealPaint.class, RealPaint.Words.class}) public void nothing_is_cut_off_on_a_small_phone() throws Exception { whole(false); }
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2, shadows = {RealPaint.class, RealPaint.Words.class}) public void nothing_is_cut_off_with_the_largest_letters() throws Exception { whole(true); }
+    @Test @Config(sdk = 36, qualifiers = "w360dp-h780dp-night-480dpi", fontScale = 1.3f, shadows = {RealPaint.class, RealPaint.Words.class}) public void nothing_is_cut_off_on_a_narrow_phone() throws Exception { whole(false); }
+    @Test @Config(sdk = 36, qualifiers = "w360dp-h780dp-night-480dpi", fontScale = 2, shadows = {RealPaint.class, RealPaint.Words.class}) public void nothing_is_cut_off_on_a_narrow_phone_with_the_largest_letters() throws Exception { whole(true); }
+
+    @Test @Config(sdk = 36, qualifiers = "w411dp-h891dp-night-420dpi", shadows = {RealPaint.class, RealPaint.Words.class}) public void on_a_usual_phone_lines_are_as_high_as_ever() throws Exception {
+        letters();
+        unlock();
+        press("Settings");
+        assertEquals(Look.dp(60), ((View) one("Security").getParent()).getHeight());
+        assertEquals(Look.dp(86), ((View) one("Lock").getParent()).getHeight());
+        press("Security");
+        assertEquals(Look.dp(98), one("Reused").getHeight());
+        assertEquals(Look.dp(60), one("Clear what was copied").getHeight());
+        back();
+        app.go(new EntryPage(app, Core.rows("Netflix", "passwords").optJSONObject(0).optString("key")));
+        rest();
+        assertEquals(Look.dp(58), one("Website, ").getHeight());
+    }
+
+    @Test public void dates_read_like_dates() throws Exception {
+        java.util.TimeZone zone = java.util.TimeZone.getDefault();
+        java.util.Locale tongue = java.util.Locale.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+            // Stash is in English, whatever the phone is in.
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("es-ES"));
+            long noon = java.time.LocalDate.of(2026, 12, 30).atTime(12, 0).toEpochSecond(java.time.ZoneOffset.UTC);
+            Core.pretend = noon * 1000;
+            Object[][] all = {{0L, "just now"}, {-40L, "just now"}, {60L * 2, "2 minutes ago"}, {60L * 119, "1 hour ago"}, {3600L * 5, "5 hours ago"}, {86_400L, "yesterday"}, {86_400L * 3, "3 days ago"}, {86_400L * 22, "8 Dec 2026"}, {86_400L * 400, "25 Nov 2025"}};
+            for (Object[] one : all) assertEquals(one[1], Look.since(noon - (long) one[0]));
+            assertEquals("Yesterday", Look.ago(noon - 86_400));
+            assertEquals("8 Dec 2026", Look.ago(noon - 86_400 * 22));
+        } finally {
+            java.util.TimeZone.setDefault(zone);
+            java.util.Locale.setDefault(tongue);
+        }
+    }
+
+    @Test public void a_change_long_ago_has_a_date() throws Exception {
+        unlock();
+        login("Made up", "alex", "abc12", "", "");
+        String key = Core.rows("Made up", "passwords").optJSONObject(0).optString("key");
+        Core.pretend += 40L * 86_400_000;
+        app.go(new EntryPage(app, key));
+        rest();
+        String when = all().stream().map(PretendPhone::said).filter(said -> said.startsWith("Changed ")).findFirst().get();
+        assertTrue(when, when.matches("Changed \\d{1,2} [A-Z][a-z]{2} \\d{4}"));
+    }
+
+    @Test public void holding_a_code_is_told_once_ever() throws Exception {
+        unlock();
+        more("", "", "", "otpauth://totp/Old%20Bank:alex?secret=MZXW6YTBOJQWCYLB&issuer=Old%20Bank");
+        app.changed();
+        rest();
+        press("Copy the code for Old Bank");
+        assertEquals("Hold it to open it.", message());
+        app.quiet();
+        press("Copy the code for Old Bank");
+        assertNull(of(app, "note"));
+        app.lock();
+        rest();
+        type("Master password", MASTER, true);
+        press("Copy the code for Old Bank");
+        assertNull("not after opening Stash again either", of(app, "note"));
+    }
+
+    /** Someone changes the size of everything in Android's settings. */
+    private void dots(int dpi) throws Exception {
+        RuntimeEnvironment.setQualifiers("+" + dpi + "dpi");
+        android.content.res.Configuration now = new android.content.res.Configuration(app.getResources().getConfiguration());
+        now.densityDpi = dpi;
+        android.util.DisplayMetrics size = new android.util.DisplayMetrics();
+        size.setTo(app.getResources().getDisplayMetrics());
+        size.densityDpi = dpi;
+        size.density = size.scaledDensity = dpi / 160f;
+        app.getResources().updateConfiguration(now, size);
+        app.getWindow().getDecorView().dispatchConfigurationChanged(now);
+        rest();
+    }
+
+    @Test public void another_display_size_measures_everything_anew() throws Exception {
+        unlock();
+        press("Passwords tab");
+        type("Search", "g", false);
+        press("GitHub");
+        ListPage before = (ListPage) app.pages.get(0);
+        dots(560);
+        assertEquals(3.5f, Look.density, .001f);
+        assertTrue("still in there", app.pages.size() == 2 && app.pages.get(1) instanceof EntryPage);
+        assertEquals(Look.dp(236), one("Copy code").getHeight());
+        back();
+        assertNotSame(before, app.pages.get(0));
+        assertEquals("g", box("Search").getText().toString());
+        assertEquals(Look.dp(114), one("GitHub").getHeight());
+        assertEquals(1, app.root.getChildCount());
+    }
+
+    @Test public void another_display_size_while_stash_is_locked() throws Exception {
+        unlock();
+        phone.pause().stop();
+        assertTrue(!Core.open() && app.pages.get(0) instanceof Door);
+        dots(560);
+        phone.restart().start().resume();
+        rest();
+        assertEquals(Look.dp(104), ((View) of(app.pages.get(0), "chest")).getWidth());
+        type("Master password", MASTER, true);
+        assertEquals(Look.dp(48), one("Settings").getWidth());
+    }
+
+    @Test public void what_is_typed_stays_when_the_display_size_changes() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("New password");
+        type("Name", "Corner Library", false);
+        dots(560);
+        assertEquals("Corner Library", box("Name").getText().toString());
+        press("Save");
+        assertEquals(1, app.pages.size());
+    }
+
+    private long stays(String what) throws Exception {
+        app.say(what);
+        View note = (View) of(app, "note");
+        long from = android.os.SystemClock.uptimeMillis();
+        while (note.getParent() != null && android.os.SystemClock.uptimeMillis() - from < 20_000) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        return android.os.SystemClock.uptimeMillis() - from;
+    }
+
+    @Test public void a_longer_message_stays_longer() throws Exception {
+        unlock();
+        long few = stays("Changed."), some = stays("Your PC has a new code. Link it again in the settings."), much = stays("made-up words ".repeat(30));
+        assertTrue("" + few, few >= 2800 && few <= 3300);
+        assertTrue("" + some, some > few + 1000 && some < much);
+        assertTrue("" + much, much >= 6000 && much <= 6500);
+    }
+
+    /** A finger that lands so far below it, in dp. */
+    private boolean beside(View what, float below) throws Exception {
+        int[] at = new int[2], root = new int[2];
+        what.getLocationInWindow(at);
+        app.root.getLocationInWindow(root);
+        long now = android.os.SystemClock.uptimeMillis();
+        float x = at[0] - root[0] + what.getWidth() / 2f, y = at[1] - root[1] + what.getHeight() + below * Look.density;
+        boolean[] pressed = {false};
+        what.setOnClickListener(v -> pressed[0] = true);
+        app.root.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, 0, x, y, 0));
+        app.root.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now + 40, 1, x, y, 0));
+        rest();
+        return pressed[0];
+    }
+
+    @Test public void a_finger_just_beside_something_small_still_presses_it() throws Exception {
+        unlock();
+        Core.ask("sort");
+        app.changed();
+        rest();
+        View group = one("Email group");
+        group.requestRectangleOnScreen(new Rect(0, 0, group.getWidth(), group.getHeight()), true);
+        assertTrue("a group", beside(group, 1.5f));
+        assertFalse("but not from anywhere", beside(one("Email group"), 6));
+        press("Settings");
+        assertTrue("the lock", beside(one("Lock"), .7f));
+        login("Made up", "alex", "abc12", "", "");
+        Core.ask("remove", "key", Core.rows("Made up", "passwords").optJSONObject(0).optString("key"));
+        app.go(new SettingsPage.BinPage(app));
+        rest();
+        assertTrue("one that was removed", beside(one("Put back"), 2.5f));
+        back();
+        EditPage form = new EditPage(app, null, "Netflix");
+        app.go(form);
+        rest();
+        app.go(new LogosPage(app, form));
+        rest();
+        assertTrue("a tab", beside(one("Drawings"), 2.5f));
+        assertTrue("a button at the top", beside(one("Done"), 1.5f));
+    }
+
+    @Test public void without_a_password_there_is_no_line_for_it() throws Exception {
+        unlock();
+        login("Only a site", "alex", "", "https://example.org/way/in", "Under the mat");
+        app.go(new EntryPage(app, Core.rows("Only a site", "").optJSONObject(0).optString("key")));
+        rest();
+        assertFalse(sees("Password") || sees("Show password") || sees("Weak"));
+        assertTrue(sees("Username, alex") && sees("Website, example.org"));
+        one("Website, ").performLongClick();
+        rest();
+        assertEquals("https://example.org/way/in", copied());
+        assertEquals("Website copied", message());
+        assertTrue("it's cleared like everything else", Clip.waits);
+        press("Notes");
+        assertEquals("Under the mat", copied());
+        assertEquals("Notes copied", message());
+        assertTrue(app.getSystemService(ClipboardManager.class).getPrimaryClipDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"));
+        // A press still opens it.
+        while (shadowOf(app).getNextStartedActivity() != null);
+        press("Website, ");
+        assertEquals(Intent.ACTION_VIEW, shadowOf(app).getNextStartedActivity().getAction());
+    }
+
+    @Test public void earlier_passwords_cover_themselves_again() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 300).commit();
+        String key = Core.rows("Netflix", "passwords").optJSONObject(0).optString("key"), was = Core.passwordOf(key);
+        Core.ask("save", "logo", null, "from", null, "key", key, "title", "Netflix", "username", "alex", "password", "another-Boat-1984", "url", "", "notes", "", "code", "");
+        app.changed();
+        app.go(new EarlierPage(app, key));
+        rest();
+        assertTrue(sees("Password until just now, hidden"));
+        press("Show password");
+        assertTrue(sees(was) && sees("Hide password"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+        assertTrue(!sees(was) && sees("Show password"));
+        press("Show password");
+        assertTrue(sees(was));
+        // Stash is left, though it stays open for a while.
+        phone.pause().stop();
+        // A real window tells its pages that it's left. The one in here never does.
+        app.pages.get(1).onVisibilityAggregated(false);
+        assertTrue(Core.open());
+        assertFalse(sees(was));
+        phone.restart().start().resume();
+        rest();
+        assertTrue(Core.open() && !sees(was));
+        press("Show password");
+        EarlierPage page = (EarlierPage) app.pages.get(1);
+        back();
+        List<View> left = new ArrayList<>();
+        all(page, left);
+        assertTrue(left.stream().noneMatch(view -> said(view).contains(was)));
+    }
+
+    @Test public void what_is_used_is_counted_without_waiting_for_it() throws Exception {
+        unlock();
+        String last = Core.rows("", "codes").optJSONObject(3).optString("key"), name = Core.rows("", "codes").optJSONObject(3).optString("name");
+        java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+        Core.aside.execute(() -> {
+            try {
+                hold.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        // Something else is going on off to the side, and the code is copied all the same.
+        for (int i = 0; i < 9; i++) tap("Copy the code for " + name);
+        assertTrue(copied().matches("\\d{6}"));
+        assertNotEquals(last, Core.rows("", "codes").optJSONObject(0).optString("key"));
+        hold.countDown();
+        rest();
+        assertEquals("the most used one comes first", last, Core.rows("", "codes").optJSONObject(0).optString("key"));
+    }
+
+    // ---- the form, scanning and linking
+
+    @Test public void a_code_scanned_over_an_old_one() throws Exception {
+        unlock();
+        String alone = Core.ask("save", "key", "", "title", "Corner Shop", "username", "alex", "password", "", "code", "NB2W45DFOIZA2345");
+        app.go(new EntryPage(app, alone));
+        rest();
+        press("Change");
+        press("Scan");
+        ((ScanPage) app.pages.get(app.pages.size() - 1)).read("otpauth://totp/Corner%20Shop:alex?secret=GEZDGNBVGY3TQOJS&issuer=Corner%20Shop");
+        rest();
+        press("Save");
+        assertEquals(1, Core.<org.json.JSONArray>ask("bin").length());
+        assertEquals(1, Core.rows("Corner Shop", "").length());
+        assertFalse(app.pages.get(app.pages.size() - 1) instanceof EditPage);
+    }
+
+    @Test public void an_entry_removed_on_the_pc_can_still_be_saved() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Netflix");
+        press("Change");
+        type("Notes", "a long story typed on the phone", false);
+        Core.ask("remove", "key", key("Netflix"));
+        app.again();
+        rest();
+        press("Save");
+        assertEquals("a long story typed on the phone", Core.<JSONObject>ask("entry", "key", key("Netflix")).optString("notes"));
+    }
+
+    @Test public void dark_while_a_page_slides_away() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Corner Bakery");
+        press("Change");
+        press("Logo");
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true);
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+        try {
+            tap("Done");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48));
+            app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));
+            assertEquals("only the door is left", 1, app.root.getChildCount());
+            app.getWindow().getDecorView().dispatchApplyWindowInsets(new WindowInsets.Builder().setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 84, 0, 0)).build());
+            rest();
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false);
+        }
+    }
+
+    /** "Done" is pressed while Google Drive is waited for and the picture isn't read yet. */
+    @Test public void done_before_the_picture_is_read() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Corner Bakery");
+        press("Change");
+        press("Logo");
+        shadowOf(app.getContentResolver()).registerInputStream(Uri.parse("content://made.up/picture"), new ByteArrayInputStream(orange()));
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        Core.aside.execute(() -> { try { hold.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } });
+        tap("Use my own picture");
+        shadowOf(app).receiveResult(shadowOf(app).getNextStartedActivityForResult().intent, android.app.Activity.RESULT_OK, new Intent().setData(Uri.parse("content://made.up/picture")));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals("Reading the picture.", note());
+        tap("Done");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        tap("Save");
+        assertTrue(app.pages.get(app.pages.size() - 1) instanceof EditPage);
+        hold.countDown();
+        rest();
+        EditPage form = (EditPage) app.pages.get(app.pages.size() - 1);
+        assertFalse(form.reading);
+        assertTrue("it's in the form", form.fresh() || note().equals("That picture couldn't be opened."));
+    }
+
+    @Test public void the_logo_stays_if_the_picture_cannot_be_kept() throws Exception {
+        unlock();
+        String key = key("Corner Bakery");
+        Object icon = Core.<org.json.JSONArray>ask("colours") == null ? null : Core.<JSONObject>ask("logos", "search", "", "colour", 2).optJSONArray("plain").optInt(4);
+        Core.ask("save", "key", key, "title", "Corner Bakery", "username", "", "password", "x", "url", "", "notes", "", "code", "", "logo", Core.ask("kept", "icon", icon));
+        app.again();
+        app.go(new EntryPage(app, key));
+        rest();
+        press("Change");
+        // Read as a picture here, but no use as a logo.
+        ((EditPage) app.pages.get(app.pages.size() - 1)).picked("", new byte[] {1, 2, 3});
+        press("Save");
+        assertEquals(icon, Core.<JSONObject>ask("entry", "key", key).opt("icon"));
+    }
+
+    @Test public void another_colour_for_a_drawing_that_is_picked() throws Exception {
+        unlock();
+        press("Passwords tab");
+        press("Corner Bakery");
+        press("Change");
+        EditPage form = (EditPage) app.pages.get(app.pages.size() - 1);
+        press("Logo");
+        press("Drawings");
+        int drawing = Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("plain").optInt(3), other = Core.<JSONObject>ask("logos", "search", "", "colour", 5).optJSONArray("plain").optInt(3);
+        press("Colour 1");
+        form.picked(Core.ask("kept", "icon", drawing), null);
+        press("Colour 6");
+        assertEquals((Integer) other, form.icon);
+    }
+
+    @Test public void unlinking_takes_two_presses() throws Exception {
+        unlock();
+        linked();
+        app.go(new PcPage(app, null));
+        rest();
+        tap("Unlink");
+        assertNotNull(Core.ask("linked"));
+        tap("Unlink");
+        assertNull(Core.ask("linked"));
+        assertFalse(InStep.on(app));
+    }
+
+    @Test public void unlinked_while_it_was_looking() throws Exception {
+        unlock();
+        Drive drive = linked();
+        shadowOf(app.getContentResolver()).registerInputStreamSupplier(LETTER, () -> {
+            Core.ask("unlink");
+            InStep.off(app);
+            return new ByteArrayInputStream(drive.there);
+        });
+        app.step();
+        rest();
+        assertNull(InStep.trouble);
+    }
+
+    @Test public void a_full_phone_says_so() throws Exception {
+        unlock();
+        app.say("Couldn't save: No space left on device (os error 28)");
+        assertEquals("Your phone is full, so that wasn't saved.", note());
+    }
+
+    // ---- a window that's gone, and what it leaves behind
+
+    /** Closed with back, opened again and in use: the time the first one had left doesn't count any more. */
+    @Test public void a_closed_window_never_locks_the_next_one() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        app.finish();
+        phone.pause().stop().destroy();
+        assertFalse(Core.open());
+        begin(false);
+        type("Master password", MASTER, true);
+        assertTrue(Core.open());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(70));
+        assertTrue("locked in the middle of it", Core.open());
+    }
+
+    /** Filled in somewhere while Stash was open, and then back in Stash. */
+    @Test public void having_filled_in_never_locks_stash_in_use() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        phone.pause().stop();
+        ActivityController<FillActivity> made = Robolectric.buildActivity(FillActivity.class, asks("example.org")).setup();
+        rest();
+        made.get().finish();
+        phone.restart().start();
+        made.pause().stop().destroy();
+        phone.resume();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(70));
+        assertTrue("locked in the middle of it", Core.open());
+        // Left for good, it still locks.
+        phone.pause().stop();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(70));
+        assertFalse(Core.open());
+    }
+
+    /** Android took the window away, and the next one is in use when the first one's time is up. */
+    @Test public void a_window_android_took_away_never_locks_the_next_one() throws Exception {
+        unlock();
+        Look.settings(app).edit().putInt("lock", 60).commit();
+        phone.pause().stop().destroy();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20));
+        begin(false);
+        assertTrue(Core.open());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(50));
+        assertTrue("locked in the middle of it", Core.open());
+    }
+
+    /** Android 11 hands over what was chosen before the window is back. */
+    @Test public void a_file_that_comes_before_the_window_locks_nothing() throws Exception {
+        unlock();
+        boolean[] got = {false};
+        app.chooseFile(uri -> got[0] = true);
+        Intent ask = shadowOf(app).getNextStartedActivityForResult().intent;
+        phone.pause().stop();
+        assertTrue(Core.open());
+        Core.pretend += 5000;
+        shadowOf(app).receiveResult(ask, android.app.Activity.RESULT_OK, new Intent().setData(Uri.parse("content://made.up/file")));
+        phone.restart().start().resume();
+        rest();
+        assertTrue(got[0] && Core.open());
+    }
+
+    @Test public void another_display_size_while_something_is_said_at_the_door() throws Exception {
+        unlock();
+        phone.pause().stop();
+        app.say("Something that was said.");
+        dots(560);
+        assertEquals(Look.dp(104), ((View) of(app.pages.get(0), "chest")).getWidth());
+    }
+
+    /** The check-up waits for a picture that Google Drive takes its time with. The codes go on meanwhile. */
+    @Test public void codes_go_on_while_the_check_up_waits() throws Exception {
+        unlock();
+        press("Codes tab");
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        Core.aside.execute(() -> { try { hold.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } });
+        try {
+            tap("Settings");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            app.onBackPressed();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            Core.pretend += 90_000;
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            tap("Copy the code for GitHub");
+            String now = null;
+            org.json.JSONArray rows = Core.rows("GitHub", "codes");
+            for (int i = 0; i < rows.length(); i++) if (rows.optJSONObject(i).optString("code").equals(copied())) now = copied();
+            assertNotNull("an old code was copied", now);
+        } finally { hold.countDown(); }
+        rest();
+    }
+
+    @Test public void an_entry_removed_on_the_pc_keeps_its_logo() throws Exception {
+        unlock();
+        String key = key("Corner Bakery");
+        Integer icon = Core.<JSONObject>ask("logos", "search", "", "colour", 2).optJSONArray("plain").optInt(4);
+        Core.ask("save", "key", key, "title", "Corner Bakery", "username", "", "password", "x", "url", "", "notes", "", "code", "", "logo", Core.ask("kept", "icon", icon));
+        app.again();
+        app.go(new EditPage(app, Core.ask("entry", "key", key), ""));
+        rest();
+        type("Notes", "typed on the phone", false);
+        Core.ask("remove", "key", key);
+        app.again();
+        rest();
+        press("Save");
+        assertEquals(icon, Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).opt("icon"));
+    }
+
+    @Test public void a_group_removed_on_the_pc_can_still_be_saved() throws Exception {
+        unlock();
+        Core.ask("group", "was", "", "name", "Trips", "colour", 3, "put", new org.json.JSONArray(List.of(key("Netflix"))));
+        app.go(new GroupsPage(app, null));
+        rest();
+        press("Trips");
+        press("GitHub");
+        Core.ask("ungroup", "name", "Trips");
+        app.again();
+        rest();
+        press("Save");
+        assertFalse("it can't be saved any more", app.pages.get(app.pages.size() - 1) instanceof GroupsPage.One);
+        assertEquals(2, Core.<org.json.JSONArray>ask("rows", "search", "", "only", "", "group", "Trips").length());
     }
 }

@@ -13,6 +13,8 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -91,6 +93,27 @@ final class Core {
 
     static String passwordOf(String key) { return secret(password(key)); }
 
+    /** Whether it has one at all. Nothing of it is kept for that. */
+    static boolean hasPassword(String key) {
+        byte[] there = password(key);
+        Arrays.fill(there, (byte) 0);
+        return there.length > 0;
+    }
+
+    /** For what takes a moment and nobody waits for. Not InStep's, as Google Drive can hold that one up. */
+    static final ExecutorService aside = Executors.newSingleThreadExecutor();
+
+    /** It was used, so it goes further to the top. That's written down off to the side. If Stash is locked by then it just isn't counted. */
+    static void used(String key) {
+        aside.execute(() -> {
+            try {
+                ask("used", "key", key);
+            } catch (IllegalStateException e) {
+                // What was copied is copied.
+            }
+        });
+    }
+
     /** One it had before, the newest first. */
     static String earlierOf(String key, int at) { return secret(earlier(key, at)); }
 
@@ -113,6 +136,7 @@ final class Core {
         lock();
         // Someone's own logos say something too.
         forget();
+        look(null);
         changes++;
     }
 
@@ -120,6 +144,7 @@ final class Core {
     static void forget() {
         icons.evictAll();
         Look.TINTS.clear();
+        CheckPage.forget();
     }
 
     static Bitmap picture(int icon) {
@@ -138,7 +163,18 @@ final class Core {
     }
 
     /** What a picture of someone's own would look like as a logo. */
-    static Bitmap preview(byte[] picture) { return bitmap(drawn(picture)); }
+    static Bitmap preview(byte[] picture) { return look(picture); }
+
+    /** The last picture that was looked at, and what it looks like. A form asks with every letter that's typed, and drawing it takes a while. */
+    private static byte[] looked;
+    private static Bitmap looks;
+
+    private static synchronized Bitmap look(byte[] picture) {
+        if (picture == looked) return looks;
+        looks = picture == null ? null : bitmap(drawn(picture));
+        looked = picture;
+        return looks;
+    }
 
     private static Bitmap bitmap(byte[] pixels) {
         Bitmap out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
