@@ -807,33 +807,153 @@ public class PretendPhone {
         unlock();
         press("Passwords tab");
         press("Corner Bakery");
+        assertFalse(sees("Logo"));
+        press("Change");
+        photo("40 change with logo");
         press("Logo");
         photo("41 logos");
-        assertTrue(sees("discord") && sees("Drawings"));
+        assertTrue(sees("discord") && sees("Drawings") && !sees("From the name"));
+        press("Drawings");
         press("Colour 3");
+        photo("41 drawings");
+        press("Yours");
+        photo("41 none of ones own");
+        assertTrue(sees("Choose a picture"));
+        press("Logos");
+        press("Search logos");
         type("Search", "stea", false);
         photo("42 logos searched");
         press("steam");
-        assertEquals(2, app.pages.size());
-        assertFalse(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        back();
+        photo("42 logo picked");
+        for (View view : all()) if (said(view).equals("discord")) assertEquals("its top is cut off", 0, view.getTop());
+        for (View view : all()) if (view instanceof TextView text && text.getText().toString().equals("Logo")) assertEquals("the title isn't in the middle", app.pages.get(0).getWidth() / 2f, text.getLeft() + ((View) text.getParent()).getLeft() + text.getWidth() / 2f + text.getTranslationX(), 1);
+        press("Done");
+        assertEquals("it goes back to the form", 3, app.pages.size());
+        assertTrue("nothing is kept before it's saved", icon("Corner Bakery") == null);
+        press("Save");
+        assertNotNull(icon("Corner Bakery"));
+        press("Change");
         press("Logo");
-        press("Pick it by the name");
-        assertTrue(Core.<JSONObject>ask("entry", "key", key("Corner Bakery")).isNull("icon"));
+        press("The one for this name");
+        press("Done");
+        press("Save");
+        assertNull(icon("Corner Bakery"));
         // A picture of one's own, which also gets listed first. The made-up Android reads no pictures, so it goes in where that ends.
+        press("Change");
+        press("Logo");
+        press("Use my own picture");
+        assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
+        back();
+        back();
+        EditPage edit = new EditPage(app, Core.ask("entry", "key", key("Corner Bakery")), "");
+        app.go(edit);
+        rest();
+        edit.picked("", orange());
+        photo("43 own logo in the form");
+        assertEquals(0, own());
+        // Leaving in the middle keeps the picture too.
+        edit.keep();
+        app.home();
+        rest();
+        assertTrue("the draft isn't there", app.pages.get(1) instanceof EditPage);
+        photo("43 own logo in a draft");
+        press("Save");
+        assertEquals(1, own());
+        assertNotNull(icon("Corner Bakery"));
+        press("Passwords tab");
+        press("Corner Bakery");
+        photo("44 entry with own logo");
+        press("Change");
+        press("Logo");
+        press("Yours");
+        photo("44 own logos");
+        // Scrolled down, the logo is still seen beside the title.
+        press("Logos");
+        scrolled(30);
+        photo("44 logos further down");
+        press("Drawings");
+        assertTrue(sees("Colour 1"));
+    }
+
+    /** Moves the list of logos down to a line of it. */
+    private void scrolled(int line) throws Exception {
+        android.widget.ListView[] list = {null};
+        java.util.ArrayDeque<View> left = new java.util.ArrayDeque<>(List.of(app.pages.get(app.pages.size() - 1)));
+        while (!left.isEmpty()) {
+            View one = left.poll();
+            if (one instanceof android.widget.ListView found) list[0] = found;
+            else if (one instanceof ViewGroup in) for (int i = 0; i < in.getChildCount(); i++) left.add(in.getChildAt(i));
+        }
+        list[0].setSelection(line);
+        rest();
+    }
+
+    @Test public void a_logo_for_a_code_and_for_a_new_password() throws Exception {
+        unlock();
+        app.go(new EntryPage(app, key("GitHub")));
+        rest();
+        press("Change");
+        photo("40 change with a known logo");
+        press("Logo");
+        photo("41 known logo");
+        assertTrue(lit("The one for this name"));
+        // The same one, picked by hand, is still the one that's on.
+        press("Search logos");
+        type("Search", "github", false);
+        assertTrue(lit("github"));
+        press("github");
+        back();
+        assertTrue(lit("The one for this name"));
+        press("Search logos");
+        type("Search", "stea", false);
+        press("steam");
+        assertTrue(lit("steam"));
+        back();
+        assertFalse(lit("The one for this name"));
+        press("Done");
+        String alone = Core.ask("save", "key", "", "title", "Corner Shop", "username", "alex", "password", "", "code", "NB2W45DFOIZA2345");
+        app.go(new EntryPage(app, alone));
+        rest();
+        press("Change");
+        photo("45 change a code");
+        press("Logo");
+        press("Search logos");
+        type("Search", "stea", false);
+        press("steam");
+        press("Done");
+        press("Save");
+        int steam = Core.<JSONObject>ask("entry", "key", alone).optInt("icon");
+        assertEquals("steam", Core.ask("label", "icon", steam));
+        app.go(new EditPage(app, null, ""));
+        rest();
+        photo("45 new password");
+        type("Name", "Made up place", false);
+        press("Logo");
+        press("Search logos");
+        type("Search", "stea", false);
+        press("steam");
+        press("Done");
+        photo("45 new password with logo");
+        press("Save");
+        assertEquals((Integer) steam, icon("Made up place"));
+    }
+
+    private boolean lit(String what) { return all().stream().anyMatch(view -> said(view).equals(what) && view.isSelected()); }
+
+    private static int own() { return Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length(); }
+
+    private static Integer icon(String name) {
+        JSONObject entry = Core.ask("entry", "key", key(name));
+        return entry.isNull("icon") ? null : entry.optInt("icon");
+    }
+
+    private static byte[] orange() throws Exception {
         ByteArrayOutputStream picture = new ByteArrayOutputStream();
         java.awt.image.BufferedImage drawn = new java.awt.image.BufferedImage(90, 60, java.awt.image.BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < 60; y++) for (int x = 0; x < 90; x++) drawn.setRGB(x, y, 0xFFE07A2F);
         javax.imageio.ImageIO.write(drawn, "png", picture);
-        press("Logo");
-        press("A picture of mine");
-        assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
-        Core.logo(key("Corner Bakery"), picture.toByteArray(), Core.now());
-        app.changed();
-        rest();
-        assertEquals(1, Core.<JSONObject>ask("logos", "search", "", "colour", 0).optJSONArray("own").length());
-        photo("43 own logo");
-        back();
-        photo("44 entry with own logo");
+        return picture.toByteArray();
     }
 
     private static String key(String name) { return Core.rows(name, "").optJSONObject(0).optString("key"); }

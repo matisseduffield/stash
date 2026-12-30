@@ -45,9 +45,15 @@ abstract class Page extends FrameLayout {
         Look.add(bar, Look.button(app, Sign.BACK, 26, 0xFFD5D8DA, "Back", app::onBackPressed), 48, 48);
         TextView name = Look.text(app, title, 18, true, Look.TEXT);
         name.setGravity(Gravity.CENTER);
+        Look.pad(name, 10, 0, 10, 0);
         Look.fill(bar, name);
         if (right.length == 0) Look.add(bar, new View(app), 48, 48);
         for (View one : right) Look.margins(Look.add(bar, one, one instanceof ImageView ? 48 : 0, one instanceof ImageView ? 48 : 40), 0, 0, one instanceof ImageView ? 0 : 6, 0);
+        // In the middle of the page, however wide the things beside it are.
+        name.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            float room = Math.max(0, (r - l - name.getPaint().measureText(name.getText().toString())) / 2 - Look.dp(10)), off = bar.getWidth() / 2f - (l + r) / 2f;
+            name.setTranslationX(Math.max(-room, Math.min(room, off)));
+        });
         Look.add(to, bar, -1, 56);
         return bar;
     }

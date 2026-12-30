@@ -42,6 +42,7 @@ final class Core {
     private static native byte[] earlier(String key, int at);
     private static native byte[] read0(String name, byte[] file, byte[] password);
     static native void logo(String key, byte[] picture, long clock);
+    private static native byte[] drawn(byte[] picture);
     private static native byte[] icon(int icon);
     private static native byte[] qr(byte[] grey, int width, int height);
 
@@ -131,6 +132,15 @@ final class Core {
         }
         byte[] pixels = icon(icon);
         if (pixels == null) return null;
+        Bitmap out = bitmap(pixels);
+        icons.put(icon, out);
+        return out;
+    }
+
+    /** What a picture of someone's own would look like as a logo. */
+    static Bitmap preview(byte[] picture) { return bitmap(drawn(picture)); }
+
+    private static Bitmap bitmap(byte[] pixels) {
         Bitmap out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
         int[] colours = new int[SIZE * SIZE];
         for (int i = 0; i < colours.length; i++) {
@@ -138,7 +148,6 @@ final class Core {
             colours[i] = (pixels[at + 3] & 255) << 24 | (pixels[at] & 255) << 16 | (pixels[at + 1] & 255) << 8 | pixels[at + 2] & 255;
         }
         out.setPixels(colours, 0, SIZE, 0, 0, SIZE, SIZE);
-        icons.put(icon, out);
         return out;
     }
 

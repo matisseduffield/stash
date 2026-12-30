@@ -1,5 +1,10 @@
 package cc.taskbar.stash;
 
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -7,9 +12,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Base64;
 import org.json.JSONObject;
 
 /** A new login, or changing one. A new one starts with a strong password of its own. */
@@ -24,6 +31,15 @@ final class EditPage extends Page {
     private JSONObject from;
     /** For a code by itself. */
     private boolean bare;
+    /** The logo that was picked in here: what it's kept as, nothing to go by the name, or null if none was. */
+    private String logo;
+    /** A new one of someone's own, which only gets kept with the rest. */
+    private byte[] picture;
+    private final ImageView face;
+    /** The logo as it will be: whether it goes by the name, its number, or the new picture. */
+    boolean named;
+    Integer icon;
+    private Bitmap mine;
 
     EditPage(MainActivity app, JSONObject entry, String name) {
         super(app);
@@ -35,6 +51,20 @@ final class EditPage extends Page {
         Look.pad(save, 16, 0, 16, 0);
         heading = (TextView) head(all, fresh ? "New password" : "Change", save).getChildAt(1);
         LinearLayout in = scroll(all);
+
+        face = new ImageView(app);
+        face.setScaleType(ImageView.ScaleType.CENTER);
+        FrameLayout top = new FrameLayout(app);
+        top.addView(face, new FrameLayout.LayoutParams(Look.dp(84), Look.dp(84), Gravity.CENTER_HORIZONTAL));
+        ImageView pencil = Look.sign(app, Sign.PENCIL, 15, 0xFFFFFFFF);
+        pencil.setBackground(new LayerDrawable(new Drawable[] {Look.round(Look.BACK, 15), new InsetDrawable(Look.round(Look.BLUE, 15), Look.dp(3))}));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(Look.dp(30), Look.dp(30), Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        corner.topMargin = Look.dp(61);
+        pencil.setTranslationX(Look.dp(38));
+        top.addView(pencil, corner);
+        face.setContentDescription("Logo");
+        Look.press(face, 22, () -> app.go(new LogosPage(app, this)));
+        Look.margins(Look.add(in, top, -1, 96), 0, 4, 0, 14);
 
         LinearLayout first = card(in);
         title = field(first, "Name", "GitHub", false);
@@ -82,7 +112,68 @@ final class EditPage extends Page {
         };
         password.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (r - l != or - ol) password.post(this::fit); });
         for (EditText one : new EditText[] {title, username, password, url, notes, code}) one.addTextChangedListener(watch);
+        TextWatcher named = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable now) { face(); }
+        };
+        title.addTextChangedListener(named);
+        url.addTextChangedListener(named);
+        face();
     }
+
+    void picked(String kept, byte[] picture) {
+        logo = kept;
+        this.picture = picture;
+        touched = true;
+        warned = false;
+        face();
+    }
+
+    /** Works out the logo as it will be. It follows the name and the website until one is picked. */
+    private void face() {
+        if (!Core.open()) return;
+        named = false;
+        icon = null;
+        mine = null;
+        try {
+            if (picture != null) mine = Core.preview(picture);
+        } catch (IllegalStateException e) {
+            picture = null;
+        }
+        if (mine == null) app.tried(() -> {
+            String name = name(), site = url.getText().toString();
+            JSONObject found = logo == null ? Core.ask("look", "key", key, "title", name, "url", site) : Core.ask("look", "key", key, "title", name, "url", site, "logo", logo);
+            icon = found.isNull("icon") ? null : found.optInt("icon");
+            named = found.optBoolean("named");
+        });
+        show(face, 52, 22);
+    }
+
+    String name() { return title.getText().toString().trim(); }
+
+    /** Whether it's a new picture of someone's own, which has no number yet. */
+    boolean fresh() { return mine != null; }
+
+    /** The logo that goes with the name and the website, whatever was picked. */
+    Integer goes() {
+        JSONObject found = Core.ask("look", "key", "", "title", name(), "url", url.getText().toString(), "logo", "");
+        return found.isNull("icon") ? null : found.optInt("icon");
+    }
+
+    /** Draws the logo on a tile of its own colour. */
+    void show(ImageView on, float size, float radius) {
+        // Without a name there's nothing to go by yet.
+        boolean empty = mine == null && icon == null && name().isEmpty();
+        if (mine != null) on.setImageDrawable(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(mine, Look.dp(size), Look.dp(size), true)));
+        else on.setImageDrawable(empty ? new Sign(Sign.PICTURE, size * .58f, Look.QUIET) : Look.logo(icon, name(), size));
+        on.setBackground(empty ? Look.round(Look.TILE, radius) : Look.slope(Look.mix(tint(), 0xFF2A2D30, .35f), 0xFF25282B, radius));
+    }
+
+    int tint() { return mine != null ? Look.tint(mine) : icon == null && name().isEmpty() ? 0xFF454A51 : Look.tint(icon, name()); }
+
+    /** One of someone's own may be gone. */
+    @Override void again() { face(); }
 
     /** A code by itself, from a key that's typed or pasted. */
     EditPage(MainActivity app) {
@@ -113,6 +204,9 @@ final class EditPage extends Page {
         code.setText(draft.optString("code"));
         // If it was removed on the PC meanwhile, it's a new one.
         from = key.isEmpty() ? null : draft.optJSONObject("from");
+        logo = draft.isNull("logo") ? null : draft.optString("logo");
+        picture = draft.isNull("picture") ? null : Base64.getDecoder().decode(draft.optString("picture"));
+        face();
         see(false);
         touched = true;
     }
@@ -139,7 +233,8 @@ final class EditPage extends Page {
     void keep() {
         if (!touched || after != null) return;
         try {
-            Core.ask("keep draft", "draft", said().put("key", key).put("code", code.getText().toString()).put("bare", bare).put("from", from));
+            Core.ask("keep draft", "draft", said().put("key", key).put("code", code.getText().toString()).put("bare", bare).put("from", from)
+                .put("logo", logo).put("picture", picture == null ? null : Base64.getEncoder().encodeToString(picture)));
         } catch (org.json.JSONException never) {
             throw new IllegalStateException(never);
         }
@@ -215,11 +310,13 @@ final class EditPage extends Page {
         // It's on its way out already.
         if (!app.pages.contains(this)) return;
         app.tried(() -> {
-            Core.ask("save", "from", from, "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
+            String saved = Core.ask("save", "logo", logo, "from", from, "key", key, "title", title.getText().toString(), "username", username.getText().toString(), "password", password.getText().toString(),
                 "url", url.getText().toString(), "notes", notes.getText().toString(), "code", code.getText().toString());
             if (after == null) Core.ask("drop draft");
             touched = false;
             app.close(this);
+            // The rest is saved by now, so if there's no room for the picture that's all that's missing.
+            if (picture != null) app.tried(() -> Core.logo(saved, picture, Core.now()));
             app.changed();
             if (after != null) after.run();
         });

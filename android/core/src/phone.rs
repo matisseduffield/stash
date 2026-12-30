@@ -59,6 +59,9 @@ struct Entry {
     /// A key or a link for a code, if one was put in.
     #[serde(default)]
     code: Zeroizing<String>,
+    /// The logo, if one was picked in the form: what `icons::kept_as` calls it, or nothing to go by the name.
+    #[serde(default)]
+    logo: Option<String>,
     /// What the form said when it was opened. Whatever is still the same was never touched, so what came in from the PC since stays.
     #[serde(default)]
     from: Option<Before>,
@@ -640,6 +643,7 @@ impl Phone {
         }
         let known = if entry.key.is_empty() { None } else { Some(self.unique(&entry.key)?.clone()) };
         let new = Login::new_id()?;
+        let logo = entry.logo.take().map(|kept| Some(kept).filter(|kept| !kept.is_empty()));
         let id = self.edit(now, |contents, passwords| {
             // A new code by itself.
             if let (None, Some(code)) = (&known, &code) && entry.password.is_empty() && entry.url.trim().is_empty() && entry.notes.trim().is_empty() {
@@ -647,6 +651,9 @@ impl Phone {
                     return Err("That's in here already.".into());
                 }
                 contents.accounts.push(code.clone());
+                if let (Some(kept), Some(new)) = (logo, contents.accounts.last_mut()) {
+                    new.icon = kept;
+                }
                 return Ok(code.id());
             }
             let at = match known.as_ref().map(|row| (row.login, row.code)) {
@@ -656,6 +663,9 @@ impl Phone {
                     let account = &mut contents.accounts[at];
                     if entry.from.as_ref().is_none_or(|from| from.title != entry.title || from.username != entry.username) {
                         (account.issuer, account.name) = (entry.title.trim().to_owned(), entry.username.trim().to_owned());
+                    }
+                    if let Some(kept) = logo {
+                        account.icon = kept;
                     }
                     return Ok(account.id());
                 }
@@ -684,6 +694,13 @@ impl Phone {
             }
             if from.is_none_or(|from| *from.password != *entry.password) {
                 login.set_password(entry.password.clone(), now);
+            }
+            if let Some(kept) = logo {
+                // Its code has the same one, or that would be seen where the login goes by its name.
+                if let Some(at) = known.as_ref().and_then(|row| row.code) {
+                    contents.accounts[at].icon.clone_from(&kept);
+                }
+                login.icon = kept;
             }
             if let Some(code) = code {
                 contents.links.insert(code.id(), Some(login.id.clone()));
@@ -948,6 +965,15 @@ mod java {
             let key: String = env.get_string(&key).map_err(|e| e.to_string())?.into();
             phone.add_logo(&key, &bytes(env, &picture)?, clock as u64 / 1000).map(|_| ())
         });
+    }
+
+    /// The same picture as it would look, `icons::SIZE` by `icons::SIZE`, as RGBA. Nothing is kept of it.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_drawn(mut env: JNIEnv, _: JClass, picture: JByteArray) -> jbyteArray {
+        run(&mut env, NONE, |env, _| {
+            let logo = own::Logo::make(&bytes(env, &picture)?, "")?;
+            give(env, &logo.pixels().ok_or("That picture couldn't be opened.")?)
+        })
     }
 
     #[unsafe(no_mangle)]
