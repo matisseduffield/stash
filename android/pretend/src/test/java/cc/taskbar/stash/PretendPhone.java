@@ -664,9 +664,9 @@ public class PretendPhone {
         assertFalse(sees("three lines"));
         photo("18 pc password");
         type("Master password from your PC", MASTER, true);
-        assertFalse("the phone's own password isn't the PC's", sees("In step"));
+        assertFalse("the phone's own password isn't the PC's", sees("Linked"));
         type("Master password from your PC", "made-up pc", true);
-        assertTrue(sees("In step"));
+        assertTrue(sees("Linked"));
         assertTrue("it wrote nothing back", wrote.size() > 0);
         photo("19 in step");
         app.onBackPressed();
@@ -681,15 +681,15 @@ public class PretendPhone {
         rest();
         assertEquals(1, app.pages.size());
         press("Settings");
-        assertTrue(sees("Link again"));
-        press("Your PC");
+        assertTrue(sees("Link your PC again"));
+        press("Link your PC again");
         photo("28 a new code");
         assertTrue(sees("Scan the new code"));
         ((PcPage) app.pages.get(2)).scanned(Files.readString(TRIAL.resolve("pair/newer.txt")).strip());
         rest();
         // The file is known already, so only the password is missing.
         type("Master password from your PC", "made-up newer", true);
-        assertTrue(sees("In step"));
+        assertTrue(sees("Linked"));
         app.onBackPressed();
         rest();
         app.onBackPressed();
@@ -1090,7 +1090,7 @@ public class PretendPhone {
         press("Choose the file");
         chosen(LETTER);
         type("Master password from your PC", "made-up pc", true);
-        assertTrue(sees("In step"));
+        assertTrue(sees("Linked"));
         back();
         return drive;
     }
@@ -2983,7 +2983,7 @@ public class PretendPhone {
         unlock();
         press("Settings");
         assertEquals(Look.dp(60), ((View) one("Security").getParent()).getHeight());
-        assertEquals(Look.dp(86), ((View) one("Lock").getParent()).getHeight());
+        assertEquals(Look.dp(98), ((View) one("Lock").getParent()).getHeight());
         press("Security");
         assertEquals(Look.dp(98), one("Reused").getHeight());
         assertEquals(Look.dp(60), one("Clear what was copied").getHeight());
@@ -3342,6 +3342,39 @@ public class PretendPhone {
         assertNull(Core.ask("linked"));
         assertFalse(InStep.on(app));
     }
+
+    /** The PC in the settings while it's linked, and once something's in the way. */
+    @Test public void the_linked_pc_in_the_settings() throws Exception {
+        unlock();
+        linked();
+        press("Settings");
+        assertTrue(sees("Linked with your PC") && sees("Synced just now") && !sees("Not linked"));
+        List<String> two = all().stream().filter(view -> view instanceof TextView).map(PretendPhone::said).filter(said -> said.contains("\n")).toList();
+        assertEquals(1, two.size());
+        assertTrue(two.get(0), two.get(0).matches("\\d+ passwords\n\\d+ codes?"));
+        photo("14 settings, linked");
+        InStep.trouble = "It isn't there.";
+        app.again();
+        rest();
+        assertTrue(sees("Your PC isn't reached"));
+        photo("14 settings, not reached");
+        press("Your PC isn't reached");
+        assertTrue(app.pages.get(app.pages.size() - 1) instanceof PcPage);
+        // Looked again with the settings open, they say so by themselves.
+        app.onBackPressed();
+        rest();
+        app.step();
+        rest();
+        assertTrue(sees("Linked with your PC"));
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void the_linked_pc_on_a_small_phone() throws Exception {
+        the_linked_pc_in_the_settings();
+        whole("Linked with your PC");
+        whole("Synced just now");
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w360dp-h780dp-night-480dpi") public void the_linked_pc_on_a_narrow_phone() throws Exception { the_linked_pc_in_the_settings(); }
 
     @Test public void unlinked_while_it_was_looking() throws Exception {
         unlock();

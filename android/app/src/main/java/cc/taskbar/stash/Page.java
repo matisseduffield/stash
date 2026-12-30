@@ -208,39 +208,36 @@ abstract class Page extends FrameLayout {
         line.setContentDescription(name + (on ? ", on" : ", off"));
     }
 
-    /** The large card at the top, with the button that locks. */
-    void hero(LinearLayout to, View mark, String name, String more, String lock) {
-        LinearLayout out = Look.row(app);
-        out.setBackground(Look.round(Look.CARD, 18));
+    /** The large card at the top, with the button that locks. What else belongs in it can be added under that. */
+    LinearLayout hero(LinearLayout to, View mark, String name, String more, String lock) {
+        LinearLayout all = Look.column(app), out = Look.row(app), words = Look.column(app);
+        all.setBackground(Look.round(Look.CARD, 18));
         Look.pad(out, 16, 0, 16, 0);
         Look.margins(Look.add(out, mark, 50, 50), 0, 0, 16, 0);
-        LinearLayout words = Look.column(app);
         TextView first = Look.whole(Look.text(app, name, 18, true, Look.TEXT), 2), second = Look.whole(Look.text(app, more, 14, false, Look.QUIET), 3);
+        // One thing on each line, where there are two to tell.
+        int lines = more.split("\n").length;
+        if (lines > 1) {
+            second.setSingleLine(false);
+            second.setMaxLines(lines + 1);
+            second.setText(more);
+            second.setLineSpacing(Look.dp(2.5f), 1);
+        }
         Look.add(words, first, 0, 0);
         Look.margins(Look.add(words, second, 0, 0), 0, 5, 0, 0);
         Look.fill(out, words);
         TextView now = Look.button(app, lock, true, app::lock);
         now.setTextSize(15);
         Look.pad(now, 18, 0, 18, 0);
-        float room = Look.across(app) - 28 - 32 - 66 - 36 - Look.wide(now);
-        if (!Look.tight(app)) {
-            Look.add(out, now, 0, 42);
-            Look.reach(out);
-            Look.margins(Look.add(to, out, -1, 86), 0, 0, 0, 12);
-            return;
-        }
         // With large letters the button has a line of its own, like the one for a new version.
-        LinearLayout all = Look.column(app);
-        boolean beside = Look.wide(first) < room && Look.wide(second) < room * 1.8f;
+        float room = Look.across(app) - 28 - 32 - 66 - 36 - Look.wide(now);
+        boolean beside = !Look.tight(app) || Look.wide(first) < room && Look.wide(second) < room * (lines > 1 ? 1 : 1.8f);
         if (beside) Look.add(out, now, 0, 42);
-        high(all, out, 86);
-        if (!beside) {
-            all.setBackground(out.getBackground());
-            out.setBackground(null);
-            Look.margins(Look.add(all, now, -1, Math.max(42, Look.sp(15) / Look.density * 1.9f)), 16, 0, 16, 16);
-        }
+        high(all, out, 86 + (lines - 1) * 12);
+        if (!beside) Look.margins(Look.add(all, now, -1, Math.max(42, Look.sp(15) / Look.density * 1.9f)), 16, 0, 16, 16);
         Look.reach(beside ? out : all);
         Look.margins(Look.add(to, all, -1, 0), 0, 0, 0, 12);
+        return all;
     }
 
     /** Goes round what there is to choose from with every press. */

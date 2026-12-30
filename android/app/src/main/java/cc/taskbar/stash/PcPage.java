@@ -57,7 +57,7 @@ final class PcPage extends Page {
         if (well) {
             LinearLayout card = card(in);
             long when = ((Number) heard).longValue();
-            option(card, Sign.CHECK, busy ? "Looking" : "In step", when == 0 ? "" : Look.ago(when), null, this::look);
+            option(card, Sign.CHECK, busy ? "Looking" : "Linked", when == 0 ? "" : "Synced " + Look.since(when), null, this::look);
             option(card, Sign.FOLDER, "Google Drive", "Encrypted", null, null);
             TextView off = Look.text(app, "Unlink", 16, true, Look.RED);
             off.setGravity(Gravity.CENTER);

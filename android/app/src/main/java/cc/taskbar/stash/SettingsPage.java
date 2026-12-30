@@ -35,13 +35,14 @@ final class SettingsPage extends Page {
         FrameLayout chest = new FrameLayout(app);
         chest.setBackground(Look.round(Look.INK, 14));
         chest.addView(new Look.Chest(app), Look.at(33, 31, Gravity.CENTER));
-        hero(in, chest, "Stash", BringPage.both(counts.optInt("passwords"), counts.optInt("codes")), "Lock");
+        LinearLayout top = hero(in, chest, "Stash", BringPage.both(counts.optInt("passwords"), counts.optInt("codes")).replace(" and ", "\n"), "Lock");
 
-        LinearLayout first = card(in);
-        boolean linked = InStep.on(app) && Core.ask("linked") != null;
-        option(first, Sign.PC, "Your PC", linked ? InStep.trouble == null ? "In step" : InStep.newCode() ? "Link again" : "Not reached" : "Not linked", go(), () -> app.go(new PcPage(app, null)));
+        Object heard = Core.ask("linked");
+        LinearLayout first = null;
+        if (heard != null && InStep.on(app)) linked(top, ((Number) heard).longValue());
+        else option(first = card(in), Sign.PC, "Your PC", "Not linked", go(), () -> app.go(new PcPage(app, null)));
         AutofillManager fill = app.getSystemService(AutofillManager.class);
-        if (fill != null && fill.isAutofillSupported()) option(first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
+        if (fill != null && fill.isAutofillSupported()) option(first == null ? card(in) : first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
 
         LinearLayout second = card(in);
         int groups = Core.<org.json.JSONArray>ask("groups").length();
@@ -51,6 +52,32 @@ final class SettingsPage extends Page {
         option(second, Sign.DOWN, "Backup", null, go(), () -> app.go(new BackupPage(app)));
 
         option(card(in), Sign.INFO, "About", Renew.found(app) != null ? "New version" : version(app), go(), () -> app.go(new AboutPage(app)));
+    }
+
+    /** The PC in the card at the top: green while changes go across, and amber when something's in the way. */
+    private void linked(LinearLayout to, long heard) {
+        boolean well = InStep.trouble == null;
+        String how = well ? "Linked with your PC" : InStep.newCode() ? "Link your PC again" : "Your PC isn't reached", when = heard == 0 ? null : "Synced " + Look.since(heard);
+        LinearLayout strip = Look.row(app), words = Look.column(app);
+        strip.setBackground(Look.slope(well ? 0xFF1F5535 : 0xFF5A4120, well ? 0xFF1D2F25 : 0xFF2E281F, 14));
+        Look.pad(strip, 12, 10, 12, 10);
+        // The mark hangs over the corner of the tile.
+        FrameLayout tile = new FrameLayout(app);
+        tile.addView(Look.tile(app, Sign.PC, 24, 13, Look.TEXT), Look.at(42, 42, Gravity.TOP | Gravity.LEFT));
+        ImageView mark = Look.sign(app, well ? Sign.CHECK : "M12 5.4 V13 M12 18.2 V18.3", 13, well ? 0xFFFFFFFF : Look.INK);
+        android.graphics.drawable.GradientDrawable round = Look.round(well ? Look.GREEN : Look.AMBER, 11.5f);
+        round.setStroke(Look.dp(2.5f), well ? 0xFF1F4F33 : 0xFF543D20);
+        mark.setBackground(round);
+        tile.addView(mark, Look.at(23, 23, Gravity.BOTTOM | Gravity.RIGHT));
+        Look.margins(Look.add(strip, tile, 49, 46), 0, 0, 10, 0);
+        Look.add(words, Look.whole(Look.text(app, how, 16, true, Look.TEXT), 3), 0, 0);
+        if (when != null) Look.margins(Look.add(words, Look.whole(Look.text(app, when, 14, false, well ? 0xFFB5C2BA : 0xFFCBBFAE), 3), 0, 0), 0, 4, 0, 0);
+        Look.fill(strip, words);
+        Look.margins(Look.add(strip, go(), 18, 18), 8, 0, 0, 0);
+        strip.setMinimumHeight(Look.dp(66));
+        Look.press(strip, 14, () -> app.go(new PcPage(app, null)));
+        strip.setContentDescription(how + (when == null ? "" : ", " + when));
+        Look.margins(Look.add(to, strip, -1, 0), 10, 0, 10, 10);
     }
 
     private void wrong(LinearLayout security) {

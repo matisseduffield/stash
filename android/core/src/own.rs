@@ -5,7 +5,7 @@
 //!
 //! The pictures come from anywhere, so they're read with limits, and what's kept is drawn anew: nothing of the file itself is.
 
-use crate::{icons::{self, SIZE}, logins::Passwords, vault::Contents};
+use crate::{icons::{self, SIZE}, logins::Passwords, rows, vault::Contents};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba32FImage, RgbaImage, imageops};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -261,9 +261,7 @@ impl Shelf {
         for (at, logo) in logos.iter().enumerate() {
             for name in logo.names() {
                 if name.contains('.') && !name.contains(' ') {
-                    let site = name.to_lowercase();
-                    let site = site.split_once("://").map_or(site.as_str(), |(_, rest)| rest).split('/').next().unwrap_or_default().trim_start_matches("www.").to_owned();
-                    sites.entry(site).or_insert(at);
+                    sites.entry(rows::whole_host(name)).or_insert(at);
                 }
                 let name = icons::squash(name);
                 if !name.is_empty() {

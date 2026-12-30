@@ -191,7 +191,8 @@ public class MainActivity extends Activity {
 
     void step() {
         InStep.now(this, changed -> {
-            if (changed) again();
+            // The settings say when that was, or what's in the way.
+            if (changed) again(); else if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof SettingsPage) page.again();
             both();
             // On that very page it already says so.
             if (InStep.newCode() && !told && !pages.isEmpty() && !(pages.get(pages.size() - 1) instanceof PcPage)) say("Your PC has a new code. Link it again in the settings.");

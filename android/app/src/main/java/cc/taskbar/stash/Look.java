@@ -93,8 +93,12 @@ final class Look {
         return words;
     }
 
-    /** How wide those words are, in dp. */
-    static float wide(TextView words) { return words.getPaint().measureText(words.getText().toString()) / density; }
+    /** How wide those words are, or the longest line of them, in dp. */
+    static float wide(TextView words) {
+        float most = 0;
+        for (String line : words.getText().toString().split("\n")) most = Math.max(most, words.getPaint().measureText(line));
+        return most / density;
+    }
 
     /** How wide the screen is, or Stash's part of it, in dp. */
     static float across(Context context) { return context.getResources().getConfiguration().screenWidthDp; }

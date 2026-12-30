@@ -628,6 +628,11 @@ fn special(app: App, heading: &str, cell: &Zeroizing<String>, entry: &mut Entry)
             }
             urls.iter().for_each(|url| entry.web(url));
         }
+        // Several of them have commas between them, and a comma with a space after it is part of a name.
+        (App::Bitwarden, "collections") => {
+            let whole = cell.replace(", ", "\n");
+            entry.places("Collections", whole.split(',').map(|name| path(&name.replace('\n', ", "), '/')));
+        }
         (App::NordPass, "additionalurls") => match serde_json::from_str::<Vec<String>>(cell) {
             Ok(urls) => urls.iter().for_each(|url| entry.web(url)),
             Err(_) => entry.note("Websites", cell),
@@ -689,7 +694,10 @@ fn special(app: App, heading: &str, cell: &Zeroizing<String>, entry: &mut Entry)
         (App::Dashlane, "username2" | "username3") if entry.username.is_empty() => entry.username = cell.to_string(),
         (App::Dashlane, "username2" | "username3") => entry.note("Other username", cell),
         // Version 7 on a Mac wrote its tags as {( "Work" )}.
-        (App::OnePassword, "tags") => entry.folder = path(cell.trim_matches(|c: char| c.is_whitespace() || "{()}\"".contains(c)), '/'),
+        (App::OnePassword, "tags") => {
+            let tags = cell.trim_matches(|c: char| c.is_whitespace() || "{()}".contains(c)).split([',', ';']);
+            entry.places("Tags", tags.map(|tag| path(tag.trim_matches(|c: char| c.is_whitespace() || c == '"'), '/')));
+        }
         // Tick boxes, and what the row is called inside 1Password.
         (App::OnePassword, "ainfo" | "ps") => {}
         _ => return false,
