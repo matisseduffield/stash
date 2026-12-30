@@ -281,25 +281,26 @@ final class Look {
     /** The colour of a logo, calm enough to lie behind white letters. White and grey logos get a grey. */
     static int tint(Integer icon, String name) {
         if (icon == null) return new Logo(null, name, 1).colour;
-        return TINTS.computeIfAbsent(icon, one -> {
-            android.graphics.Bitmap picture = Core.picture(one);
-            if (picture == null) return 0xFF454A51;
-            double red = 0, green = 0, blue = 0, all = 0;
-            float[] hsv = new float[3];
-            int step = Math.max(1, picture.getWidth() / 26);
-            for (int y = 0; y < picture.getHeight(); y += step) for (int x = 0; x < picture.getWidth(); x += step) {
-                int colour = picture.getPixel(x, y);
-                Color.colorToHSV(colour, hsv);
-                double much = Color.alpha(colour) / 255.0 * hsv[1] * hsv[1] * hsv[2];
-                red += Color.red(colour) * much; green += Color.green(colour) * much; blue += Color.blue(colour) * much; all += much;
-            }
-            if (all < 12) return 0xFF454A51;
-            Color.RGBToHSV((int) (red / all), (int) (green / all), (int) (blue / all), hsv);
-            hsv[1] = Math.min(hsv[1], .68f);
-            // A dark logo needs a darker card to be seen on.
-            hsv[2] = Math.max(.24f, Math.min(.5f, hsv[2] * .58f - .06f));
-            return Color.HSVToColor(hsv);
-        });
+        return TINTS.computeIfAbsent(icon, one -> tint(Core.picture(one)));
+    }
+
+    static int tint(android.graphics.Bitmap picture) {
+        if (picture == null) return 0xFF454A51;
+        double red = 0, green = 0, blue = 0, all = 0;
+        float[] hsv = new float[3];
+        int step = Math.max(1, picture.getWidth() / 26);
+        for (int y = 0; y < picture.getHeight(); y += step) for (int x = 0; x < picture.getWidth(); x += step) {
+            int colour = picture.getPixel(x, y);
+            Color.colorToHSV(colour, hsv);
+            double much = Color.alpha(colour) / 255.0 * hsv[1] * hsv[1] * hsv[2];
+            red += Color.red(colour) * much; green += Color.green(colour) * much; blue += Color.blue(colour) * much; all += much;
+        }
+        if (all < 12) return 0xFF454A51;
+        Color.RGBToHSV((int) (red / all), (int) (green / all), (int) (blue / all), hsv);
+        hsv[1] = Math.min(hsv[1], .68f);
+        // A dark logo needs a darker card to be seen on.
+        hsv[2] = Math.max(.24f, Math.min(.5f, hsv[2] * .58f - .06f));
+        return Color.HSVToColor(hsv);
     }
 
     /** A login's logo, or its first letter on a colour when it has none. */

@@ -161,10 +161,10 @@ final class EditPage extends Page {
         boolean empty = mine == null && icon == null && name().isEmpty();
         if (mine != null) on.setImageDrawable(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(mine, Look.dp(size), Look.dp(size), true)));
         else on.setImageDrawable(empty ? new Sign(Sign.PICTURE, size * .58f, Look.QUIET) : Look.logo(icon, name(), size));
-        on.setBackground(empty || mine != null ? Look.round(Look.TILE, radius) : Look.slope(Look.mix(tint(), 0xFF2A2D30, .35f), 0xFF25282B, radius));
+        on.setBackground(empty ? Look.round(Look.TILE, radius) : Look.slope(Look.mix(tint(), 0xFF2A2D30, .35f), 0xFF25282B, radius));
     }
 
-    int tint() { return mine != null || icon == null && name().isEmpty() ? 0xFF454A51 : Look.tint(icon, name()); }
+    int tint() { return mine != null ? Look.tint(mine) : icon == null && name().isEmpty() ? 0xFF454A51 : Look.tint(icon, name()); }
 
     /** One of someone's own may be gone. */
     @Override void again() { face(); }

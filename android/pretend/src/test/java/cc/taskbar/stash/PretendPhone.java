@@ -892,6 +892,13 @@ public class PretendPhone {
 
     @Test public void a_logo_for_a_code_and_for_a_new_password() throws Exception {
         unlock();
+        app.go(new EntryPage(app, key("GitHub")));
+        rest();
+        press("Change");
+        photo("40 change with a known logo");
+        press("Logo");
+        photo("41 known logo");
+        press("Done");
         String alone = Core.ask("save", "key", "", "title", "Corner Shop", "username", "alex", "password", "", "code", "NB2W45DFOIZA2345");
         app.go(new EntryPage(app, alone));
         rest();
