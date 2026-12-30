@@ -360,7 +360,7 @@ impl Phone {
             "label" => Ok(json!(icons::label(ask["icon"].as_u64().unwrap_or(0) as u16))),
             // What an icon is kept as. Its number can change, but this doesn't.
             "kept" => Ok(json!(icons::kept_as(ask["icon"].as_u64().unwrap_or(0) as u16))),
-            // The icon a form would get: the one picked in it, or the one it had, or else what its name and its site say.
+            // The icon a form would get: the one picked in it, or the one it had, or else what its name and its site say, which `named` is about.
             "look" => {
                 let open = self.open()?;
                 let had = || {
@@ -371,7 +371,8 @@ impl Phone {
                 let kept = ask["logo"].as_str().map(str::to_owned).or_else(had);
                 let (title, host) = (text("title"), rows::whole_host(&text("url")));
                 let name = if title.trim().is_empty() { &host } else { &title };
-                Ok(json!(kept.as_deref().and_then(icons::chosen).or_else(|| icons::find(name, &host))))
+                let picked = kept.as_deref().and_then(icons::chosen);
+                Ok(json!({"icon": picked.or_else(|| icons::find(name, &host)), "named": picked.is_none()}))
             }
             "drop logo" => {
                 let logo = icons::own(ask["icon"].as_u64().unwrap_or(0) as u16).ok_or("That isn't here any more.")?;

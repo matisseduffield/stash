@@ -36,6 +36,10 @@ final class EditPage extends Page {
     /** A new one of someone's own, which only gets kept with the rest. */
     private byte[] picture;
     private final ImageView face;
+    /** The logo as it will be: whether it goes by the name, its number, or the new picture. */
+    boolean named;
+    Integer icon;
+    private Bitmap mine;
 
     EditPage(MainActivity app, JSONObject entry, String name) {
         super(app);
@@ -59,7 +63,7 @@ final class EditPage extends Page {
         pencil.setTranslationX(Look.dp(38));
         top.addView(pencil, corner);
         face.setContentDescription("Logo");
-        Look.press(face, 22, () -> app.go(new LogosPage(app, this::picked)));
+        Look.press(face, 22, () -> app.go(new LogosPage(app, this)));
         Look.margins(Look.add(in, top, -1, 96), 0, 4, 0, 14);
 
         LinearLayout first = card(in);
@@ -126,27 +130,41 @@ final class EditPage extends Page {
         face();
     }
 
-    /** The logo as it will be, on its own colour. It follows the name and the website until one is picked. */
+    /** Works out the logo as it will be. It follows the name and the website until one is picked. */
     private void face() {
         if (!Core.open()) return;
-        String name = title.getText().toString();
-        Integer[] icon = {null};
+        named = false;
+        icon = null;
+        mine = null;
         try {
-            if (picture != null) {
-                face.setImageDrawable(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(Core.preview(picture), Look.dp(52), Look.dp(52), true)));
-                face.setBackground(Look.round(Look.TILE, 22));
-                return;
-            }
-            Object found = logo == null ? Core.ask("look", "key", key, "title", name, "url", url.getText().toString()) : Core.ask("look", "key", key, "title", name, "url", url.getText().toString(), "logo", logo);
-            if (found != null) icon[0] = ((Number) found).intValue();
+            if (picture != null) mine = Core.preview(picture);
         } catch (IllegalStateException e) {
             picture = null;
         }
-        // Without a name there's nothing to go by yet.
-        boolean empty = icon[0] == null && name.trim().isEmpty();
-        face.setImageDrawable(empty ? new Sign(Sign.PICTURE, 30, Look.QUIET) : Look.logo(icon[0], name, 52));
-        face.setBackground(empty ? Look.round(Look.TILE, 22) : Look.slope(Look.mix(Look.tint(icon[0], name), 0xFF2A2D30, .35f), 0xFF25282B, 22));
+        if (mine == null) app.tried(() -> {
+            String name = name(), site = url.getText().toString();
+            JSONObject found = logo == null ? Core.ask("look", "key", key, "title", name, "url", site) : Core.ask("look", "key", key, "title", name, "url", site, "logo", logo);
+            icon = found.isNull("icon") ? null : found.optInt("icon");
+            named = found.optBoolean("named");
+        });
+        show(face, 52, 22);
     }
+
+    String name() { return title.getText().toString().trim(); }
+
+    /** Someone's own picture, a new one or one from before. */
+    boolean own() { return mine != null || !named && icon != null && icon >= 40_000 && icon < 50_000; }
+
+    /** Draws the logo on a tile of its own colour. */
+    void show(ImageView on, float size, float radius) {
+        // Without a name there's nothing to go by yet.
+        boolean empty = mine == null && icon == null && name().isEmpty();
+        if (mine != null) on.setImageDrawable(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(mine, Look.dp(size), Look.dp(size), true)));
+        else on.setImageDrawable(empty ? new Sign(Sign.PICTURE, size * .58f, Look.QUIET) : Look.logo(icon, name(), size));
+        on.setBackground(empty || mine != null ? Look.round(Look.TILE, radius) : Look.slope(Look.mix(tint(), 0xFF2A2D30, .35f), 0xFF25282B, radius));
+    }
+
+    int tint() { return mine != null || icon == null && name().isEmpty() ? 0xFF454A51 : Look.tint(icon, name()); }
 
     /** One of someone's own may be gone. */
     @Override void again() { face(); }

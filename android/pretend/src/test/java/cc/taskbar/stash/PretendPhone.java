@@ -812,24 +812,38 @@ public class PretendPhone {
         photo("40 change with logo");
         press("Logo");
         photo("41 logos");
-        assertTrue(sees("discord") && sees("Drawings"));
+        assertTrue(sees("discord") && sees("Drawings") && sees("Chosen from the name"));
+        press("Drawings");
         press("Colour 3");
+        photo("41 drawings");
+        press("Yours");
+        photo("41 none of ones own");
+        assertTrue(sees("Choose a picture"));
+        press("Logos");
+        press("Search logos");
         type("Search", "stea", false);
         photo("42 logos searched");
         press("steam");
+        back();
+        assertTrue(sees("Picked by you"));
+        photo("42 logo picked");
+        press("Done");
         assertEquals("it goes back to the form", 3, app.pages.size());
         assertTrue("nothing is kept before it's saved", icon("Corner Bakery") == null);
         press("Save");
         assertNotNull(icon("Corner Bakery"));
         press("Change");
         press("Logo");
-        press("Pick it by the name");
+        assertTrue(sees("Picked by you"));
+        press("From the name");
+        assertTrue(sees("Chosen from the name"));
+        press("Done");
         press("Save");
         assertNull(icon("Corner Bakery"));
         // A picture of one's own, which also gets listed first. The made-up Android reads no pictures, so it goes in where that ends.
         press("Change");
         press("Logo");
-        press("A picture of mine");
+        press("Your own picture");
         assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
         back();
         back();
@@ -851,6 +865,29 @@ public class PretendPhone {
         press("Passwords tab");
         press("Corner Bakery");
         photo("44 entry with own logo");
+        press("Change");
+        press("Logo");
+        press("Yours");
+        photo("44 own logos");
+        // Scrolled down, the logo is still seen beside the title.
+        press("Logos");
+        scrolled(30);
+        photo("44 logos further down");
+        press("Drawings");
+        assertTrue(sees("Colour 1"));
+    }
+
+    /** Moves the list of logos down to a line of it. */
+    private void scrolled(int line) throws Exception {
+        android.widget.ListView[] list = {null};
+        java.util.ArrayDeque<View> left = new java.util.ArrayDeque<>(List.of(app.pages.get(app.pages.size() - 1)));
+        while (!left.isEmpty()) {
+            View one = left.poll();
+            if (one instanceof android.widget.ListView found) list[0] = found;
+            else if (one instanceof ViewGroup in) for (int i = 0; i < in.getChildCount(); i++) left.add(in.getChildAt(i));
+        }
+        list[0].setSelection(line);
+        rest();
     }
 
     @Test public void a_logo_for_a_code_and_for_a_new_password() throws Exception {
@@ -861,8 +898,10 @@ public class PretendPhone {
         press("Change");
         photo("45 change a code");
         press("Logo");
+        press("Search logos");
         type("Search", "stea", false);
         press("steam");
+        press("Done");
         press("Save");
         int steam = Core.<JSONObject>ask("entry", "key", alone).optInt("icon");
         assertEquals("steam", Core.ask("label", "icon", steam));
@@ -871,8 +910,10 @@ public class PretendPhone {
         photo("45 new password");
         type("Name", "Made up place", false);
         press("Logo");
+        press("Search logos");
         type("Search", "stea", false);
         press("steam");
+        press("Done");
         photo("45 new password with logo");
         press("Save");
         assertEquals((Integer) steam, icon("Made up place"));

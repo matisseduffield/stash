@@ -436,14 +436,14 @@ fn a_logo_is_picked_or_ones_own() {
     // The form shows it before it's saved, and only saving keeps it. Without a pick the logo stays what it was.
     let kept = ask(&mut phone, "kept", json!({"icon": icon}));
     let save = |logo: Value| json!({"key": key, "title": "Corner Bakery", "username": "alex", "password": "one", "logo": logo});
-    assert_eq!(ask(&mut phone, "look", json!({"key": key, "title": "Corner Bakery", "logo": kept})), icon);
+    assert_eq!(ask(&mut phone, "look", json!({"key": key, "title": "Corner Bakery", "logo": kept}))["icon"], icon);
     assert!(ask(&mut phone, "rows", json!({}))[0]["icon"].is_null());
     ask(&mut phone, "save", save(kept.clone()));
     assert_eq!(ask(&mut phone, "rows", json!({}))[0]["icon"], icon);
     ask(&mut phone, "save", save(Value::Null));
-    assert_eq!(ask(&mut phone, "look", json!({"key": key, "title": "Corner Bakery"})), icon);
+    assert_eq!(ask(&mut phone, "look", json!({"key": key, "title": "Corner Bakery"}))["icon"], icon);
     // With none picked it goes by the name that's typed, also for its code.
-    assert_eq!(ask(&mut phone, "look", json!({"key": "", "title": "Netflix"})), icon);
+    assert_eq!(ask(&mut phone, "look", json!({"key": "", "title": "Netflix"})), json!({"icon": icon, "named": true}));
     ask(&mut phone, "save", save(json!("")));
     assert!(ask(&mut phone, "rows", json!({}))[0]["icon"].is_null());
     // A code by itself, new and then changed.
