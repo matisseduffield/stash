@@ -1255,10 +1255,14 @@ public class PretendPhone {
         drive.cut = false;
         byte[] newer = Files.readAllBytes(TRIAL.resolve("pair/newer.step"));
         drive.there = newer;
+        // The settings say it in the card at the top, so nothing comes up over them.
+        press("Settings");
         app.step();
         rest();
         assertArrayEquals(newer, drive.there);
         assertTrue(InStep.newCode());
+        assertTrue(sees("Link your PC again"));
+        assertFalse(sees("Your PC has a new code. Link it again in the settings."));
     }
 
     @Test public void what_is_half_typed_is_still_there_afterwards() throws Exception {
@@ -3344,10 +3348,15 @@ public class PretendPhone {
     }
 
     /** The PC in the settings while it's linked, and once something's in the way. */
+    private android.view.ViewParent card(String name) { return ((View) one(name).getParent()).getParent(); }
+
     @Test public void the_linked_pc_in_the_settings() throws Exception {
         unlock();
         linked();
+        shadowOf(app.getSystemService(android.view.autofill.AutofillManager.class)).setAutofillSupported(true);
         press("Settings");
+        // It would look lost in a card of its own.
+        assertSame(card("Groups"), card("Fill in passwords"));
         assertTrue(sees("Linked with your PC") && sees("Synced just now") && !sees("Not linked"));
         List<String> two = all().stream().filter(view -> view instanceof TextView).map(PretendPhone::said).filter(said -> said.contains("\n")).toList();
         assertEquals(1, two.size());

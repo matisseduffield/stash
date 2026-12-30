@@ -194,8 +194,8 @@ public class MainActivity extends Activity {
             // The settings say when that was, or what's in the way.
             if (changed) again(); else if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof SettingsPage) page.again();
             both();
-            // On that very page it already says so.
-            if (InStep.newCode() && !told && !pages.isEmpty() && !(pages.get(pages.size() - 1) instanceof PcPage)) say("Your PC has a new code. Link it again in the settings.");
+            // The settings and the page of the PC already say so.
+            if (InStep.newCode() && !told && !pages.isEmpty() && !(pages.get(pages.size() - 1) instanceof PcPage || pages.get(pages.size() - 1) instanceof SettingsPage)) say("Your PC has a new code. Link it again in the settings.");
             told = InStep.newCode();
         });
     }

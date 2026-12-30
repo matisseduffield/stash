@@ -38,13 +38,15 @@ final class SettingsPage extends Page {
         LinearLayout top = hero(in, chest, "Stash", BringPage.both(counts.optInt("passwords"), counts.optInt("codes")).replace(" and ", "\n"), "Lock");
 
         Object heard = Core.ask("linked");
-        LinearLayout first = null;
-        if (heard != null && InStep.on(app)) linked(top, ((Number) heard).longValue());
-        else option(first = card(in), Sign.PC, "Your PC", "Not linked", go(), () -> app.go(new PcPage(app, null)));
+        boolean pc = heard != null && InStep.on(app);
+        LinearLayout first = card(in);
+        if (pc) linked(top, ((Number) heard).longValue());
+        else option(first, Sign.PC, "Your PC", "Not linked", go(), () -> app.go(new PcPage(app, null)));
         AutofillManager fill = app.getSystemService(AutofillManager.class);
-        if (fill != null && fill.isAutofillSupported()) option(first == null ? card(in) : first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
+        if (fill != null && fill.isAutofillSupported()) option(first, Sign.FILL, "Fill in passwords", FillPage.on(fill, app) ? "On" : "Off", go(), () -> app.go(new FillPage(app, fill)));
 
-        LinearLayout second = card(in);
+        // With the PC in the card at the top, filling in would stand all alone: it goes with these.
+        LinearLayout second = pc ? first : card(in);
         int groups = Core.<org.json.JSONArray>ask("groups").length();
         option(second, Sign.GROUPS, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
         LinearLayout security = option(second, Sign.LOCK, "Security", null, go(), () -> app.go(new SecurityPage(app)));
