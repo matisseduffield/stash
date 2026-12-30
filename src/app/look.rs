@@ -267,16 +267,21 @@ pub fn letters(painter: &Painter, start: Pos2, width: f32, password: &str) {
 
 /// The same colours for a password that's being typed.
 pub fn typed(password: &str) -> LayoutJob {
+    typed_at(password, 14.0)
+}
+
+/// The same in another size.
+pub fn typed_at(password: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob { keep_trailing_whitespace: true, ..Default::default() };
     job.wrap.max_width = f32::INFINITY;
     let (mut start, mut ink) = (0, password.chars().next().map_or(look().text, letter_ink));
     for (i, letter) in password.char_indices() {
         if letter_ink(letter) != ink {
-            job.append(&password[start..i], 0.0, typed_format(ink));
+            job.append(&password[start..i], 0.0, typed_format(ink, size));
             (start, ink) = (i, letter_ink(letter));
         }
     }
-    job.append(&password[start..], 0.0, typed_format(ink));
+    job.append(&password[start..], 0.0, typed_format(ink, size));
     job
 }
 
@@ -296,8 +301,8 @@ pub fn sample(painter: &Painter, middle: Pos2, width: f32, password: &str, come:
     painter.galley(middle - vec2(0.0, text.size().y / 2.0), text, look().text);
 }
 
-fn typed_format(colour: Color32) -> egui::TextFormat {
-    egui::TextFormat { font_id: bold(14.0), color: colour, extra_letter_spacing: 0.5, valign: egui::Align::Center, ..Default::default() }
+fn typed_format(colour: Color32, size: f32) -> egui::TextFormat {
+    egui::TextFormat { font_id: bold(size), color: colour, extra_letter_spacing: if size < 14.0 { 0.1 } else { 0.5 }, valign: egui::Align::Center, ..Default::default() }
 }
 
 /// The colour a logo is remembered by: the one there's most of, leaving out white, greys and black.

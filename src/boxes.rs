@@ -2,11 +2,14 @@
 //! what's on it (UI Automation), and to give a box its text. So nothing is typed blindly: the text goes to that one box and nowhere
 //! else, wherever the focus is by then, and a browser says for each box which page it's really on.
 //!
-//! Looking happens in here and never sees what's in a box. Filling in is done by another copy of the program that does only that, as
+//! Looking happens in here and never sees what's in a box, except for the name someone has typed where they're making an account: that's
+//! kept with the new password. Filling in is done by another copy of the program that does only that, as
 //! what Windows makes of the text on its way isn't wiped, and must not stay behind in the one that goes on running.
 
-use crate::fill::{Field, Form, Order, Page, Places, Seen, Why};
+use crate::fill::{Field, Form, Fresh, Order, Page, Places, Seen, Wanted, Why, joins};
 use std::{
+    cell::RefCell,
+    collections::HashSet,
     io::{Read, Write},
     os::windows::process::CommandExt,
     path::Path,
@@ -35,11 +38,15 @@ const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "brave.exe", "firefox.ex
 const GRAB: Duration = Duration::from_millis(12);
 /// A browser only works out what's on a page once somebody asks, which takes it a moment.
 const PATIENCE: Duration = Duration::from_millis(900);
+/// How long boxes may go on turning up, or getting their size, in a browser that was never asked before.
+const WAKES: Duration = Duration::from_millis(400);
 /// How long a page may take until it says what's in a box now.
 const SETTLES: Duration = Duration::from_millis(700);
 /// More than any page to sign in on has.
 const MOST: i32 = 150;
 
+/// A box, with Windows' own number for it.
+type Found = (IUIAutomationElement, Vec<i32>, Field);
 type Tell = Box<dyn FnOnce(Option<Seen>) + Send>;
 type Stale = Box<dyn Fn() -> bool + Send>;
 
@@ -148,6 +155,8 @@ struct Eyes {
     /// Goes straight up to the page something is on.
     up: IUIAutomationTreeWalker,
     wanted: IUIAutomationCacheRequest,
+    /// The browsers that have been asked already, by their process.
+    awake: RefCell<HashSet<u32>>,
     _com: Com,
 }
 
@@ -174,7 +183,7 @@ impl Eyes {
             for property in [UIA_NamePropertyId, UIA_AutomationIdPropertyId, UIA_HelpTextPropertyId, UIA_IsPasswordPropertyId, UIA_IsEnabledPropertyId, UIA_BoundingRectanglePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_IsValuePatternAvailablePropertyId] {
                 wanted.AddProperty(property)?;
             }
-            Ok(Self { auto, boxes, documents, up, wanted, _com: com })
+            Ok(Self { auto, boxes, documents, up, wanted, awake: RefCell::default(), _com: com })
         }
     }
 
@@ -194,31 +203,58 @@ impl Eyes {
                 return None;
             }
             let (all, form) = self.form(&root, None, focus)?;
-            return (form.password.is_some() && all.iter().any(|(_, field)| field.focused)).then(|| self.describe(seen, &all, &form)).flatten();
+            return (form.password.is_some() && all.iter().any(|(_, _, field)| field.focused)).then(|| self.describe(seen, &all, &form)).flatten();
         }
         let start = Instant::now();
+        // Firefox has the page there before its boxes, and those at first without a size. So the first time they only count once nothing
+        // about them changes any more. One that stays without a size is a page's own hidden one, and isn't waited for.
+        let waking = !self.awake.borrow().contains(&process);
+        let (mut before, mut same) = (None, 0);
         let mut without = 0;
         loop {
             if let Some((document, page)) = self.page(&root, focus) {
                 seen.page = Some(page);
                 if let Some((all, form)) = self.form(&document, Some(&document), focus) {
+                    if waking && start.elapsed() < WAKES && !stale() {
+                        let now = Some(all.iter().map(|(_, place, field)| (place.clone(), field.at)).collect::<Vec<_>>());
+                        same = if before == now { same + 1 } else { 0 };
+                        before = now;
+                        if same == 0 || same < 4 && self.is_half_done(&document) {
+                            std::thread::sleep(Duration::from_millis(30));
+                            continue;
+                        }
+                    }
+                    self.awake.borrow_mut().insert(process);
+                    seen.fresh = self.fresh(&document, &all);
                     return self.describe(seen, &all, &form);
                 }
                 // If there's something on it already, it's a page without any of these. Looked at twice, as it may have been half done. The
                 // popup is waiting for this, so not for longer.
                 let any = unsafe { self.auto.CreateTrueCondition().and_then(|any| document.FindFirst(TreeScope_Children, &any)) };
                 without += any.is_ok() as u8;
-                if without > 1 {
+                if without > 1 && !waking {
                     return None;
                 }
             } else if focus.is_some_and(|focus| self.is_box(focus)) {
                 // The browser's own box for addresses, or one of something that isn't an ordinary page.
                 return None;
             }
-            if start.elapsed() > PATIENCE || stale() {
+            if stale() {
+                return None;
+            }
+            if start.elapsed() > PATIENCE {
+                self.awake.borrow_mut().insert(process);
                 return None;
             }
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether there's a box on it that has no size yet.
+    fn is_half_done(&self, document: &IUIAutomationElement) -> bool {
+        unsafe {
+            let Ok(all) = document.FindAllBuildCache(TreeScope_Descendants, &self.boxes, &self.wanted) else { return false };
+            (0..all.Length().unwrap_or(0).min(MOST)).filter_map(|i| all.GetElement(i).ok()?.CachedBoundingRectangle().ok()).any(|at| at.right == at.left && at.bottom == at.top)
         }
     }
 
@@ -249,23 +285,23 @@ impl Eyes {
 
     /// All boxes under `root` that take text, and what they're for. With a `page`, only those that are right on it and not on another
     /// inside it, which may be anyone's.
-    fn form(&self, root: &IUIAutomationElement, page: Option<&IUIAutomationElement>, focus: Option<&IUIAutomationElement>) -> Option<(Vec<(Vec<i32>, Field)>, Form)> {
+    fn form(&self, root: &IUIAutomationElement, page: Option<&IUIAutomationElement>, focus: Option<&IUIAutomationElement>) -> Option<(Vec<Found>, Form)> {
         let focus = focus.and_then(|focus| Some((number(focus)?, self.is_box(focus))));
         let nested = page.is_some() && unsafe { root.FindFirst(TreeScope_Descendants, &self.documents) }.is_ok();
         let page = page.and_then(number);
-        let all: Vec<(Vec<i32>, Field)> = self
+        let all: Vec<Found> = self
             .fields(root)
             .into_iter()
             .filter(|(element, _)| !nested || self.document(element).as_ref().and_then(number) == page)
             .filter_map(|(element, mut field)| {
                 let place = number(&element)?;
                 field.focused = focus.as_ref().is_some_and(|(focus, _)| *focus == place);
-                Some((place, field))
+                Some((element, place, field))
             })
             .collect();
-        let fields: Vec<Field> = all.iter().map(|(_, field)| field.clone()).collect();
+        let fields: Vec<Field> = all.iter().map(|(_, _, field)| field.clone()).collect();
         // Someone in a box that isn't among them, as it can't be typed in, may be doing something else.
-        if focus.is_some_and(|(place, is_box)| is_box && !all.iter().any(|(one, _)| *one == place)) {
+        if focus.is_some_and(|(place, is_box)| is_box && !all.iter().any(|(_, one, _)| *one == place)) {
             return None;
         }
         let form = Form::find(&fields);
@@ -295,9 +331,27 @@ impl Eyes {
         }
     }
 
-    fn describe(&self, mut seen: Seen, all: &[(Vec<i32>, Field)], form: &Form) -> Option<Seen> {
-        let fields: Vec<Field> = all.iter().map(|(_, field)| field.clone()).collect();
-        let place = |at: Option<usize>| at.map(|at| all[at].0.clone()).unwrap_or_default();
+    /// Whether a new password is wanted, and for whom.
+    fn fresh(&self, document: &IUIAutomationElement, all: &[Found]) -> Option<Wanted> {
+        let fields: Vec<Field> = all.iter().map(|(_, _, field)| field.clone()).collect();
+        let title = unsafe { document.CurrentName() }.unwrap_or_default().to_string();
+        let found = Fresh::find(&fields, joins(&words_of(document).unwrap_or_default(), &title))?;
+        let name = found.name.map(|at| &all[at]);
+        let typed = name.and_then(|(element, _, field)| words_of(element).filter(|typed| !field.secret && typed.len() < 200)).unwrap_or_default();
+        Some(Wanted {
+            sure: found.sure,
+            likely: found.likely,
+            at: fields[*found.passwords.first()?].at,
+            passwords: found.passwords.iter().map(|at| all[*at].1.clone()).collect(),
+            name: name.map(|(_, place, _)| place.clone()).unwrap_or_default(),
+            mail: found.mail,
+            typed: typed.trim().to_owned(),
+        })
+    }
+
+    fn describe(&self, mut seen: Seen, all: &[Found], form: &Form) -> Option<Seen> {
+        let fields: Vec<Field> = all.iter().map(|(_, _, field)| field.clone()).collect();
+        let place = |at: Option<usize>| at.map(|at| all[at].1.clone()).unwrap_or_default();
         seen.at = fields[form.first(&fields)?].at;
         (seen.user, seen.password, seen.code) = (form.user.is_some(), form.password.is_some(), !form.code.is_empty());
         (seen.places.user, seen.places.password) = (place(form.user), place(form.password));
@@ -353,6 +407,9 @@ impl Eyes {
         }
         if !order.password.is_empty() && !places.password.is_empty() {
             put(&places.password, &order.password, true)?;
+            for place in &places.again {
+                put(place, &order.password, true)?;
+            }
         }
         match &places.code[..] {
             _ if order.code.is_empty() => {}
@@ -389,8 +446,13 @@ impl Drop for Text {
 
 /// What a page says its address is.
 fn address(document: &IUIAutomationElement) -> Option<Page> {
-    let value: IUIAutomationValuePattern = unsafe { document.GetCurrentPatternAs(UIA_ValuePatternId) }.ok()?;
-    Page::of(&unsafe { value.CurrentValue() }.ok()?.to_string())
+    Page::of(&words_of(document)?)
+}
+
+/// What's in a box, or the whole address of a page.
+fn words_of(element: &IUIAutomationElement) -> Option<String> {
+    let value: IUIAutomationValuePattern = unsafe { element.GetCurrentPatternAs(UIA_ValuePatternId) }.ok()?;
+    Some(unsafe { value.CurrentValue() }.ok()?.to_string())
 }
 
 /// Windows' own number for something on the screen, the same for as long as it's there.

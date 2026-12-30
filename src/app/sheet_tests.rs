@@ -17,7 +17,8 @@ fn on(address: &str, user: bool, password: bool, code: usize) -> Seen {
         password,
         code: code > 0,
         at: (700, 400, 1000, 440),
-        places: Places { window: 7, process: 8, user: vec![1; user as usize], password: vec![2; password as usize], code: vec![vec![3]; code] },
+        places: Places { window: 7, process: 8, user: vec![1; user as usize], password: vec![2; password as usize], again: Vec::new(), code: vec![vec![3]; code] },
+        fresh: None,
     }
 }
 

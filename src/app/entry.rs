@@ -162,7 +162,7 @@ impl Draft {
 const OFFERED: usize = 5;
 
 /// The usernames used most.
-fn people(logins: &[Login], except: Option<&str>) -> Vec<(String, usize)> {
+pub(super) fn people(logins: &[Login], except: Option<&str>) -> Vec<(String, usize)> {
     let mut found: Vec<(String, usize)> = Vec::new();
     let mut places: HashMap<String, usize> = HashMap::new();
     for login in logins.iter().filter(|l| Some(l.id.as_str()) != except && !l.username.trim().is_empty()) {
@@ -175,6 +175,18 @@ fn people(logins: &[Login], except: Option<&str>) -> Vec<(String, usize)> {
     }
     found.sort_by_key(|(_, many)| std::cmp::Reverse(*many));
     found
+}
+
+/// What a login for this address is called.
+pub(super) fn site_name(host: &str) -> String {
+    /// The logos' own names are all in small letters.
+    const OWN: &[&str] = &["GitHub", "GitLab", "PayPal", "YouTube", "LinkedIn", "eBay", "TikTok", "WhatsApp", "OpenAI", "ChatGPT", "PlayStation", "DeviantArt", "SoundCloud", "DoorDash", "WordPress", "BitLocker", "AliExpress", "IKEA", "IMDb", "NVIDIA", "AMD", "ASUS", "BBC", "CNN", "ESPN", "GOG", "HBO", "IBM", "LG", "NBA", "UPS", "DHL", "FedEx", "X"];
+    let Some(name) = icons::find("", host).map(|icon| icons::label(icon).into_owned()).filter(|name| !name.is_empty()) else { return host.to_owned() };
+    if let Some(own) = OWN.iter().find(|own| own.eq_ignore_ascii_case(&name)) {
+        return (*own).to_owned();
+    }
+    let mut letters = name.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 pub const UNSAVED: &str = "Not saved yet. Do that again to leave without saving.";
@@ -281,7 +293,7 @@ impl App {
     pub fn new_entry_at(&mut self, host: &str) {
         self.new_entry();
         if let Page::Entry(draft) = &mut self.page {
-            let name = icons::find("", host).map_or_else(|| host.to_owned(), |icon| icons::label(icon).into_owned());
+            let name = site_name(host);
             (draft.now.title, draft.now.url, draft.guessed) = (name, host.to_owned(), true);
             (draft.old.title, draft.old.url) = (draft.now.title.clone(), draft.now.url.clone());
         }

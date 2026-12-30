@@ -113,6 +113,82 @@ impl Form {
     }
 }
 
+/// The boxes for a password nobody has yet, by where they are in the list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fresh {
+    /// The page is for making an account, and not maybe for something else, such as another password for one there is.
+    pub sure: bool,
+    /// Its boxes say so, or it's sure anyway. Otherwise it's more likely a page to sign in on, but it could be.
+    pub likely: bool,
+    /// Once, or as often as it wants to have it.
+    pub passwords: Vec<usize>,
+    /// The email address, or else the username.
+    pub name: Option<usize>,
+    pub mail: bool,
+}
+
+const NEW: &[&str] = &["new-password", "new_password", "newpassword", "new password", "create password", "create a password", "create your password", "choose a password", "choose password", "set a password"];
+const AGAIN: &[&str] = &["confirm", "repeat", "retype", "re-type", "re-enter", "reenter", "again", "verify", "password2", "passwd2", "pass2", "wiederhol", "bestätig", "confirmer", "confirmar", "conferma", "répét", "repet", "ripet", "herhaal", "bevestig", "gjenta", "bekräfta", "powtórz", "potwierdź", "повтор", "подтверд", "确认", "確認"];
+const OLD: &[&str] = &["current", "old password", "old-password", "old_password", "oldpassword", "existing"];
+const MAIL: &[&str] = &["email", "e-mail"];
+const JOINS: &[&str] = &["signup", "sign-up", "sign_up", "sign up", "register", "registration", "join", "create-account", "create_account", "createaccount", "create account", "create an account", "create your", "new-account", "newaccount", "enroll"];
+const ENTERS: &[&str] = &["login", "log-in", "log_in", "log in", "signin", "sign-in", "sign_in", "sign in", "logon", "reset", "forgot", "recover"];
+
+/// Whether a page is for making an account, by its address and its title.
+pub fn joins(address: &str, title: &str) -> bool {
+    // What comes after a question mark is often where someone came from.
+    let place = address.split_once("://").map_or(address, |(_, rest)| rest).split_once('/').map_or("", |(_, rest)| rest);
+    let place = match place.split_once('?') {
+        Some((before, after)) => format!("{before} {}", after.split_once('#').map_or("", |(_, last)| last)),
+        None => place.to_owned(),
+    };
+    let says = |text: &str, any: &[&str]| any.iter().any(|one| text.contains(one));
+    let (place, title) = (place.to_lowercase(), title.to_lowercase());
+    // Many have both in their title.
+    says(&place, JOINS) && !says(&place, ENTERS) || !says(&place, ENTERS) && says(&title, JOINS) && !says(&title, ENTERS)
+}
+
+impl Fresh {
+    /// Nothing if a new password can't be what's wanted here.
+    pub fn find(fields: &[Field], joins: bool) -> Option<Self> {
+        let secret = |at: usize| fields[at].secret && !fields[at].is_code();
+        // Those of one form are right after each other. A page can have one to sign in as well.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for at in 0..fields.len() {
+            match groups.last_mut() {
+                _ if !secret(at) => {}
+                Some(group) if group.last() == Some(&(at - 1)) => group.push(at),
+                _ => groups.push(vec![at]),
+            }
+        }
+        let focus = fields.iter().position(|field| field.focused);
+        let is_new = |group: &Vec<usize>| group.iter().any(|at| fields[*at].has(NEW));
+        let mut passwords = match focus {
+            Some(focus) => groups.into_iter().find(|group| group.last() >= Some(&focus))?,
+            None => groups.iter().find(|group| group.len() > 1 || is_new(group)).or(groups.first())?.clone(),
+        };
+        if passwords.iter().any(|at| fields[*at].has(OLD)) {
+            return None;
+        }
+        // One box that wants it "again" is where someone proves who they are.
+        if passwords.len() > 2 || fields[passwords[0]].has(AGAIN) && !is_new(&passwords) {
+            return None;
+        }
+        // Something else that's hidden, such as a number to go with it.
+        passwords.truncate(1 + passwords.get(1).is_some_and(|at| fields[*at].has(AGAIN) || fields[*at].has(NEW)) as usize);
+        let likely = joins || passwords.len() == 2 || is_new(&passwords);
+        // Its name is above it, but not above what belongs to a form before it.
+        let from = (0..passwords[0]).rev().find(|at| secret(*at)).map_or(0, |at| at + 1);
+        let last = |is: &dyn Fn(&Field) -> bool| (from..passwords[0]).rev().find(|at| is(&fields[*at]));
+        let mail = last(&|field| field.is_plain() && field.has(MAIL));
+        let name = mail.or_else(|| last(&Field::is_user));
+        if focus.is_some_and(|at| !passwords.contains(&at) && !(from..passwords[0]).contains(&at)) {
+            return None;
+        }
+        Some(Self { sure: joins, likely, passwords, name, mail: mail.is_some() })
+    }
+}
+
 /// Four to eight narrow boxes beside each other are for one code.
 fn split_code(fields: &[Field], focus: Option<usize>) -> Vec<usize> {
     let beside = |a: &Field, b: &Field| b.at.0 >= a.at.2 && b.at.0 - a.at.2 < 3 * (a.at.2 - a.at.0) && (b.at.1 - a.at.1).abs() <= 4 && ((b.at.2 - b.at.0) - (a.at.2 - a.at.0)).abs() <= 6;
@@ -173,6 +249,22 @@ pub struct Seen {
     /// The box the sheet goes under.
     pub at: Edges,
     pub places: Places,
+    pub fresh: Option<Wanted>,
+}
+
+/// A page that wants a new password.
+#[derive(Clone, Debug, Default)]
+pub struct Wanted {
+    /// As in `Fresh`.
+    pub sure: bool,
+    pub likely: bool,
+    /// The box for it.
+    pub at: Edges,
+    pub passwords: Vec<Vec<i32>>,
+    /// The box for the email address or the username, if there's one, and what someone has typed there already.
+    pub name: Vec<i32>,
+    pub mail: bool,
+    pub typed: String,
 }
 
 impl Seen {
@@ -197,6 +289,9 @@ pub struct Places {
     pub process: u32,
     pub user: Vec<i32>,
     pub password: Vec<i32>,
+    /// Where a new password goes once more.
+    #[serde(default)]
+    pub again: Vec<Vec<i32>>,
     pub code: Vec<Vec<i32>>,
 }
 
@@ -360,6 +455,42 @@ mod tests {
         assert_eq!(found(&[">*Enter your password"]), (None, Some(0), vec![]));
         // With a new password and once more, the one someone is in.
         assert_eq!(found(&["*Current password", ">*New password", "*Confirm"]).1, Some(1));
+    }
+
+    #[test]
+    fn finds_where_a_new_password_goes() {
+        let fresh = |all: &[&str], joins| Fresh::find(&boxes(all), joins).filter(|fresh| fresh.likely).map(|fresh| (fresh.passwords, fresh.name, fresh.mail));
+        // On a page that's for that, one box will do.
+        assert_eq!(fresh(&["Search", ">Email", "Username", "*Password"], true), Some((vec![3], Some(1), true)));
+        assert_eq!(fresh(&["Username", ">*Password"], true), Some((vec![1], Some(0), false)));
+        assert_eq!(fresh(&["Username", ">*Password"], false), None);
+        // Otherwise it's what the boxes say.
+        assert_eq!(fresh(&["Email", ">*Password", "*Confirm password"], false), Some((vec![1, 2], Some(0), true)));
+        assert_eq!(fresh(&["Email", ">*Passwort", "*Passwort wiederholen"], false), Some((vec![1, 2], Some(0), true)));
+        assert_eq!(fresh(&["*Create a password"], false), Some((vec![0], None, false)));
+        // One to sign in at the top of the page, and one to join under it.
+        let both = ["Email", "*Password", ">First name", "Email address", "*New password"];
+        assert_eq!(fresh(&both, false), Some((vec![4], Some(3), true)));
+        assert_eq!(fresh(&[">Email", "*Password", "First name", "Email address", "*New password"], false), None);
+        assert_eq!(fresh(&["Email", "*Password", "First name", "Email address", "*New password"], false), Some((vec![4], Some(3), true)));
+        // Another password for an account there is, or the one there is asked for once more.
+        for other in [&[">*Current password", "*New password", "*Confirm"][..], &["*Current password", ">*New password", "*Confirm"], &[">*Confirm your password"], &["*Security code"], &[">Email"], &[">*Password", "*Security code"]] {
+            assert_eq!(fresh(other, false), None, "{other:?}");
+        }
+        assert!(Fresh::find(&boxes(&[">Username", "*Password"]), false).is_some_and(|fresh| !fresh.sure && !fresh.likely));
+        assert_eq!(fresh(&["Name", ">*Password", "*Number on your card"], true), Some((vec![1], None, false)));
+        // A search under it is something else.
+        assert_eq!(fresh(&["Email", "*Password", ">Search"], true), None);
+    }
+
+    #[test]
+    fn pages_that_are_for_joining() {
+        for (address, title) in [("https://example.com/signup", ""), ("https://example.com/accounts/emailsignup/", "Shop"), ("https://example.com/#/register", ""), ("https://example.com/?a=b#/register", ""), ("https://example.com/en/join?from=/login", "Example"), ("https://example.com/a/b", "Create your account")] {
+            assert!(joins(address, title), "{address} {title}");
+        }
+        for (address, title) in [("https://example.com/login", "Example"), ("https://signup.example.com/", ""), ("https://example.com/login?next=/signup", ""), ("https://example.com/a", "Log in or sign up"), ("https://example.com/login", "Sign up or not"), ("https://example.com/password/reset", "Create your new password"), ("", "")] {
+            assert!(!joins(address, title), "{address} {title}");
+        }
     }
 
     #[test]

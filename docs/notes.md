@@ -55,9 +55,14 @@ has checked the encryption yet; how the file is made is described at the top of 
 - The address comes from the browser itself, not from the window's title, and only from a browser whose file is signed. Only the very address
   a login was saved with fills in at once. A neighbour (`signin.` before it) asks the first time, any other address asks every time, one that looks
   like a saved one gets a warning, and a page that isn't encrypted gets nothing. A page inside another page counts by its own address.
+- Firefox says where its boxes are only a moment after it was asked for the first time, so that time they're looked at until nothing changes.
 - Any other program only gets what was picked for it before. Which that was, and the neighbours that were allowed, is in `filled.dat`, sealed
   with a key of its own from the master password.
 - Another copy of the program (`--fill`) puts it in and ends, so that what Windows keeps of the text on its way is gone with it.
+- Where someone signs up (`src/app/making.rs`) it's a bar with a new password instead. The page's address, its title and its boxes tell that apart from
+  signing in, and with a login saved for that address only the first two count. The new login is saved before the page gets the password, so there's
+  never one that isn't in here. The email someone typed there is read and saved with it; if there was none, the bar asks for it next. This is the only
+  thing that's ever read from a box.
 - "Fill in logins" under General turns it off. Then nothing is ever looked at.
 
 ## Windows' own taskbar, and others

@@ -3,6 +3,7 @@
 
 use super::{
     look::BLUE,
+    making::Making,
     popup::{ROUND, SIDE, code_for, digits, due, raise, tick},
     settings::{CARD, GRASS, glyph, lit, pushed, ring},
     *,
@@ -22,18 +23,24 @@ const CODE_CARD: f32 = 70.0;
 const FIND: f32 = 38.0;
 /// How long "Filled in" is there before it goes.
 const SAYS: Duration = Duration::from_millis(480);
+/// How long a login counts as the one that's being made: some sites ask for things one after another, or once more.
+const JUST_MADE: Duration = Duration::from_secs(15 * 60);
 /// Behind a warning.
 const WARM: Color32 = Color32::from_rgb(0x2B, 0x27, 0x1D);
 
 pub struct Sheet {
-    seen: Seen,
+    pub(super) seen: Seen,
     /// Looking through all of them, not just the ones that are for this page.
     looking: bool,
     /// The one that was picked although it isn't surely for this page.
-    asks: Option<String>,
-    work: Option<mpsc::Receiver<Result<(), Why>>>,
+    pub(super) asks: Option<String>,
+    pub(super) work: Option<mpsc::Receiver<Result<(), Why>>>,
     /// Which one went in, and when.
-    done: Option<(String, Instant)>,
+    pub(super) done: Option<(String, Instant)>,
+    /// A new one for this page, with a bar of its own instead of all this.
+    pub(super) making: Option<Making>,
+    /// Asked for with a button.
+    wants_new: bool,
     /// The boxes don't take it, so from here on it's copied.
     copies: bool,
     /// Whoever has just signed in wants that one's code, so it stays the first one until this closes.
@@ -53,7 +60,7 @@ enum Fit {
 
 impl Sheet {
     fn new(seen: Seen) -> Self {
-        Self { seen, looking: false, asks: None, work: None, done: None, copies: false, first: None }
+        Self { seen, looking: false, asks: None, work: None, done: None, making: None, wants_new: false, copies: false, first: None }
     }
 
     /// What's left of it once the passwords are locked: where it is, and that it asks for the master password.
@@ -66,7 +73,7 @@ impl Sheet {
         self.seen.code && !self.seen.user && !self.seen.password
     }
 
-    fn page(&self) -> Option<&str> {
+    pub(super) fn page(&self) -> Option<&str> {
         self.seen.page.as_ref().map(|page| page.host.as_str())
     }
 }
@@ -75,16 +82,17 @@ impl App {
     /// It's known by now what was in front when this was opened.
     pub(super) fn see(&mut self, seen: Option<Seen>) {
         let ready = !self.in_settings && !self.menu && self.window.visible() && matches!(self.page, Page::List | Page::Locked | Page::Unlock);
-        // Without any password there's nothing to fill in. While everything's locked nobody knows.
+        // Without any password there's nothing to fill in, but one can be made. While everything's locked nobody knows.
         let any = self.has_passwords() || self.lock.is_none();
-        let Some(seen) = seen.filter(|_| ready && any && self.settings.fills) else {
+        let first = |seen: &Seen| self.passwords.is_some() && seen.fresh.as_ref().is_some_and(|fresh| fresh.likely);
+        let Some(seen) = seen.filter(|seen| ready && (any || first(seen)) && self.settings.fills) else {
             platform::settle_at(None);
             return;
         };
         let at = seen.at;
         let (user_only, sheet) = (!seen.password && !seen.code, Sheet::new(seen));
         // A box for a name can be for many things, so then it has to be a page there's something for.
-        if user_only && self.passwords.is_some() && self.offers_for(&sheet).is_empty() && self.mistaken_for(&sheet).is_none() {
+        if user_only && sheet.seen.fresh.is_none() && self.passwords.is_some() && self.offers_for(&sheet).is_empty() && self.mistaken_for(&sheet).is_none() {
             platform::settle_at(None);
             return;
         }
@@ -124,10 +132,13 @@ impl App {
     // ------------------------------------------------------------ which ones
 
     /// The ones for what's in front, best first, and whether each may go in without asking.
-    fn offers_for(&self, sheet: &Sheet) -> Vec<(Row, bool)> {
+    pub(super) fn offers_for(&self, sheet: &Sheet) -> Vec<(Row, bool)> {
         let all = fits(&sheet.seen, &self.rows, self.logins(), &self.said);
         let mut out: Vec<(Row, bool)> = all.into_iter().map(|(at, sure)| (self.rows[at].clone(), sure)).filter(|(row, _)| !sheet.code_only() || row.code.is_some()).collect();
         if let Some(at) = sheet.first.as_ref().filter(|_| sheet.code_only()).and_then(|key| out.iter().position(|(row, _)| row.key() == *key)) {
+            out[..=at].rotate_right(1);
+        }
+        if let Some(at) = self.just_made(sheet).and_then(|id| out.iter().position(|(row, _)| row.ids.iter().any(|one| one == id))) {
             out[..=at].rotate_right(1);
         }
         out
@@ -142,7 +153,7 @@ impl App {
         rows::search(&self.rows, typed).into_iter().filter(whole).cloned().collect()
     }
 
-    fn mistaken_for(&self, sheet: &Sheet) -> Option<String> {
+    pub(super) fn mistaken_for(&self, sheet: &Sheet) -> Option<String> {
         mistaken(sheet.page()?, self.logins().iter().map(|login| login.url.as_str()))
     }
 
@@ -204,6 +215,10 @@ impl App {
         let seen = &sheet.seen;
         let mut order = Order::default();
         (order.places, order.page) = (seen.places.clone(), seen.page.clone());
+        // The one that was just made, where it's asked for again: maybe twice.
+        if let Some(fresh) = seen.fresh.as_ref().filter(|_| self.just_made(sheet).is_some_and(|id| row.ids.iter().any(|one| one == id))) {
+            order.places.again = fresh.passwords.iter().filter(|place| **place != seen.places.password).cloned().collect();
+        }
         if let Some(login) = row.login.and_then(|at| self.logins().get(at)) {
             if seen.user {
                 order.user.clone_from(&login.username);
@@ -245,7 +260,12 @@ impl App {
         if let Some(how) = sheet.work.as_ref().and_then(|work| work.try_recv().ok()) {
             sheet.work = None;
             let key = sheet.asks.take().unwrap_or_default();
+            let making = sheet.making.take();
             match how {
+                Ok(()) if making.is_some() => {
+                    sound::play(Sound::Copy);
+                    self.made(&mut sheet, making);
+                }
                 Ok(()) => {
                     sound::play(Sound::Copy);
                     sheet.done = Some((key, Instant::now()));
@@ -279,7 +299,8 @@ impl App {
         let whole = Rect::from_min_size(ui.cursor().min - Vec2::splat(MARGIN), vec2(WIDTH, 0.0));
         let inside = Rect::from_min_max(pos2(whole.min.x + SIDE, whole.min.y + TOP), pos2(whole.max.x - SIDE, f32::INFINITY));
         if let Some((_, when)) = &sheet.done {
-            match SAYS.checked_sub(when.elapsed()) {
+            let says = if sheet.making.is_some() { SAYS * 2 } else { SAYS };
+            match says.checked_sub(when.elapsed()) {
                 Some(left) => ctx.request_repaint_after(left),
                 None => {
                     self.leave();
@@ -302,6 +323,19 @@ impl App {
         let sealed = sheet.seen.page.as_ref().is_none_or(|page| page.sealed);
         let odd = !sealed || (open && self.mistaken_for(sheet).is_some());
         let can_look = open && sealed && sheet.work.is_none() && sheet.done.is_none();
+        if can_look && !odd && !sheet.looking && sheet.asks.is_none() && sheet.making.is_none() && self.makes_here(sheet) {
+            self.start_making(sheet);
+        }
+        if sheet.making.is_some() && !sheet.looking {
+            if !typed(ui) || !can_look || !Self::looks_instead(sheet) {
+                let bottom = self.new_bar(ui, whole, sheet);
+                if !self.moved {
+                    self.note_under(ui, whole, bottom);
+                }
+                return true;
+            }
+            self.look_through(sheet);
+        }
         if self.sheet_head(ui, whole, sheet, odd, can_look) {
             (sheet.looking, sheet.asks, sheet.copies) = (!sheet.looking, None, sheet.copies);
             self.query.clear();
@@ -331,6 +365,32 @@ impl App {
         }
         self.took(ui, whole, room.min_rect().max.y.max(inside.min.y) + SIDE);
         true
+    }
+
+    /// The bar is all there is, unless there's something to say.
+    fn note_under(&mut self, ui: &mut egui::Ui, whole: Rect, bottom: f32) {
+        let mut end = bottom;
+        if !std::mem::replace(&mut self.noted, true) && self.note.is_some() {
+            let mut room = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(whole.min.x + SIDE, bottom), pos2(whole.max.x - SIDE, f32::INFINITY))));
+            self.draw_note(&mut room);
+            end = room.min_rect().max.y + SIDE;
+        }
+        self.took(ui, whole, end);
+    }
+
+    /// Whether a login was made for this page a moment ago.
+    fn just_made(&self, sheet: &Sheet) -> Option<&str> {
+        self.made_for.as_ref().filter(|(_, there, when)| Some(there.as_str()) == sheet.page() && when.elapsed() < JUST_MADE).map(|(id, ..)| id.as_str())
+    }
+
+    /// Whether there's a page here that a login is to be made for.
+    fn makes_here(&self, sheet: &Sheet) -> bool {
+        let Some(fresh) = sheet.seen.fresh.as_ref().filter(|_| sheet.page().is_some()) else { return false };
+        if sheet.wants_new {
+            return true;
+        }
+        let offers = self.offers_for(sheet);
+        fresh.likely && (offers.is_empty() || fresh.sure && !self.just_made(sheet).is_some_and(|id| offers.iter().any(|(row, _)| row.ids.iter().any(|one| one == id))))
     }
 
     /// Where it is, in a word. True if the magnifying glass was pressed.
@@ -384,8 +444,7 @@ impl App {
 
     fn open_sheet(&mut self, ui: &mut egui::Ui, sheet: &mut Sheet) -> bool {
         // Typing on looks for another.
-        let typed = ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Text(text) if !text.trim().is_empty())));
-        if !sheet.looking && sheet.work.is_none() && sheet.done.is_none() && self.copied.is_none() && typed {
+        if !sheet.looking && sheet.work.is_none() && sheet.done.is_none() && self.copied.is_none() && typed(ui) {
             // The box takes the letters itself, right below.
             self.look_through(sheet);
         }
@@ -579,9 +638,14 @@ impl App {
         let picture = logo.and_then(|icon| self.picture(ui.ctx(), icon));
         let words = if code { ("No code for this yet", "Maybe under another name.") } else { ("Nothing saved for this yet", "Maybe under another name.") };
         // For a program there's no address to put in, and a code comes with a key.
-        let ways: &[&str] = if code || sheet.page().is_none() { &["Look for it"] } else { &["Look for it", "Add it"] };
+        let ways: &[&str] = match () {
+            _ if code || sheet.page().is_none() => &["Look for it"],
+            _ if sheet.seen.fresh.is_some() => &["Look for it", "Add it", "New one"],
+            _ => &["Look for it", "Add it"],
+        };
         match self.card(ui, false, Some((picture.as_ref(), &place)), words.0, words.1, ways) {
             Some(0) => self.look_through(sheet),
+            Some(2) => (sheet.wants_new, self.moved) = (true, true),
             Some(_) => {
                 self.open_settings(Section::Passwords);
                 // Something there may not be saved yet, and that comes first.
@@ -657,7 +721,12 @@ impl App {
     }
 }
 
-fn enter(ui: &egui::Ui) -> bool {
+/// Whether any letter was.
+fn typed(ui: &egui::Ui) -> bool {
+    ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Text(text) if !text.trim().is_empty())))
+}
+
+pub(super) fn enter(ui: &egui::Ui) -> bool {
     ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
 }
 

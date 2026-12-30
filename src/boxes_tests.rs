@@ -83,6 +83,13 @@ fn a_real_sign_in() {
     };
     assert_eq!(eyes.fill(&order(&seen.places)), Ok(()));
     assert_eq!((sample.holds(sample.user), sample.holds(sample.password)), ("alex@example.com".into(), PASSWORD.into()));
+    // Twice, if it's wanted once more, but only where it's hidden.
+    let mut twice = order(&seen.places);
+    twice.places.again = vec![seen.places.password.clone()];
+    assert_eq!(eyes.fill(&twice), Ok(()));
+    twice.places.again = vec![seen.places.user.clone()];
+    assert_eq!(eyes.fill(&twice), Err(Why::Changed));
+    assert_eq!(sample.holds(sample.user), "alex@example.com");
     // It isn't a browser, so no page is believed, and nothing goes in for one.
     let mut paged = order(&seen.places);
     paged.page = Page::of("https://github.com/login");

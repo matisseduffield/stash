@@ -24,6 +24,7 @@ mod prefs;
 mod preview;
 mod recover;
 mod settings;
+mod making;
 mod sheet;
 mod sound;
 mod tags;
@@ -455,6 +456,8 @@ pub struct App {
     /// What was just copied, so the row can say so before the popup leaves.
     copied: Option<(String, Instant)>,
     code_next: Option<(String, Instant)>,
+    /// The login that was made last, for which address and when. If its page asks again, that one is meant.
+    made_for: Option<(String, String, Instant)>,
     /// The right-click menu was opened with a key.
     by_key: bool,
     /// The icon was clicked with the other button: what else there is to do is over the page.
@@ -608,6 +611,7 @@ impl App {
             lost_group: None,
             copied: None,
             code_next: None,
+            made_for: None,
             menu: false,
             peek: false,
             peeked: None,
