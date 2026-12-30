@@ -152,8 +152,11 @@ final class EditPage extends Page {
 
     String name() { return title.getText().toString().trim(); }
 
-    /** Someone's own picture, a new one or one from before. */
-    boolean own() { return mine != null || !named && icon != null && icon >= 40_000 && icon < 50_000; }
+    /** The logo that goes with the name and the website, whatever was picked. */
+    Integer goes() {
+        JSONObject found = Core.ask("look", "key", "", "title", name(), "url", url.getText().toString(), "logo", "");
+        return found.isNull("icon") ? null : found.optInt("icon");
+    }
 
     /** Draws the logo on a tile of its own colour. */
     void show(ImageView on, float size, float radius) {

@@ -26,7 +26,8 @@ import org.json.JSONObject;
 final class LogosPage extends Page {
     private static final int PICTURE = 256;
     private static final String[] TABS = {"Logos", "Drawings", "Yours"};
-    private static final String SIZE = "M5 7.200 V5 H19 V7.200 M12 5 V19 M9 19 H15";
+    /** Stands for the logo that goes with the name, which comes first among the logos. */
+    private static final int NAMED = -1;
     /** Stand for the colours, and for a list without anything of one's own. */
     private static final Object COLOURS = new Object(), NONE = new Object();
     private final EditPage form;
@@ -36,7 +37,7 @@ final class LogosPage extends Page {
     private final List<Object> lines = new ArrayList<>();
     private final ImageView big, small;
     private final View glow, top, bar;
-    private final TextView name, how, byName, mine;
+    private final TextView name;
     private final LinearLayout tabs, box;
     private int tab, colour, across = 5, sure = -1;
     private boolean looking, passed;
@@ -59,7 +60,7 @@ final class LogosPage extends Page {
         super(app);
         this.form = form;
         glow = new View(app);
-        addView(glow, Look.at(300, 232, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        addView(glow, Look.at(320, 236, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         LinearLayout whole = whole();
         TextView done = Look.button(app, "Done", true, () -> app.close(this));
         Look.pad(done, 17, 0, 17, 0);
@@ -73,18 +74,19 @@ final class LogosPage extends Page {
         LinearLayout first = Look.column(app);
         big = new ImageView(app);
         big.setScaleType(ImageView.ScaleType.CENTER);
-        Look.margins(Look.add(first, big, 104, 104), 0, 8, 0, 14);
+        Look.margins(Look.add(first, big, 108, 108), 0, 8, 0, 15);
         name = Look.text(app, "", 20, true, Look.TEXT);
         name.setGravity(Gravity.CENTER);
         Look.add(first, name, -1, 0);
-        how = Look.text(app, "", 14, false, Look.QUIET);
-        how.setGravity(Gravity.CENTER);
-        Look.margins(Look.add(first, how, -1, 0), 0, 6, 0, 18);
         first.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout two = Look.row(app);
-        byName = way(two, SIZE, "From the name", () -> picked("", null));
-        mine = way(two, Sign.PICTURE, "Your own picture", () -> app.choosePicture(this::picture));
-        Look.margins(Look.add(first, two, -1, 72), 0, 0, 0, 8);
+        LinearLayout mine = Look.row(app);
+        mine.setBackground(Look.round(Look.TILE, 13));
+        Look.pad(mine, 14, 12, 16, 12);
+        Look.margins(Look.add(mine, Look.sign(app, Sign.PICTURE, 19, Look.TEXT), 19, 19), 0, 0, 9, 0);
+        Look.add(mine, Look.text(app, "Use my own picture", 14.5f, true, Look.TEXT), 0, 0);
+        mine.setContentDescription("Use my own picture");
+        Look.press(mine, 13, () -> app.choosePicture(this::picture));
+        Look.margins(Look.add(first, mine, 0, 0), 0, 16, 0, 12);
         top = first;
         FrameLayout holder = new FrameLayout(app);
         holder.addView(first, new FrameLayout.LayoutParams(-1, -2));
@@ -143,28 +145,14 @@ final class LogosPage extends Page {
         again();
     }
 
-    /** One of the two ways that aren't a logo to press. */
-    private TextView way(LinearLayout to, String sign, String words, Runnable action) {
-        TextView out = Look.text(app, words, 14, true, Look.TEXT);
-        out.setGravity(Gravity.CENTER_HORIZONTAL);
-        Sign drawn = new Sign(sign, 22, Look.TEXT);
-        drawn.setBounds(0, 0, Look.dp(22), Look.dp(22));
-        out.setCompoundDrawables(null, drawn, null, null);
-        out.setCompoundDrawablePadding(Look.dp(7));
-        Look.pad(out, 8, 13, 8, 0);
-        Look.press(out, 16, action);
-        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, -1, 1);
-        if (to.getChildCount() > 0) at.leftMargin = Look.dp(10);
-        to.addView(out, at);
-        return out;
-    }
-
     private View tab(int which) {
         FrameLayout out = new FrameLayout(app);
         View lit = new View(app);
         lit.setBackground(Look.round(0xFF33373A, 11));
         out.addView(lit, new FrameLayout.LayoutParams(-1, -1));
         TextView words = Look.text(app, TABS[which], 14.5f, true, Look.QUIET);
+        // With large letters they'd no longer fit beside each other.
+        words.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.min(words.getTextSize(), Look.dp(16.5f)));
         words.setGravity(Gravity.CENTER);
         out.addView(words, new FrameLayout.LayoutParams(-1, -1));
         out.setContentDescription(TABS[which]);
@@ -234,8 +222,12 @@ final class LogosPage extends Page {
             section("Logos", logos);
             if (looked) section("Drawings", plain);
             if (lines.isEmpty()) lines.add("Nothing called that");
-        } else if (tab == 0) section(null, logos);
-        else if (tab == 1) {
+        } else if (tab == 0) {
+            Integer goes = form.goes();
+            logos.remove(goes);
+            if (goes != null || !form.name().isEmpty() || !form.named) logos.add(0, NAMED);
+            section(null, logos);
+        } else if (tab == 1) {
             lines.add(COLOURS);
             section(null, plain);
         } else if (own.isEmpty()) lines.add(NONE);
@@ -248,19 +240,15 @@ final class LogosPage extends Page {
         adapter.notifyDataSetChanged();
     }
 
-    /** What it looks like now, and where that came from. */
+    /** What it looks like now. */
     private void shown() {
-        form.show(big, 66, 28);
+        form.show(big, 70, 29);
         form.show(small, 24, 11);
         name.setText(form.name().isEmpty() ? "No name yet" : form.name());
-        boolean own = form.own();
-        how.setText(own ? "Your own picture" : form.named ? "Chosen from the name" : "Picked by you");
-        byName.setBackground(Look.round(form.named ? Look.BLUE : Look.CARD, 16));
-        mine.setBackground(Look.round(own ? Look.BLUE : Look.CARD, 16));
         int colour = form.tint() & 0xFFFFFF;
         GradientDrawable light = new GradientDrawable();
         light.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        light.setGradientRadius(Look.dp(116));
+        light.setGradientRadius(Look.dp(118));
         light.setColors(new int[] {0xB0000000 | colour, 0x48000000 | colour, colour});
         light.setDither(true);
         glow.setBackground(light);
@@ -336,8 +324,15 @@ final class LogosPage extends Page {
             tile.setOnLongClickListener(null);
             tile.setLongClickable(false);
             GradientDrawable back = Look.round(Look.CARD, 15);
-            if (!form.named && form.icon != null && form.icon == icon) back.setStroke(Look.dp(2), Look.BLUE);
+            if (icon == NAMED ? form.named : !form.named && form.icon != null && form.icon == icon) back.setStroke(Look.dp(2), Look.BLUE);
             tile.setBackground(back);
+            if (icon == NAMED) {
+                Integer goes = form.goes();
+                tile.setImageDrawable(goes == null && form.name().isEmpty() ? new Sign(Sign.PICTURE, 24, Look.QUIET) : Look.logo(goes, form.name(), 34));
+                tile.setContentDescription("The one for this name");
+                Look.press(tile, 15, () -> picked("", null));
+                continue;
+            }
             tile.setImageDrawable(Look.logo(icon, "", 34));
             tile.setContentDescription(Core.ask("label", "icon", icon));
             Look.press(tile, 15, () -> app.tried(() -> picked(Core.ask("kept", "icon", icon), null)));

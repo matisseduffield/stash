@@ -812,7 +812,7 @@ public class PretendPhone {
         photo("40 change with logo");
         press("Logo");
         photo("41 logos");
-        assertTrue(sees("discord") && sees("Drawings") && sees("Chosen from the name"));
+        assertTrue(sees("discord") && sees("Drawings") && !sees("From the name"));
         press("Drawings");
         press("Colour 3");
         photo("41 drawings");
@@ -825,7 +825,6 @@ public class PretendPhone {
         photo("42 logos searched");
         press("steam");
         back();
-        assertTrue(sees("Picked by you"));
         photo("42 logo picked");
         for (View view : all()) if (said(view).equals("discord")) assertEquals("its top is cut off", 0, view.getTop());
         for (View view : all()) if (view instanceof TextView text && text.getText().toString().equals("Logo")) assertEquals("the title isn't in the middle", app.pages.get(0).getWidth() / 2f, text.getLeft() + ((View) text.getParent()).getLeft() + text.getWidth() / 2f + text.getTranslationX(), 1);
@@ -836,16 +835,14 @@ public class PretendPhone {
         assertNotNull(icon("Corner Bakery"));
         press("Change");
         press("Logo");
-        assertTrue(sees("Picked by you"));
-        press("From the name");
-        assertTrue(sees("Chosen from the name"));
+        press("The one for this name");
         press("Done");
         press("Save");
         assertNull(icon("Corner Bakery"));
         // A picture of one's own, which also gets listed first. The made-up Android reads no pictures, so it goes in where that ends.
         press("Change");
         press("Logo");
-        press("Your own picture");
+        press("Use my own picture");
         assertEquals("image/*", shadowOf(app).getNextStartedActivityForResult().intent.getType());
         back();
         back();
