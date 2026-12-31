@@ -1,0 +1,8 @@
+{
+  "Name": "Stash",
+  "Identity": "TeloOne.Stash",
+  "Publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "Title": "Stash",
+  "Maker": "Telo One",
+  "Description": "A small popup for your passwords and two-factor codes"
+}

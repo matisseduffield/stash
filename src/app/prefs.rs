@@ -482,13 +482,13 @@ impl App {
 
     pub fn about(&mut self, ui: &mut egui::Ui) {
         self.section(ui, "About", |app, ui| {
-            let (spot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 146.0), Sense::hover());
+            let (spot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 128.0), Sense::hover());
             if let Some(picture) = app.own_picture(ui.ctx()) {
-                let icon = Rect::from_center_size(pos2(spot.center().x, spot.min.y + 38.0), Vec2::splat(72.0));
+                let icon = Rect::from_center_size(pos2(spot.center().x, spot.min.y + 32.0), Vec2::splat(72.0));
                 ui.painter().image(picture.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
-            ui.painter().text(pos2(spot.center().x, spot.min.y + 94.0), Align2::CENTER_CENTER, NAME, bold(20.0), look().text);
-            ui.painter().text(pos2(spot.center().x, spot.min.y + 118.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
+            ui.painter().text(pos2(spot.center().x, spot.min.y + 86.0), Align2::CENTER_CENTER, NAME, bold(20.0), look().text);
+            ui.painter().text(pos2(spot.center().x, spot.min.y + 109.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
 
             let counts = [
                 (Glyph::Key, app.contents.logins.max(app.logins().len()), "Passwords"),
@@ -505,11 +505,14 @@ impl App {
                 }
             }
             gap(ui);
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), notice::SWITCH), Sense::hover());
-            if notice::switch(ui, rect, &app.updates) {
-                sound::play(Sound::Switch);
+            // The Store brings new versions itself.
+            if !stash::store::from_store() {
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), notice::SWITCHES), Sense::hover());
+                if notice::switches(ui, rect, &app.updates, "While it’s locked") {
+                    sound::play(Sound::Switch);
+                }
+                gap(ui);
             }
-            gap(ui);
             card(ui, |ui| {
                 if setting(ui, Glyph::Keyboard, "Keys in the popup", End::Into("")).clicked {
                     app.go(Page::Keys);

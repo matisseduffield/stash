@@ -321,3 +321,19 @@ fn store_to_try() {
     s.app.save().unwrap();
     std::fs::copy(s.app.vault_path(), folder.join("vault.dat")).unwrap();
 }
+
+/// The card that asks about new versions: `STASH_PICTURES=<folder> cargo test only_the_question -- --ignored`
+#[test]
+#[ignore = "makes pictures to look at, where STASH_PICTURES says"]
+fn only_the_question() {
+    let folder = PathBuf::from(std::env::var_os("STASH_PICTURES").unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut s = made_up();
+    s.app.updates.pretend_new();
+    s.event(Event::Opened);
+    s.wait(3);
+    s.paper.draw(&s.ctx, s.app.size, 2.0, WALL).save(folder.join("asks.png")).unwrap();
+    s.app.updates.answer(renew::Answer::Itself);
+    s.settings(Section::About);
+    s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join("asks about.png")).unwrap();
+}

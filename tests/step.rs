@@ -411,8 +411,8 @@ fn a_picture_of_the_code_opens_nothing() {
     assert!(!Notebook::linked(&again.code(), "the PC's").unwrap().reads(&letter).unwrap());
     assert!(Notebook::linked(&pc.code(), "the PC's").unwrap().reads(&letter).unwrap());
     assert!(pc.takes("the PC's") && !pc.takes("newer"));
-    // Not even in the code itself.
-    assert!(!pc.code().contains("PC") && pc.code().len() < 60);
+    // Not even in the code itself. Two letters alone can be there by chance.
+    assert!(!pc.code().to_uppercase().contains("THEPC") && pc.code().len() < 60);
 }
 
 #[test]

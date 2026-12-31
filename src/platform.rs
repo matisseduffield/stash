@@ -177,6 +177,7 @@ mod windows {
     };
     use super::{Picture, Shortcut, data_folder};
     use crate::{
+        shade,
         boxes,
         fill::{Edges, Order, Seen, Why},
         taskbar::{self, Screen},
@@ -552,6 +553,10 @@ mod windows {
         }
     }
 
+    /// What Windows sends itself to draw the old title bar and frame. They have no names of their own.
+    const DRAW_CAPTION: u32 = 0xAE;
+    const DRAW_FRAME: u32 = 0xAF;
+
     /// Hears everything that's sent to the window before the app does.
     unsafe extern "system" fn before_the_app(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // A bar can close the settings while they're minimised. The app isn't drawn then, so it couldn't say that only its window goes,
@@ -559,7 +564,20 @@ mod windows {
         if message == WM_CLOSE {
             Window(hwnd as isize).unminimise();
         }
-        unsafe { DefSubclassProc(hwnd, message, w, l) }
+        // Without this, Windows 10 paints its old frame over the round window.
+        let l = match message {
+            // All of the window is the app's own, or a white line stays along the top.
+            WM_NCCALCSIZE if w != 0 && shade::cuts() => return 0,
+            WM_NCPAINT | DRAW_CAPTION | DRAW_FRAME if shade::cuts() => return 0,
+            // Minus one: take note, but draw nothing.
+            WM_NCACTIVATE if shade::cuts() => -1,
+            _ => l,
+        };
+        let answer = unsafe { DefSubclassProc(hwnd, message, w, l) };
+        if message == WM_WINDOWPOSCHANGED {
+            shade::follow(hwnd);
+        }
+        answer
     }
 
     impl Window {
@@ -570,8 +588,7 @@ mod windows {
                 _ => Self(crate::run::window()),
             };
             unsafe { SetWindowSubclass(window.hwnd(), Some(before_the_app), 1, 0) };
-            let round = DWMWCP_ROUND;
-            unsafe { DwmSetWindowAttribute(window.hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const round).cast(), 4) };
+            shade::round(window.hwnd(), true);
             window
         }
 
@@ -622,7 +639,9 @@ mod windows {
         pub fn hide_from_capture(self, on: bool) -> bool {
             // Before the Windows of 2020 it can only be made black there.
             let ways = if on { &[WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR][..] } else { &[WDA_NONE] };
-            ways.iter().any(|way| unsafe { SetWindowDisplayAffinity(self.hwnd(), *way) != 0 })
+            let done = ways.iter().any(|way| unsafe { SetWindowDisplayAffinity(self.hwnd(), *way) != 0 });
+            shade::follow(self.hwnd());
+            done
         }
 
         /// Puts a file window in front of this one, which waits for the answer.
@@ -658,6 +677,13 @@ mod windows {
         /// Ordinary windows are in the taskbar and Alt+Tab; tool windows, like the popup, stay out of both.
         fn ordinary(self, on: bool) {
             unsafe {
+                // Windows 10 would draw its old frame and close button over a window that's round by our own doing.
+                let now = GetWindowLongPtrW(self.hwnd(), GWL_STYLE);
+                let wanted = (now | WS_POPUP as isize) & !((WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX) as isize);
+                if shade::cuts() && wanted != now {
+                    SetWindowLongPtrW(self.hwnd(), GWL_STYLE, wanted);
+                    SetWindowPos(self.hwnd(), ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                }
                 let now = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
                 let (add, drop) = if on { (WS_EX_APPWINDOW, WS_EX_TOOLWINDOW) } else { (WS_EX_TOOLWINDOW, WS_EX_APPWINDOW) };
                 let wanted = (now | add as isize) & !(drop as isize);
@@ -1226,7 +1252,7 @@ mod windows {
         if !HAS_ICON.load(Relaxed) || QUIET.load(Relaxed) && check + 1 < CHECKS.len() {
             return;
         }
-        let Some((title, text)) = taskbar::tip(NAME, &data_folder()) else { return };
+        let Some((title, text)) = taskbar::tip(NAME, &data_folder(), hwnd) else { return };
         let mut entry: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         entry.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         entry.hWnd = hwnd;
@@ -1518,7 +1544,7 @@ mod windows {
 
     /// Opens a folder in File Explorer.
     pub fn show_folder(folder: &Path) {
-        let folder = wide(&folder.to_string_lossy());
+        let folder = wide(&stash::store::really(folder).to_string_lossy());
         unsafe { ShellExecuteW(ptr::null_mut(), wide("explore").as_ptr(), folder.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) };
     }
 
@@ -1695,6 +1721,9 @@ mod windows {
 
     /// True only if Windows really will start this copy of the program.
     pub fn starts_with_windows() -> bool {
+        if stash::store::from_store() {
+            return stash::store::starts_with_windows();
+        }
         run_entry(NAME).is_some_and(|entry| std::env::current_exe().is_ok_and(|exe| starts(&entry, &exe))) && !switched_off(NAME)
     }
 
@@ -1707,6 +1736,9 @@ mod windows {
     }
 
     pub fn set_starts_with_windows(on: bool) -> Result<(), String> {
+        if stash::store::from_store() {
+            return stash::store::set_starts_with_windows(on);
+        }
         if on {
             write_run_entry()?;
             remove_value(APPROVED, NAME);
@@ -1720,6 +1752,10 @@ mod windows {
 
     /// The program was moved: Windows is told where it is now, unless the entry is for another copy that's still there.
     pub fn follow_move() {
+        // One from the Store never moves, and what it reads there may be about the other copy.
+        if stash::store::from_store() {
+            return;
+        }
         let moved = run_entry(NAME).is_some_and(|entry| entry.trim_start_matches('"').split('"').next().is_some_and(|exe| !Path::new(exe).exists()));
         if moved {
             let _ = write_run_entry();

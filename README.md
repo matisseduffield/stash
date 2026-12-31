@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/banner.webp" alt="Stash: passwords and two-factor codes, one click away"></p>
 
 <p align="center"><a href="https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe"><img src="docs/download.webp" width="260" alt="Download for Windows"></a> <a href="android/README.md"><img src="docs/android.webp" width="260" alt="Get it for Android"></a><br>
-<sub>On Windows: one small program. No installer, no account. Online only to look for new versions, if you switch that on.</sub></p>
+<sub>On Windows: one small program. No installer, no account. Online only to look for new versions, if you say yes to that.</sub></p>
 
 - **Fast.** Press Ctrl+Alt+2 (Ctrl+Shift+Space where that key types @), type a few letters, press Enter: the password is copied. Enter again copies the code.
 - **Fills in logins in your browser, without an extension.** Press the same keys where you sign in, then Enter. Works with Chrome, Edge, Brave and Firefox.

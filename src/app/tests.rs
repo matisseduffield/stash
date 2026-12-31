@@ -2891,6 +2891,38 @@ fn later_leaves_it_on_the_about_page() {
     assert!(matches!(s.app.page, Page::Locked));
 }
 
+/// Every time it opens until there's an answer, and never after.
+#[test]
+fn it_asks_once_how_someone_wants_new_versions() {
+    const ASKS: &str = "Keep Stash up to date?";
+    for (answer, on, auto) in [("Automatically", true, true), ("Just tell me", true, false), ("No", false, false)] {
+        let mut s = Screen::with(github(), Vec::new(), Vec::new());
+        s.event(Event::Opened);
+        s.wait(3);
+        let small = tall(&s);
+        assert!(!s.sees(ASKS));
+        s.app.updates.pretend_new();
+        for _ in 0..2 {
+            s.app.leave();
+            s.event(Event::Opened);
+            s.wait(3);
+            assert_eq!(tall(&s) - small, notice::ASK);
+            assert!(s.sees(ASKS) && matches!(s.app.page, Page::List));
+            assert!(!s.app.updates.on() && !s.app.folder.join("updates.json").exists(), "nothing goes online before that");
+        }
+        s.click(answer);
+        s.wait(3);
+        assert_eq!((s.app.updates.on(), s.app.updates.auto(), tall(&s)), (on, auto, small));
+        assert!(!s.sees(ASKS) && matches!(s.app.page, Page::List));
+        s.app.leave();
+        s.event(Event::Opened);
+        assert!(!s.sees(ASKS));
+        s.settings(Section::About);
+        s.click("Update automatically");
+        assert_eq!((s.app.updates.on(), s.app.updates.auto()), (on, !auto));
+    }
+}
+
 #[test]
 fn looking_for_versions_is_off_until_its_switched_on() {
     let mut s = Screen::with(github(), Vec::new(), Vec::new());
