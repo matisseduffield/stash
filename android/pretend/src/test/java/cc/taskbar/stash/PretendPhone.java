@@ -122,6 +122,8 @@ public class PretendPhone {
         throw new NoSuchFieldException(name);
     }
 
+    private View one(String said) { return all().stream().filter(view -> said(view).startsWith(said)).findFirst().orElseThrow(() -> new AssertionError("no " + said)); }
+
     private boolean sees(String what) { return all().stream().anyMatch(view -> said(view).contains(what) || view instanceof TextView text && text.getText().toString().contains(what)); }
 
     private void press(String what) throws Exception {
@@ -3084,8 +3086,6 @@ public class PretendPhone {
     private void animations(float scale) throws Exception { android.animation.ValueAnimator.class.getMethod("setDurationScale", float.class).invoke(null, scale); }
 
     private String message() throws Exception { return ((TextView) of(app, "note")).getText().toString(); }
-
-    private View one(String said) { return all().stream().filter(view -> said(view).startsWith(said)).findFirst().orElseThrow(() -> new AssertionError("no " + said)); }
 
     /** Made-up logins that don't need looking at, for a long list. */
     private void many(int many) throws Exception {
