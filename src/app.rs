@@ -517,7 +517,19 @@ impl App {
         if !cfg!(test) {
             app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat", phone::BOOK]);
         }
+        if !quietly {
+            app.asks_again();
+        }
         app
+    }
+
+    /// Whether the card that asks about new versions is there this time. The list has that much less room then.
+    fn asks_again(&mut self) {
+        notice::opened(&self.ctx, &self.updates);
+        if notice::asks(&self.ctx) {
+            let high = (notice::ASK * self.ctx.pixels_per_point()).ceil() as i32;
+            self.free = self.free.map(|free| free - high);
+        }
     }
 
     /// Whether a new version can take over: not while something's typed, chosen or on its way that would be lost, nor while a password
@@ -1462,6 +1474,7 @@ impl App {
                     }
                     (self.opened, self.had_focus) = (Instant::now(), false);
                     self.free = platform::free();
+                    self.asks_again();
                     self.settle();
                     self.tab = self.settings.opens_on;
                     self.last_touch = self.idle_check();
@@ -1669,7 +1682,8 @@ impl eframe::App for App {
             return;
         }
         self.take_events();
-        notice::tend(&self.updates, NAME, self.is_free());
+        let unnoticed = self.passwords.is_none() && !self.window.visible() && self.is_free();
+        notice::tend(&self.updates, NAME, self.is_free(), unnoticed);
         self.lend();
         self.tell_free(self.window.visible());
     }
@@ -1733,6 +1747,19 @@ impl App {
         }
         let mut height = 0.0;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(MARGIN)).show(ui, |ui| {
+            let mut above = 0.0;
+            if !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::asks(&ctx) {
+                above = notice::ASK;
+                let picture = self.own_picture(&ctx);
+                let logo = |painter: &egui::Painter, middle: egui::Pos2, size: f32| {
+                    if let Some(picture) = &picture {
+                        painter.image(picture.id(), Rect::from_center_size(middle, Vec2::splat(size)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                };
+                if let Some(answer) = notice::ask(ui, NAME, logo) {
+                    self.updates.answer(answer);
+                }
+            }
             let body = ui.scope(|ui| {
                 ui.set_width(WIDTH - 2.0 * MARGIN);
                 self.noted = false;
@@ -1747,7 +1774,7 @@ impl App {
                     self.draw_note(ui);
                 }
             });
-            height = body.response.rect.height() + 2.0 * MARGIN;
+            height = above + body.response.rect.height() + 2.0 * MARGIN;
             if let Some(group) = self.group.and_then(|at| self.contents.groups.get(at)) {
                 // A thin edge in the group's colour, so it's plain that not everything is here.
                 let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height));

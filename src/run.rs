@@ -323,7 +323,10 @@ impl App {
         self.ready()?;
         let Some(drawer) = &mut self.drawer else { return Ok(false) };
         let page = self.app.clear_color(&self.ctx.global_style().visuals);
-        let drawn = drawer.draw(self.window.inner_size().into(), scale, page, shapes, &mut self.album, &mut self.delta);
+        let mut drawn = drawer.draw(self.window.inner_size().into(), scale, page, shapes, &mut self.album, &mut self.delta);
+        if crate::shade::cuts() {
+            drawn = drawn.and_then(|()| drawer.round(crate::shade::ROUND, scale));
+        }
         drawn.and_then(|()| drawer.present()).map_err(|e| e.to_string())
     }
 
