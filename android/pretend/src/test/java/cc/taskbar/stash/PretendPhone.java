@@ -54,7 +54,7 @@ public class PretendPhone {
         if (files != null) for (File file : files) file.delete();
         Look.settings(RuntimeEnvironment.getApplication()).edit().clear().putBoolean("renew", false).commit();
         // Android gives these to every app that asks, as it's put on.
-        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS, android.Manifest.permission.USE_BIOMETRIC, android.Manifest.permission.FOREGROUND_SERVICE);
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS, android.Manifest.permission.USE_BIOMETRIC, android.Manifest.permission.FOREGROUND_SERVICE, android.Manifest.permission.RECEIVE_BOOT_COMPLETED);
     }
 
     @After public void away() {
@@ -82,6 +82,7 @@ public class PretendPhone {
     private void rest() throws Exception {
         for (int i = 0; i < 12; i++) {
             InStep.work.submit(() -> {}).get();
+            Daily.work.submit(() -> {}).get();
             Core.aside.submit(() -> {}).get();
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
         }
@@ -1602,6 +1603,352 @@ public class PretendPhone {
     }
 
     /** What Android is asked for. The one for the Play Store can't go online, and says nothing of GitHub. */
+    // ------------------------------------------------------------ a copy every day
+
+    private void login(String title, String user, String password, String url, String notes) throws Exception {
+        Core.ask("save", "logo", null, "from", null, "key", "", "title", title, "username", user, "password", password, "url", url, "notes", notes, "code", "");
+        app.changed();
+        rest();
+    }
+
+    /** Once it was scrolled to, all of it is on the screen. */
+    private void whole(String words) {
+        View one = all().stream().filter(view -> said(view).equals(words)).findFirst().get();
+        one.requestRectangleOnScreen(new Rect(0, 0, one.getWidth(), one.getHeight()), true);
+        Rect seen = new Rect();
+        assertTrue(words + " isn't on the screen", one.getGlobalVisibleRect(seen));
+        assertEquals(words + " is cut off", one.getHeight(), seen.height());
+        assertTrue(one.getHeight() >= ((TextView) one).getLayout().getHeight());
+    }
+
+    /** Another app with files, which answers what Android asks one: a folder on this PC. */
+    public static final class Shelf extends android.content.ContentProvider {
+        static File at;
+        /** It answers nothing, or it says that it kept something and didn't. */
+        static boolean away, half;
+        static final List<String> wrote = new ArrayList<>();
+
+        private static File of(Uri file) {
+            String id = android.provider.DocumentsContract.getDocumentId(file);
+            return id.equals("root") ? at : new File(at, id.substring(5));
+        }
+        @Override public boolean onCreate() { return true; }
+        @Override public android.database.Cursor query(Uri file, String[] what, String a, String[] b, String c) {
+            if (away) throw new IllegalStateException("made up: gone");
+            var out = new android.database.MatrixCursor(what);
+            for (File one : file.getLastPathSegment().equals("children") ? at.listFiles() : new File[] {of(file)}) out.addRow(java.util.Arrays.stream(what).map(name -> switch (name) {
+                case "document_id" -> "root/" + one.getName();
+                case "_display_name" -> one.getName();
+                case "_size" -> one.length();
+                default -> throw new AssertionError(name);
+            }).toArray());
+            return out;
+        }
+        @Override public android.os.Bundle call(String what, String arg, android.os.Bundle with) {
+            if (away) throw new IllegalStateException("made up: gone");
+            Uri file = with.getParcelable("uri", Uri.class);
+            android.os.Bundle out = new android.os.Bundle();
+            if (what.equals("android:deleteDocument")) assertTrue(of(file).delete());
+            else if (what.equals("android:createDocument")) {
+                String name = with.getString("_display_name");
+                try {
+                    assertTrue(name + " is there already", new File(at, name).createNewFile());
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException(e);
+                }
+                out.putParcelable("uri", android.provider.DocumentsContract.buildDocumentUriUsingTree(file, "root/" + name));
+            } else throw new AssertionError(what);
+            return out;
+        }
+        @Override public android.os.ParcelFileDescriptor openFile(Uri uri, String mode) throws java.io.FileNotFoundException {
+            if (away) throw new java.io.FileNotFoundException();
+            File file = of(uri);
+            if (mode.startsWith("w")) {
+                wrote.add(file.getName());
+                if (half) file = new File(at.getParentFile(), "lost");
+            }
+            return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.parseMode(mode));
+        }
+        @Override public String getType(Uri file) { return null; }
+        @Override public Uri insert(Uri file, android.content.ContentValues what) { return null; }
+        @Override public int delete(Uri file, String a, String[] b) { return 0; }
+        @Override public int update(Uri file, android.content.ContentValues what, String a, String[] b) { return 0; }
+
+        static Uri begin(String authority) throws Exception {
+            at = Files.createTempDirectory("shelf").resolve("Backups").toFile();
+            assertTrue(at.mkdir());
+            away = half = false;
+            wrote.clear();
+            Daily.moment = 1;
+            Robolectric.setupContentProvider(Shelf.class, authority);
+            return android.provider.DocumentsContract.buildTreeDocumentUri(authority, "root");
+        }
+
+        static List<String> names() { return java.util.Arrays.stream(at.listFiles()).map(File::getName).sorted().toList(); }
+        static byte[] read(String name) throws Exception { return Files.readAllBytes(new File(at, name).toPath()); }
+    }
+
+    private static final String DRIVE = "com.google.android.apps.docs.storage", PHONE = "com.android.externalstorage.documents";
+    private static final long DAY = 86_400_000L;
+
+    /** The copy of the last save, as every real phone has one beside the store. */
+    private void saved() throws Exception {
+        Core.ask("save", "logo", null, "from", null, "key", "", "title", "Corner Library", "username", "", "password", "made up", "url", "", "notes", "", "code", "");
+        app.changed();
+        rest();
+    }
+
+    private static List<android.app.job.JobInfo> jobs() { return RuntimeEnvironment.getApplication().getSystemService(android.app.job.JobScheduler.class).getAllPendingJobs(); }
+
+    /** Android looks in, with Stash closed. Says whether it had to do something. */
+    private boolean looksIn() throws Exception {
+        var service = Robolectric.buildService(Daily.class).create();
+        boolean busy = service.get().onStartJob(org.robolectric.shadow.api.Shadow.newInstanceOf(android.app.job.JobParameters.class));
+        rest();
+        return busy;
+    }
+
+    private void leaveIt() throws Exception {
+        phone.pause().stop();
+        rest();
+        assertFalse(Core.open());
+    }
+
+    private Intent asks() { return shadowOf(app).getNextStartedActivityForResult().intent; }
+
+    @Test public void a_copy_every_day_in_a_folder() throws Exception {
+        Uri tree = Shelf.begin(PHONE);
+        unlock();
+        saved();
+        press("Settings");
+        press("Backup");
+        photo("29 backup, by hand");
+        assertTrue(sees("Every day, off"));
+        press("Every day");
+        photo("29 backup, where to");
+        assertTrue(sees("Where should it go?"));
+        press("A folder");
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, chosen(tree).getAction());
+        rest();
+        String first = "Stash copy " + Daily.day(Core.now()) + ".vault";
+        assertEquals(List.of(first), Shelf.names());
+        assertArrayEquals("not as it lies there", Files.readAllBytes(new File(app.getNoBackupFilesDir(), "stash/vault.dat").toPath()), Shelf.read(first));
+        assertTrue(sees("Saved today") && sees("in Backups") && sees("Every day, on"));
+        photo("29 backup, in a folder");
+        assertEquals(1, jobs().size());
+        assertTrue(jobs().get(0).isPersisted() && jobs().get(0).isPeriodic());
+        // It opens with the master password and with nothing else.
+        assertTrue(Core.read("copy.vault", Shelf.read(first), null).optBoolean("locked"));
+        assertEquals(0, Core.read("copy.vault", Shelf.read(first), MASTER.getBytes(StandardCharsets.UTF_8)).optInt("new"));
+        app.onBackPressed();
+        rest();
+        assertTrue(sees("Backup") && sees("Every day"));
+
+        // Locked, and Android looks in: nothing more today, and one a day after that. Fourteen stay, and someone's own files too.
+        leaveIt();
+        Files.write(new File(Shelf.at, "Holiday.jpg").toPath(), new byte[] {1, 2, 3});
+        Files.write(new File(Shelf.at, "Stash copy 2020-01-01.vault").toPath(), "not one of ours, just called that".getBytes());
+        assertFalse(looksIn());
+        for (int i = 0; i < 20; i++) {
+            Core.pretend += DAY;
+            assertTrue(looksIn());
+            assertFalse(looksIn());
+            assertFalse("it opened something", Core.open());
+        }
+        assertEquals(16, Shelf.names().size());
+        assertTrue(Shelf.names().containsAll(List.of("Holiday.jpg", "Stash copy 2020-01-01.vault", "Stash copy " + Daily.day(Core.now()) + ".vault")));
+        assertFalse(Shelf.names().contains(first));
+    }
+
+    @Test public void a_copy_every_day_in_google_drive() throws Exception {
+        Shelf.begin(DRIVE);
+        unlock();
+        saved();
+        press("Settings");
+        press("Backup");
+        press("Every day");
+        press("Google Drive");
+        photo("29 backup, the way to Drive");
+        assertTrue(sees("then Save"));
+        press("Choose the place");
+        assertTrue(new File(Shelf.at, Daily.FILE).createNewFile());
+        Uri file = android.provider.DocumentsContract.buildDocumentUri(DRIVE, "root/" + Daily.FILE);
+        assertEquals(Daily.FILE, chosen(file).getStringExtra(Intent.EXTRA_TITLE));
+        rest();
+        photo("29 backup, in Drive");
+        assertTrue(sees("Saved today") && sees("in Google Drive"));
+        byte[] first = Shelf.read(Daily.FILE);
+        // The same again isn't written again. After a change it is, over the same file.
+        Shelf.wrote.clear();
+        press("Save one now");
+        assertEquals(List.of(), Shelf.wrote);
+        login("Another", "alex", "made up too", "", "");
+        press("Save one now");
+        assertEquals(List.of(Daily.FILE), Shelf.names());
+        assertFalse(java.util.Arrays.equals(first, Shelf.read(Daily.FILE)));
+
+        // A new master password: the copy opens with that one right away.
+        press("Every day");
+        assertFalse(Daily.on(app));
+        assertEquals(0, jobs().size());
+        assertEquals(List.of(), app.getContentResolver().getPersistedUriPermissions());
+        assertEquals("turning it off took the copy away", List.of(Daily.FILE), Shelf.names());
+    }
+
+    @Test public void a_new_master_password_goes_into_the_copy_at_once() throws Exception {
+        Uri tree = Shelf.begin(PHONE);
+        unlock();
+        saved();
+        daily(tree, true);
+        press("Settings");
+        press("Security");
+        press("Master password");
+        type("The one now", MASTER, false);
+        type("New one", "made up again", false);
+        type("Once more", "made up again", false);
+        press("Change it");
+        assertEquals("one a day", 1, Shelf.names().size());
+        byte[] copy = Shelf.read(Shelf.names().get(0));
+        assertTrue(Core.read("copy.vault", copy, "made up again".getBytes(StandardCharsets.UTF_8)).optInt("same") > 0);
+        assertTrue(Core.read("copy.vault", copy, MASTER.getBytes(StandardCharsets.UTF_8)).optBoolean("locked"));
+    }
+
+    private void daily(Uri place, boolean folder) throws Exception {
+        String[] why = {"never answered"};
+        Daily.choose(app, place, folder, said -> why[0] = said);
+        rest();
+        assertNull(why[0]);
+    }
+
+    @Test public void a_place_that_is_gone_says_so_after_a_day() throws Exception {
+        Uri tree = Shelf.begin(PHONE);
+        unlock();
+        saved();
+        daily(tree, true);
+        leaveIt();
+        Shelf.away = true;
+        Core.pretend += DAY;
+        assertTrue(looksIn());
+        // One day is nothing yet.
+        assertTrue(Daily.well(app));
+        Core.pretend += 2 * DAY;
+        looksIn();
+        assertFalse(Daily.well(app));
+        phone.restart().start().resume();
+        type("Master password", MASTER, true);
+        assertTrue(note(), note().startsWith("No backup since "));
+        press("Settings");
+        assertTrue(sees("Not saved"));
+        press("Backup");
+        photo("29 backup, not saved");
+        assertTrue(sees("Not saved since") && sees("The folder can't be reached"));
+        press("Try again");
+        assertEquals("The folder can't be reached.", note());
+        Shelf.away = false;
+        press("Try again");
+        assertTrue(sees("Saved today"));
+        // Android took it back: it has to be chosen again.
+        Shelf.away = true;
+        app.getContentResolver().releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        Core.pretend += 3 * DAY;
+        press("Save one now");
+        assertTrue(sees("The folder was moved or removed"));
+        press("Choose again");
+        assertTrue(sees("Where should it go?"));
+        app.onBackPressed();
+        rest();
+        assertFalse(sees("Where should it go?"));
+    }
+
+    @Test public void a_damaged_store_never_takes_a_copys_place() throws Exception {
+        Shelf.begin(DRIVE);
+        unlock();
+        saved();
+        assertTrue(new File(Shelf.at, Daily.FILE).createNewFile());
+        daily(android.provider.DocumentsContract.buildDocumentUri(DRIVE, "root/" + Daily.FILE), false);
+        byte[] good = Shelf.read(Daily.FILE);
+        leaveIt();
+        Path store = new File(app.getNoBackupFilesDir(), "stash/vault.dat").toPath();
+        byte[] bad = Files.readAllBytes(store);
+        bad[bad.length / 2] ^= 1;
+        Files.write(store, bad);
+        Core.pretend += DAY;
+        Shelf.wrote.clear();
+        looksIn();
+        assertEquals(List.of(), Shelf.wrote);
+        assertArrayEquals(good, Shelf.read(Daily.FILE));
+        assertTrue("it says so though it didn't", Daily.title(app).startsWith("Saved yesterday"));
+    }
+
+    @Test public void half_a_copy_is_no_copy() throws Exception {
+        Uri tree = Shelf.begin(PHONE);
+        unlock();
+        saved();
+        daily(tree, true);
+        List<String> before = Shelf.names();
+        Shelf.half = true;
+        Core.pretend += DAY;
+        String[] why = {null};
+        Daily.now(app, said -> why[0] = said);
+        rest();
+        assertEquals("The folder can't be reached", why[0]);
+        // What was half made is gone, and the one from before is still there.
+        assertEquals(before, Shelf.names());
+    }
+
+    @Test public void nothing_of_anyone_elses_is_written_over() throws Exception {
+        Shelf.begin(DRIVE);
+        unlock();
+        saved();
+        Uri file = android.provider.DocumentsContract.buildDocumentUri(DRIVE, "root/" + Daily.FILE);
+        byte[] list = "a shopping list, and nothing of Stash's".getBytes();
+        Files.write(new File(Shelf.at, Daily.FILE).toPath(), list);
+        String[] why = {null};
+        Daily.choose(app, file, false, said -> why[0] = said);
+        rest();
+        assertEquals("Something else is in that file", why[0]);
+        assertFalse(Daily.on(app));
+        assertEquals(List.of(), app.getContentResolver().getPersistedUriPermissions());
+        assertArrayEquals(list, Shelf.read(Daily.FILE));
+    }
+
+    @Test public void choosing_nothing_leaves_it_off() throws Exception {
+        Shelf.begin(PHONE);
+        unlock();
+        press("Settings");
+        press("Backup");
+        press("Every day");
+        press("A folder");
+        shadowOf(app).receiveResult(asks(), android.app.Activity.RESULT_CANCELED, null);
+        rest();
+        app.onBackPressed();
+        rest();
+        assertTrue(sees("Every day, off") && sees("Save a backup"));
+        assertFalse(Daily.on(app));
+    }
+
+    @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi", fontScale = 2) public void a_copy_every_day_on_a_small_phone() throws Exception {
+        Uri tree = Shelf.begin(PHONE);
+        unlock();
+        saved();
+        press("Settings");
+        press("Backup");
+        press("Every day");
+        photo("29 backup, where to, small");
+        whole("Where should it go?");
+        press("Google Drive");
+        photo("29 backup, the way, small");
+        whole("Choose the place");
+        app.onBackPressed();
+        rest();
+        press("A folder");
+        chosen(tree);
+        rest();
+        photo("29 backup, in a folder, small");
+        whole("Saved today");
+        whole("Save one now");
+    }
+
     @Test public void the_one_for_the_store_stays_offline() throws Exception {
         List<String> asks = List.of(RuntimeEnvironment.getApplication().getPackageManager().getPackageInfo("cc.taskbar.stash", android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions);
         assertEquals(Renew.HERE, asks.contains("android.permission.INTERNET"));
@@ -2746,12 +3093,6 @@ public class PretendPhone {
         rest();
     }
 
-    private void login(String title, String user, String password, String url, String notes) throws Exception {
-        Core.ask("save", "logo", null, "from", null, "key", "", "title", title, "username", user, "password", password, "url", url, "notes", notes, "code", "");
-        app.changed();
-        rest();
-    }
-
     @Test public void the_tick_is_there_with_animations_off() throws Exception {
         unlock();
         animations(0);
@@ -2955,7 +3296,7 @@ public class PretendPhone {
         press("Passwords tab");
         ViewGroup line = (ViewGroup) ((ViewGroup) of(app.pages.get(0), "list")).getChildAt(0);
         assertEquals("beside each other", two ? 2 : 3, line.getChildCount());
-        List<java.util.function.Supplier<Page>> pages = List.of(() -> new SettingsPage(app), () -> new SettingsPage.SecurityPage(app), () -> new SettingsPage.BackupPage(app), () -> new SettingsPage.AboutPage(app), () -> new SettingsPage.MasterPage(app),
+        List<java.util.function.Supplier<Page>> pages = List.of(() -> new SettingsPage(app), () -> new SettingsPage.SecurityPage(app), () -> new BackupPage(app), () -> new SettingsPage.AboutPage(app), () -> new SettingsPage.MasterPage(app),
             () -> new SettingsPage.FillPage(app, app.getSystemService(android.view.autofill.AutofillManager.class)), () -> new CheckPage(app), () -> new MakerPage(app), () -> new EarlierPage(app, key), () -> new EntryPage(app, key), () -> new SettingsPage.BinPage(app));
         Core.ask("remove", "key", Core.rows("GitHub", "passwords").optJSONObject(0).optString("key"));
         app.changed();
@@ -3639,16 +3980,6 @@ public class PretendPhone {
         press("Start fresh");
         assertTrue(box("Once more").isShown());
         photo("02 choosing, small and largest letters");
-    }
-
-    /** Once it was scrolled to, all of it is on the screen. */
-    private void whole(String words) {
-        View one = all().stream().filter(view -> said(view).equals(words)).findFirst().get();
-        one.requestRectangleOnScreen(new Rect(0, 0, one.getWidth(), one.getHeight()), true);
-        Rect seen = new Rect();
-        assertTrue(words + " isn't on the screen", one.getGlobalVisibleRect(seen));
-        assertEquals(words + " is cut off", one.getHeight(), seen.height());
-        assertTrue(one.getHeight() >= ((TextView) one).getLayout().getHeight());
     }
 
     @Test @Config(sdk = 36, qualifiers = "w320dp-h568dp-night-320dpi") public void a_new_small_phone() throws Exception {

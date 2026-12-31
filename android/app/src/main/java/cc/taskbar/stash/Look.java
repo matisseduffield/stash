@@ -599,6 +599,8 @@ final class Look {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path lid = new Path(), box = new Path();
         float open, light;
+        /** The colour of its lock, if it's not to go by how far it's open. */
+        int lock;
 
         Chest(Context context) {
             super(context);
@@ -629,7 +631,7 @@ final class Look {
             canvas.rotate(-7 * light * open, 11, 29);
             canvas.drawPath(lid, paint);
             canvas.restore();
-            paint.setColor(mix(0xFFFFC24B, GREEN, light > 0 && open < .95f ? 0 : Math.min(1, open)));
+            paint.setColor(lock != 0 ? lock : mix(0xFFFFC24B, GREEN, light > 0 && open < .95f ? 0 : Math.min(1, open)));
             canvas.drawRoundRect(28.2f, 26, 35.8f, 40, 3.8f, 3.8f, paint);
         }
     }

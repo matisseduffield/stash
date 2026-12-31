@@ -78,6 +78,7 @@ class Way extends View {
     void screen(Canvas canvas, int which, float wide) {
         letters.setTextAlign(Paint.Align.LEFT);
         switch (which) {
+            case -1 -> {}
             case 0 -> {
                 paint.setColor(Look.BLUE);
                 canvas.drawCircle(18, 20, 12, paint);
@@ -126,6 +127,24 @@ class Way extends View {
         }
     }
 
+    /** The way to a place for a new file in Google Drive. */
+    static final class Save extends Way {
+        Save(Context context) {
+            super(context, new String[] {"Three lines", "Drive", "My Drive", "Save"}, "Press the three lines at the top left, then Drive, then My Drive, then Save.");
+        }
+
+        @Override void screen(Canvas canvas, int which, float wide) {
+            super.screen(canvas, which == 3 ? -1 : which, wide);
+            if (which != 3) return;
+            folder(canvas, 16.5f, 20);
+            write(canvas, "My Drive", 28, 20, 11, wide - 36);
+            for (int i = 0; i < 3; i++) line(canvas, 48 + i * 20, wide, i);
+            here(canvas, 126, wide, 13);
+            letters.setTextAlign(Paint.Align.CENTER);
+            write(canvas, "Save", wide / 2, 126, 11, wide - 22);
+        }
+    }
+
     /** The one to press. */
     void here(Canvas canvas, float y, float wide, float half) {
         paint.setColor(Look.BLUE);
@@ -144,7 +163,7 @@ class Way extends View {
         canvas.drawRoundRect(x, y - 3, x + length, y + 3, 3, 3, paint);
     }
 
-    private void folder(Canvas canvas, float x, float y) {
+    void folder(Canvas canvas, float x, float y) {
         paint.setColor(0xFFFFFFFF);
         canvas.drawRoundRect(x - 6, y - 4.8f, x, y + 2, 1.6f, 1.6f, paint);
         canvas.drawRoundRect(x - 6, y - 3, x + 6, y + 4.8f, 1.6f, 1.6f, paint);

@@ -11,12 +11,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** The settings: a short list, where everything has a page of its own, the same ones as on the PC. */
@@ -51,7 +47,7 @@ final class SettingsPage extends Page {
         option(second, Sign.GROUPS, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
         LinearLayout security = option(second, Sign.LOCK, "Security", null, go(), () -> app.go(new SecurityPage(app)));
         if (CheckPage.known() != null) wrong(security); else CheckPage.look(this, () -> wrong(security));
-        option(second, Sign.DOWN, "Backup", null, go(), () -> app.go(new BackupPage(app)));
+        option(second, Sign.DOWN, "Backup", !Daily.on(app) ? null : Daily.well(app) ? "Every day" : "Not saved", go(), () -> app.go(new BackupPage(app)));
 
         option(card(in), Sign.INFO, "About", Renew.found(app) != null ? "New version" : version(app), go(), () -> app.go(new AboutPage(app)));
     }
@@ -136,84 +132,6 @@ final class SettingsPage extends Page {
                 soon(this::again);
             });
             if (more) option(third, Sign.FINGER, "Move the lock", Spot.own(app) ? "Moved" : null, go(), () -> app.go(new MovePage(app)));
-        }
-    }
-
-    /** What comes in, what's put away and what was removed. */
-    static final class BackupPage extends Page {
-        BackupPage(MainActivity app) {
-            super(app);
-            again();
-        }
-
-        @Override void again() {
-            removeAllViews();
-            LinearLayout all = whole();
-            head(all, "Backup");
-            LinearLayout in = scroll(all);
-            FrameLayout top = new FrameLayout(app);
-            top.setBackground(Look.shine(0xFF7B5A24, 0xFF25231F, 200, .48f, 24));
-            top.setClipToOutline(true);
-            // Someone's own logos, each once.
-            List<JSONObject> own = new ArrayList<>();
-            Set<Integer> seen = new HashSet<>();
-            JSONArray rows = Core.rows("", "");
-            for (int i = 0; i < rows.length() && own.size() < 5; i++) if (!rows.optJSONObject(i).isNull("icon") && seen.add(rows.optJSONObject(i).optInt("icon"))) own.add(rows.optJSONObject(i));
-            into = new Drawn.Into(app, own);
-            top.addView(into, new FrameLayout.LayoutParams(-1, -1));
-            FrameLayout.LayoutParams foot = Look.at(-1, Math.max(52, Look.sp(16) / Look.density * 2.2f), Gravity.BOTTOM);
-            Look.margins(foot, 16, 0, 16, 16);
-            top.addView(Look.button(app, "Save a backup", true, this::save), foot);
-            Look.margins(Look.add(in, top, -1, 340), 0, 0, 0, 12);
-
-            LinearLayout bring = card(in);
-            Look.pad(bring, 18, 18, 18, 18);
-            Look.add(bring, Look.whole(Look.text(app, "Bring passwords in", 16, true, Look.TEXT), 2), 0, 0);
-            LinearLayout from = Look.row(app);
-            float room = Look.across(app) - 28 - 36, box = Math.min(50, (room - 5 * 8) / 6);
-            List<JSONObject> others = Drawn.named("bitwarden", "1password", "googlechrome", "brave", "keepassxc", "protonpass");
-            for (int i = 0; i < others.size(); i++) {
-                if (i > 0) from.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
-                Look.add(from, Look.logo(app, others.get(i), box * .6f, box, box * .3f, 0xFF2D3134), box, box);
-            }
-            Look.margins(Look.add(bring, from, -1, 0), 0, 16, 0, 0);
-            bring.setContentDescription("Bring passwords in");
-            Look.press(bring, 16, () -> app.go(new BringPage(app)));
-
-            JSONArray bin = Core.ask("bin");
-            List<JSONObject> gone = new ArrayList<>();
-            for (int i = 0; i < Math.min(3, bin.length()); i++) gone.add(bin.optJSONObject(i));
-            LinearLayout right = Look.row(app);
-            right.setClipChildren(false);
-            if (!gone.isEmpty()) {
-                Look.margins(Look.add(right, Look.stack(app, gone, 3, 20, 34, 17, 9, 0xFF121415, Look.CARD), 0, 0), 0, 0, 14, 0);
-                right.addView(go());
-            }
-            LinearLayout removed = option(card(in), Sign.BIN, "Recently removed", gone.isEmpty() ? "None" : null, gone.isEmpty() ? null : right, gone.isEmpty() ? null : () -> app.go(new BinPage(app)));
-            removed.setContentDescription("Recently removed, " + (gone.isEmpty() ? "none" : "" + bin.length()));
-        }
-
-        private Drawn.Into into;
-
-        /** A copy of the sealed file, wherever the phone can put one. It opens with the master password it has now. */
-        private void save() {
-            app.newFile("Stash backup " + java.time.LocalDate.now() + ".vault", to -> InStep.work.execute(() -> {
-                String said;
-                try {
-                    // Made before the file is touched, and read back after.
-                    byte[] sealed = Core.backup();
-                    InStep.write(app.getContentResolver(), to, sealed, 0);
-                    boolean kept = Arrays.equals(sealed, InStep.read(app.getContentResolver(), to));
-                    if (kept) app.main.post(() -> { if (into != null && into.isAttachedToWindow()) into.shut(); });
-                    said = kept ? "Saved. It opens with your master password." : "It wasn't kept there as it should be. Try another place.";
-                } catch (java.io.IOException e) {
-                    said = "It couldn't be saved there.";
-                } catch (IllegalStateException e) {
-                    said = e.getMessage();
-                }
-                String what = said;
-                app.main.post(() -> app.say(what));
-            }));
         }
     }
 
@@ -378,6 +296,8 @@ final class SettingsPage extends Page {
                     boolean finger = Finger.on(app);
                     Finger.typed(app);
                     Finger.off(app);
+                    // A copy from before still opens with the old one, so there's one with the new one right away.
+                    if (Daily.on(app)) Daily.now(app, problem -> app.daily());
                     now(() -> {
                         for (EditText one : new EditText[] {old, first, second}) one.getText().clear();
                         app.close(this);

@@ -15,9 +15,9 @@ import java.util.zip.*;
  * so it has no part that goes online. The key is then the one the store knows us by, not the one phones look at.
  */
 public class Build {
-    static final String VERSION = "0.3.0";
+    static final String VERSION = "0.4.0";
     /** Odd ones are the app from GitHub. The store's has the even one after it, so that it goes over the same version from GitHub. */
-    static final int CODE = 21;
+    static final int CODE = 23;
     static int code = CODE;
     static final boolean WINDOWS = File.separatorChar == '\\';
     static Path here = Path.of("").toAbsolutePath(), made = here.resolve("made");
