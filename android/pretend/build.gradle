@@ -30,6 +30,8 @@ if (project.hasProperty('store')) {
 }
 test {
     maxHeapSize = '3g'
+    // For files that another app hands over.
+    jvmArgs '--add-opens=java.base/java.io=ALL-UNNAMED'
     outputs.upToDateWhen { false }
     systemProperty 'trial', file('../trial').path
     systemProperty 'photos', project.hasProperty('photos') ? file(project.photos).path : ''

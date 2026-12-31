@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
         });
         step();
         Renew.look(this);
+        Daily.look(this);
         // Once the page itself is there.
         main.postDelayed(() -> ask(false), 350);
     }
@@ -207,6 +208,9 @@ public class MainActivity extends Activity {
         JSONArray names = all[0];
         if (names.length() > 0) say((names.length() == 1 ? names.optString(0) + " was" : names.length() + " passwords were") + " changed on your PC too. The other one is under Earlier passwords.");
     }
+
+    /** The daily copy was saved, or couldn't be. */
+    void daily() { if (Core.open()) for (Page page : new ArrayList<>(pages)) if (page instanceof BackupPage one) one.daily(); else if (page instanceof SettingsPage) page.again(); }
 
     /** Something was changed here. */
     void changed() {
@@ -444,6 +448,9 @@ public class MainActivity extends Activity {
     void chooseFile(Consumer<Uri> then) { choose(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), then); }
 
     void choosePicture(Consumer<Uri> then) { choose(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), then); }
+
+    /** A whole folder, which Stash may then keep using. */
+    void chooseFolder(Consumer<Uri> then) { choose(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), then); }
 
     /** Asks where to put a new file with that name. */
     void newFile(String name, Consumer<Uri> then) {

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{cell::Cell, collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, sync::Mutex};
 use zeroize::Zeroizing;
 
+mod daily;
 mod extra;
 
 /// What's kept with a key for something beside the store. See `Lock::key_for`.
@@ -434,6 +435,8 @@ impl Phone {
         self.shelve();
         match what {
             "state" => Ok(json!(self.state())),
+            // These say nothing of what's in the store, so they work while it's locked.
+            "copies" | "whose" => self.daily(what, ask),
             "rows" => {
                 let open = self.open()?;
                 let only = text("only");
@@ -1033,6 +1036,12 @@ mod java {
     #[unsafe(no_mangle)]
     extern "system" fn Java_cc_taskbar_stash_Core_backup(mut env: JNIEnv, _: JClass) -> jbyteArray {
         run(&mut env, NONE, |env, phone| give(env, &phone.backup()?))
+    }
+
+    /// The store as it lies there, also while it's locked. Nothing if that has to wait until it's open.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_cc_taskbar_stash_Core_sealed(mut env: JNIEnv, _: JClass) -> jbyteArray {
+        run(&mut env, NONE, |env, phone| phone.sealed()?.map_or(Ok(NONE), |bytes| give(env, &bytes)))
     }
 
     #[unsafe(no_mangle)]

@@ -85,6 +85,106 @@ final class Drawn {
         }
     }
 
+    /** The chest, and what's in it on its way to where the copies go. */
+    static final class Sent extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Look.Chest chest;
+        private final Bitmap logo;
+        private final Sign folder = new Sign(Sign.FOLDER, 52, Look.AMBER), mark;
+        private final boolean well;
+        private ValueAnimator moving;
+        /** Where the brightest dot is, and how large the mark is. */
+        private float dot = 3, much = 1;
+
+        Sent(MainActivity app, Bitmap logo, boolean well) {
+            super(app);
+            this.logo = logo;
+            this.well = well;
+            mark = new Sign(well ? Sign.CHECK : "M12 5.4 V13 M12 18.2 V18.3", 20, well ? 0xFFFFFFFF : Look.INK, 2.6f);
+            chest = new Look.Chest(app);
+            chest.lock = well ? Look.GREEN : Look.AMBER;
+            int wide = Look.dp(106), high = Look.dp(101);
+            chest.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(high, MeasureSpec.EXACTLY));
+            chest.layout(0, 0, wide, high);
+        }
+
+        /** Until it's known whether it's there. */
+        void goes() {
+            much = 0;
+            move(ValueAnimator.ofFloat(-1, 6).setDuration(900), true, a -> dot = a);
+        }
+
+        /** It's there, and the mark says so. It grows from its middle. */
+        void came() {
+            much = 0;
+            move(ValueAnimator.ofFloat(0, 1).setDuration(Look.SMOOTH), false, a -> much = a);
+        }
+
+        private void move(ValueAnimator by, boolean on, java.util.function.Consumer<Float> to) {
+            if (moving != null) moving.cancel();
+            invalidate();
+            if (!Look.moves(getContext())) {
+                much = on ? 0 : 1;
+                return;
+            }
+            moving = by;
+            if (on) by.setRepeatCount(ValueAnimator.INFINITE);
+            by.setInterpolator(on ? new android.view.animation.LinearInterpolator() : new android.view.animation.OvershootInterpolator(1.6f));
+            by.addUpdateListener(a -> {
+                to.accept((float) a.getAnimatedValue());
+                invalidate();
+            });
+            by.start();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (moving != null) moving.cancel();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float d = Look.density, wide = getWidth() / d, far = Math.min(1, (wide - 40) / 304), y = 87;
+            canvas.scale(d, d);
+            // Both sides are as far from the edge, closer together on a small phone.
+            canvas.translate(wide / 2, y);
+            canvas.scale(far, far);
+            canvas.save();
+            canvas.translate(-152, -50.5f);
+            canvas.scale(1 / d, 1 / d);
+            chest.draw(canvas);
+            canvas.restore();
+            for (int i = 0; i < 5; i++) {
+                float near = Math.max(0, 1 - Math.abs(i - dot) / 3.2f);
+                paint.setColor(Look.mix(well ? 0x336FE3A0 : 0x33FFC75C, well ? 0xFF6FE3A0 : 0xFFFFC75C, near));
+                canvas.drawCircle(-22 + i * 12.5f, 0, 3.4f, paint);
+            }
+            RectF tile = new RectF(54, -49, 152, 49);
+            paint.setColor(0xFF0F1112);
+            canvas.drawRoundRect(tile, 28, 28, paint);
+            paint.setColor(0xFFFFFFFF);
+            if (logo != null) canvas.drawBitmap(logo, null, new RectF(74, -29, 132, 29), paint);
+            else sign(canvas, folder, tile.centerX(), 0, 52);
+            if (much > 0) {
+                canvas.translate(tile.right - 9, tile.bottom - 9);
+                canvas.scale(much, much);
+                paint.setColor(well ? 0xFF1D4A31 : 0xFF4B3620);
+                canvas.drawCircle(0, 0, 21, paint);
+                paint.setColor(well ? Look.GREEN : Look.AMBER);
+                canvas.drawCircle(0, 0, 17, paint);
+                sign(canvas, mark, 0, 0, 20);
+            }
+        }
+
+        private void sign(Canvas canvas, Sign what, float x, float y, float size) {
+            canvas.save();
+            canvas.translate(x - size / 2, y - size / 2);
+            canvas.scale(1 / Look.density, 1 / Look.density);
+            what.setBounds(0, 0, Look.dp(size), Look.dp(size));
+            what.draw(canvas);
+            canvas.restore();
+        }
+    }
+
     /** What filling in looks like: a phone with a login on it, and Stash saying that it was filled in. Switched off the boxes stay empty. */
     static final class Filled extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);

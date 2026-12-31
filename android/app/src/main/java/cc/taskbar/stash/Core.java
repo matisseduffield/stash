@@ -41,6 +41,8 @@ final class Core {
     static native byte[] step(byte[] letter, long clock);
     /** The file as it's kept, sealed with the master password, for a copy somewhere else. */
     static native byte[] backup();
+    /** The file as it lies there, for the daily copy, also while Stash is locked. Null if it has to be open to tell that it's whole. */
+    static native byte[] sealed();
     private static native byte[] earlier(String key, int at);
     private static native byte[] read0(String name, byte[] file, byte[] password);
     static native void logo(String key, byte[] picture, long clock);

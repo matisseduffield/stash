@@ -26,6 +26,8 @@ Coming from 0.2.0 or older? Download it once by hand and open it. Your passwords
 - **A check-up** that finds passwords you used twice, short ones and ones that are easy to guess, on the phone itself.
 - **Earlier passwords** stay with their entry, and every entry can have another logo or a picture of your own.
 - **Fills in** passwords and codes in apps, Brave and Chrome.
+- **A backup every day**, once you switch it on: a locked copy in your own Google Drive or a folder you choose, also while Stash is closed. It opens with
+  your master password.
 - **Encrypted** the same way as on Windows, and opens with your master password or a finger. The lock is a chest that opens, and it can be told to skip that.
 - **In step with your PC** through a locked file in your own Google Drive. This needs Stash 1.5.1 or newer on Windows.
 
