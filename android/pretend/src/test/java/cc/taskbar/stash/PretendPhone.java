@@ -1838,7 +1838,7 @@ public class PretendPhone {
         type("Master password", MASTER, true);
         assertTrue(note(), note().startsWith("No backup since "));
         press("Settings");
-        assertTrue(sees("Not saved"));
+        assertEquals(Look.AMBER, ((TextView) one("Not saved")).getCurrentTextColor());
         press("Backup");
         photo("29 backup, not saved");
         assertTrue(sees("Not saved since") && sees("The folder can't be reached"));
@@ -1939,6 +1939,10 @@ public class PretendPhone {
         press("Google Drive");
         photo("29 backup, the way, small");
         whole("Choose the place");
+        // It doesn't have to be scrolled to.
+        android.graphics.Rect seen = new android.graphics.Rect();
+        View place = one("Choose the place");
+        assertTrue(place.getGlobalVisibleRect(seen) && seen.height() == place.getHeight());
         app.onBackPressed();
         rest();
         press("A folder");

@@ -156,8 +156,10 @@ abstract class Page extends FrameLayout {
     }
 
     /** What it's set to, before what's on the right. Where that and the name don't fit beside each other it goes under the name. */
-    void value(LinearLayout line, String what) {
-        TextView name = (TextView) line.getChildAt(1), value = Look.whole(Look.text(app, what, 14.5f, false, Look.QUIET), 3);
+    void value(LinearLayout line, String what) { value(line, what, Look.QUIET); }
+
+    void value(LinearLayout line, String what, int colour) {
+        TextView name = (TextView) line.getChildAt(1), value = Look.whole(Look.text(app, what, 14.5f, false, colour), 3);
         View right = line.getChildAt(2);
         if (right != null) right.measure(0, 0);
         float room = Look.across(app) - 28 - 32 - 46 - (right == null ? 0 : 12 + right.getMeasuredWidth() / Look.density);

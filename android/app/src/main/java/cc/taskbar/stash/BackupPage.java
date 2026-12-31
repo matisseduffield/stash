@@ -171,7 +171,8 @@ final class BackupPage extends Page {
 
     /** The two kinds of places, on a sheet from below. */
     private final class Where extends FrameLayout {
-        private final LinearLayout panel = Look.column(app);
+        /** What can scroll on a small phone, and under that what always stays in sight. */
+        private final LinearLayout panel = Look.column(app), foot = Look.column(app);
         private boolean second;
 
         Where() {
@@ -185,25 +186,32 @@ final class BackupPage extends Page {
             android.graphics.drawable.GradientDrawable back = Look.round(Look.CARD, 0);
             float round = Look.dp(28);
             back.setCornerRadii(new float[] {round, round, round, round, 0, 0, 0, 0});
-            panel.setBackground(back);
-            panel.setClickable(true);
+            LinearLayout sheet = Look.column(app);
+            sheet.setBackground(back);
+            sheet.setClickable(true);
             android.widget.ScrollView scroll = new android.widget.ScrollView(app);
             scroll.setVerticalScrollBarEnabled(false);
+            scroll.setVerticalFadingEdgeEnabled(true);
+            scroll.setFadingEdgeLength(Look.dp(20));
             scroll.addView(panel);
+            sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            Look.add(sheet, foot, -1, 0);
             LayoutParams at = new LayoutParams(Look.across(app) > 520 ? Look.dp(480) : -1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             at.topMargin = app.root.getPaddingTop() + Look.dp(24);
-            addView(scroll, at);
+            addView(sheet, at);
             first();
             shade.setAlpha(0);
             shade.animate().alpha(1).setDuration(Look.SMOOTH);
-            scroll.setTranslationY(Look.dp(320));
-            scroll.animate().translationY(0).setInterpolator(Look.EASE).setDuration(300);
+            sheet.setTranslationY(Look.dp(320));
+            sheet.animate().translationY(0).setInterpolator(Look.EASE).setDuration(300);
         }
 
         private void begin(String what) {
             panel.removeAllViews();
-            Look.pad(panel, 16, 26, 16, 20);
-            panel.setPadding(panel.getPaddingLeft(), panel.getPaddingTop(), panel.getPaddingRight(), panel.getPaddingBottom() + app.root.getPaddingBottom());
+            foot.removeAllViews();
+            Look.pad(panel, 16, 26, 16, 0);
+            Look.pad(foot, 16, 0, 16, 20);
+            foot.setPadding(foot.getPaddingLeft(), 0, foot.getPaddingRight(), foot.getPaddingBottom() + app.root.getPaddingBottom());
             TextView title = Look.words(app, what, 20, Look.TEXT);
             title.setTypeface(Look.bold);
             title.setGravity(Gravity.CENTER);
@@ -245,7 +253,7 @@ final class BackupPage extends Page {
             second = true;
             begin("Save it in Google Drive");
             Look.add(panel, new Way.Save(app), -1, 0);
-            Look.margins(Look.add(panel, Look.button(app, "Choose the place", true, () -> app.newFile(Daily.FILE, BackupPage.this::file)), -1, button()), 0, 16, 0, 0);
+            Look.margins(Look.add(foot, Look.button(app, "Choose the place", true, () -> app.newFile(Daily.FILE, BackupPage.this::file)), -1, button()), 0, 16, 0, 0);
         }
     }
 

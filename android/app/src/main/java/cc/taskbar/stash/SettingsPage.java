@@ -47,7 +47,8 @@ final class SettingsPage extends Page {
         option(second, Sign.GROUPS, "Groups", groups == 0 ? "None" : "" + groups, go(), () -> app.go(new GroupsPage(app, null)));
         LinearLayout security = option(second, Sign.LOCK, "Security", null, go(), () -> app.go(new SecurityPage(app)));
         if (CheckPage.known() != null) wrong(security); else CheckPage.look(this, () -> wrong(security));
-        option(second, Sign.DOWN, "Backup", !Daily.on(app) ? null : Daily.well(app) ? "Every day" : "Not saved", go(), () -> app.go(new BackupPage(app)));
+        LinearLayout backup = option(second, Sign.DOWN, "Backup", null, go(), () -> app.go(new BackupPage(app)));
+        if (Daily.on(app)) value(backup, Daily.well(app) ? "Every day" : "Not saved", Daily.well(app) ? Look.QUIET : Look.AMBER);
 
         option(card(in), Sign.INFO, "About", Renew.found(app) != null ? "New version" : version(app), go(), () -> app.go(new AboutPage(app)));
     }
