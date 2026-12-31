@@ -76,6 +76,24 @@ impl Shortcut {
         }
     }
 
+    /// What AltGr would need as well. Windows takes that for Ctrl and Alt, so where the key writes something with it, that would be gone:
+    /// "@" is AltGr and 2 on Swedish and Spanish keyboards, among others.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn with_altgr(self) -> Option<u8> {
+        match self {
+            Self::CtrlAlt2 => Some(b'2'),
+            Self::CtrlAltS => Some(b'S'),
+            Self::CtrlAltSpace => Some(b' '),
+            Self::Own(held, key) => (held == CTRL | ALT).then_some(key),
+            Self::CtrlShiftSpace | Self::AltBacktick | Self::Off => None,
+        }
+    }
+
+    /// Itself, or one that takes nothing away on the keyboards that are set up here.
+    pub fn spares_letters(self) -> Self {
+        if writes(self).is_some() { Self::CtrlShiftSpace } else { self }
+    }
+
     /// As a number of its own, to be told apart by.
     #[cfg_attr(any(not(windows), test), allow(dead_code))]
     fn number(self) -> usize {
@@ -1257,6 +1275,27 @@ mod windows {
         unsafe { RegisterHotKey(hwnd, at as i32 + 1, with | MOD_NOREPEAT, key) != 0 }
     }
 
+    /// What someone would write with these keys on one of the keyboards that are set up here.
+    pub fn writes(shortcut: Shortcut) -> Option<char> {
+        let key = shortcut.with_altgr()?;
+        let mut layouts = [ptr::null_mut(); 32];
+        let many = unsafe { GetKeyboardLayoutList(layouts.len() as i32, layouts.as_mut_ptr()) }.clamp(0, layouts.len() as i32);
+        layouts[..many as usize].iter().find_map(|layout| written(key, *layout))
+    }
+
+    /// The letter on a key with AltGr held, also if it waits for another one to go under.
+    fn written(key: u8, layout: HKL) -> Option<char> {
+        /// So that a letter somebody is in the middle of stays as it is.
+        const LEAVE_ALONE: u32 = 4;
+        let (mut held, mut letters) = ([0u8; 256], [0u16; 8]);
+        for key in [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU] {
+            held[usize::from(key)] = 0x80;
+        }
+        let long = unsafe { ToUnicodeEx(key.into(), MapVirtualKeyExW(key.into(), MAPVK_VK_TO_VSC, layout), held.as_ptr(), letters.as_mut_ptr(), letters.len() as i32, LEAVE_ALONE, layout) };
+        let letter = char::decode_utf16(letters).next()?.ok()?;
+        (long != 0 && !letter.is_control() && !letter.is_whitespace()).then_some(letter)
+    }
+
     /// Goes over to another shortcut. If another program has that one, the old one stays.
     fn change_shortcut(hwnd: HWND, to: usize) -> bool {
         let now = SHORTCUT_WANTED.load(Relaxed);
@@ -1710,6 +1749,22 @@ mod windows {
         /// One test at a time: there's one window in front, and one popup being watched.
         use crate::taskbar::SHOWING as TURN;
 
+        /// Only on GitHub, as it adds keyboards to Windows for a moment. The American and the Australian ones write nothing with AltGr.
+        #[test]
+        fn altgr_writes_what_it_should() {
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            for (keyboard, key, letter) in [("0000041D", b'2', Some('@')), ("0000040A", b'2', Some('@')), ("00000407", b'E', Some('€')), ("0000040C", b'2', Some('~')), ("00000415", b'S', Some('ś')), ("0000041D", b'S', None), ("00000409", b'2', None), ("00000C09", b'S', None)] {
+                unsafe {
+                    let layout = LoadKeyboardLayoutW(wide(keyboard).as_ptr(), KLF_NOTELLSHELL);
+                    assert!(!layout.is_null(), "{keyboard} comes with every Windows");
+                    assert_eq!(written(key, layout), letter, "{keyboard}, {}", key as char);
+                    UnloadKeyboardLayout(layout);
+                }
+            }
+        }
+
         /// Draws only once, the moment it's shown, and then has nothing more to draw.
         static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2132,6 +2187,8 @@ mod elsewhere {
     thread_local! {
         /// As if another program had this one.
         pub static TAKEN: Cell<Option<Shortcut>> = const { Cell::new(None) };
+        /// As if the keyboard wrote something with this one.
+        pub static WRITES: Cell<Option<(Shortcut, char)>> = const { Cell::new(None) };
         /// How high the popup can be.
         pub static FREE: Cell<Option<i32>> = const { Cell::new(None) };
     }
@@ -2143,6 +2200,9 @@ mod elsewhere {
     }
     pub fn set_shortcut(to: Shortcut) -> bool {
         TAKEN.get() != Some(to)
+    }
+    pub fn writes(shortcut: Shortcut) -> Option<char> {
+        WRITES.get().filter(|(taken, _)| *taken == shortcut).map(|(_, letter)| letter)
     }
     pub fn remove_icon() {}
     pub fn show_folder(folder: &Path) {

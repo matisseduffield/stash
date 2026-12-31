@@ -1006,6 +1006,27 @@ fn a_shortcut_someone_else_has() {
     assert_eq!(s.note(), "Another program already uses Ctrl + Alt + S. It's still Alt + `.");
 }
 
+/// AltGr and 2 is "@" in Sweden, Spain and elsewhere, and Windows takes AltGr for Ctrl and Alt.
+#[test]
+fn a_shortcut_never_takes_a_letter_away() {
+    platform::WRITES.set(Some((Shortcut::CtrlAlt2, '@')));
+    let mut s = mixed();
+    s.settings(Section::General);
+    // The usual one, or one from before that was saved, isn't used, nor offered.
+    s.click("Open from anywhere: Ctrl Shift Space");
+    let offers = |s: &Screen, keys: &str| s.parts.iter().any(|(name, _)| name == keys);
+    assert!(offers(&s, "Ctrl Alt S") && !offers(&s, "Ctrl Alt 2"));
+    s.keys(&[Key::Escape]);
+    // Nor any that's pressed.
+    platform::WRITES.set(Some((Shortcut::Own(platform::CTRL | platform::ALT, b'E'), '€')));
+    s.app.choose_shortcut(Shortcut::Own(platform::CTRL | platform::ALT, b'E'));
+    assert_eq!(s.app.settings.shortcut, Shortcut::CtrlShiftSpace);
+    assert_eq!(s.note(), "Your keyboard writes € with Ctrl + Alt + E. It's still Ctrl + Shift + Space.");
+    s.app.choose_shortcut(Shortcut::CtrlAltS);
+    assert_eq!(saved(&s).shortcut, Shortcut::CtrlAltS);
+    platform::WRITES.set(None);
+}
+
 #[test]
 fn escape_closes_a_menu_before_the_settings() {
     let mut s = mixed();

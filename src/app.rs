@@ -560,6 +560,7 @@ impl App {
         let unread = read.is_none();
         // Until it's known whether this stays out of screenshots, it does.
         let (settings, damaged) = read.unwrap_or((Settings { unseen: true, ..Default::default() }, false));
+        let settings = Settings { shortcut: settings.shortcut.spares_letters(), ..settings };
         platform::set_anchor(settings.anchor);
         platform::set_shortcut(settings.shortcut);
         let (tell, events) = mpsc::channel();
@@ -704,7 +705,7 @@ impl App {
     /// They couldn't be read when this started. By now they may.
     fn read_settings(&mut self) {
         let Some((settings, damaged)) = Settings::read(&self.folder) else { return };
-        (self.settings, self.unread) = (settings, false);
+        (self.settings, self.unread) = (Settings { shortcut: settings.shortcut.spares_letters(), ..settings }, false);
         if platform::anchor().is_none() {
             platform::set_anchor(self.settings.anchor);
         }

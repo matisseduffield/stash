@@ -177,7 +177,7 @@ impl App {
             }
             return;
         }
-        let mut offered: Vec<Shortcut> = Shortcut::ALL.into_iter().filter(|s| s.is_usual() || self.settings.advanced || *s == self.settings.shortcut).collect();
+        let mut offered: Vec<Shortcut> = Shortcut::ALL.into_iter().filter(|s| s.is_usual() || self.settings.advanced || *s == self.settings.shortcut).filter(|s| platform::writes(*s).is_none()).collect();
         if !offered.contains(&self.settings.shortcut) {
             offered.insert(0, self.settings.shortcut);
         }
@@ -200,13 +200,17 @@ impl App {
         motion::appear(ui, id, on, |ui| add(self, ui));
     }
 
-    fn choose_shortcut(&mut self, to: Shortcut) {
-        if platform::set_shortcut(to) {
+    pub(super) fn choose_shortcut(&mut self, to: Shortcut) {
+        let writes = platform::writes(to);
+        if writes.is_none() && platform::set_shortcut(to) {
             self.settings.shortcut = to;
             self.save_settings();
             return;
         }
         let still = if self.settings.shortcut == Shortcut::Off { "It's still off.".into() } else { format!("It's still {}.", spoken(self.settings.shortcut)) };
+        if let Some(letter) = writes {
+            return self.complain(format!("Your keyboard writes {letter} with {}. {still}", spoken(to)));
+        }
         self.complain(format!("Another program already uses {}. {still}", spoken(to)));
     }
 
