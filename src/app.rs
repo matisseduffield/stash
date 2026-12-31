@@ -120,8 +120,6 @@ struct Settings {
     count_down: bool,
     /// Locks whenever Windows does.
     with_windows: bool,
-    /// Shows the options that hardly anyone needs.
-    advanced: bool,
     #[serde(deserialize_with = "known")]
     volume: Volume,
     /// What a right click on the icon opens: the settings rather than the menu.
@@ -219,7 +217,6 @@ impl Default for Settings {
             after: After::default(),
             count_down: true,
             with_windows: true,
-            advanced: false,
             volume: Volume::Normal,
             icon_settings: false,
             opens_on: Tab::All,

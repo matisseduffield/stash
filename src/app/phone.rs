@@ -561,14 +561,14 @@ impl App {
         let (mut show, mut elsewhere) = (false, false);
         card(ui, |ui| {
             for phone in &phones {
-                lined(ui, Some((Glyph::Phone, settings::GRASS)), &called(phone), &around(phone.seen), End::Nothing);
+                lined(ui, Some(Glyph::Phone), &called(phone), &around(phone.seen), End::Nothing);
                 rule(ui);
             }
             let place = self.settings.phone.as_deref().map(shown).unwrap_or_default();
             let away = self.phone.trouble.as_deref() == Some(AWAY);
-            elsewhere = lined(ui, Some((Glyph::Folder, settings::SKY)), &place, "One encrypted file", if away { End::Button("Change") } else { End::Nothing }).clicked;
+            elsewhere = lined(ui, Some(Glyph::Folder), &place, "One encrypted file", if away { End::Button("Change") } else { End::Nothing }).clicked;
             rule(ui);
-            show = lined(ui, Some((Glyph::Signs, settings::GRAPE)), if phones.is_empty() { "Show the code again" } else { "Link another phone" }, "Asks for your master password first", End::Into("")).clicked;
+            show = lined(ui, Some(Glyph::Signs), if phones.is_empty() { "Show the code again" } else { "Link another phone" }, "Asks for your master password first", End::Into("")).clicked;
         });
         ui.add_space(14.0);
         let unlink = red_pill(ui, "Unlink").clicked();
@@ -604,7 +604,7 @@ impl App {
                 Some(folder) => (shown(folder), "One encrypted file goes here"),
                 None => ("Your Google Drive folder".to_owned(), "It wasn't found, so choose it yourself"),
             };
-            lined(ui, Some((Glyph::Folder, settings::SKY)), &title, sub, End::Button(if picked.is_some() { "Change" } else { "Choose" })).clicked
+            lined(ui, Some(Glyph::Folder), &title, sub, End::Button(if picked.is_some() { "Change" } else { "Choose" })).clicked
         });
         if pressed {
             self.ask_for_folder();

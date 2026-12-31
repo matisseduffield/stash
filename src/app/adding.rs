@@ -142,7 +142,7 @@ impl App {
                 save |= self.new_names(ui, login, new);
                 ui.add_space(12.0);
                 self.code_or_ways(ui, new, made.as_ref());
-                if self.settings.advanced && !self.moved {
+                if !self.moved {
                     more(ui, new);
                 }
                 ui.add_space(18.0);

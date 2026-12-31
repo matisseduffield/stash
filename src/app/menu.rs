@@ -1,7 +1,7 @@
 //! What a click on the icon with the other button shows.
 
 use super::{
-    settings::{badge, lit, ring, tone, white},
+    settings::{ICON, lit, ring, sign, white},
     *,
 };
 
@@ -38,18 +38,18 @@ impl App {
                 let y = (rect.center().y / dot).floor() * dot + dot / 2.0;
                 ui.painter().hline(rect.shrink2(vec2(10.0, 0.0)).x_range(), y, Stroke::new(dot, white(20.0)));
             }
-            let (picture, colour, words) = match choice {
-                Choice::Update => (Glyph::Save, [63, 130, 238], offer.as_deref().unwrap_or_default()),
-                Choice::Open => (Glyph::Key, [63, 130, 238], show.as_str()),
-                Choice::Lock => (Glyph::Lock, [52, 168, 83], "Lock now"),
-                Choice::Settings => (Glyph::Sliders, [107, 114, 128], "Settings"),
-                Choice::Quit => (Glyph::Power, [226, 85, 76], quit.as_str()),
+            let (picture, words) = match choice {
+                Choice::Update => (Glyph::Save, offer.as_deref().unwrap_or_default()),
+                Choice::Open => (Glyph::Key, show.as_str()),
+                Choice::Lock => (Glyph::Lock, "Lock now"),
+                Choice::Settings => (Glyph::Sliders, "Settings"),
+                Choice::Quit => (Glyph::Power, quit.as_str()),
             };
             let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), OPTION), Sense::click());
             answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, words));
             ui.painter().rect_filled(rect, CornerRadius::same(10), white(18.0 * lit(ui, &answer)));
             ring(ui, rect, 10, &answer, look().text);
-            badge(ui.painter(), rect.left_center() + vec2(23.0, 0.0), 26.0, picture, tone(colour));
+            sign(ui.painter(), rect.left_center() + vec2(23.0, 0.0), 18.0, picture, ICON);
             ui.painter().text(rect.left_center() + vec2(48.0, 0.0), Align2::LEFT_CENTER, words, bold(14.5), look().text);
             if answer.clicked() {
                 pressed = Some(choice);

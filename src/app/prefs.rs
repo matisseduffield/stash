@@ -43,104 +43,101 @@ impl App {
 
     pub fn general(&mut self, ui: &mut egui::Ui) {
         self.section(ui, "General", |app, ui| {
-            caption(ui, "After copying");
-            const AFTERS: [(After, &str); 3] = [(After::Close, "Close"), (After::Code, "Show the code"), (After::Stay, "Stay open")];
-            for ((after, name), rect) in AFTERS.into_iter().zip(beside::<3>(ui, 112.0)) {
-                let (pressed, on) = pick_tile(ui, rect, "After copying", name, app.settings.after == after);
-                let acts = egui::Id::unique(("acts", name));
-                let acted = motion::run(ui.ctx(), acts, ACTS).unwrap_or(ACTS);
-                after_drawing(ui.painter(), pos2(rect.center().x, rect.min.y + 45.0), after, on, acted);
-                if pressed && app.settings.after != after {
-                    motion::begin(ui.ctx(), acts);
-                    app.settings.after = after;
-                    app.save_settings();
-                }
-            }
-            gap(ui);
-
-            card(ui, |ui| {
-                if platform::CAN_REMEMBER {
-                    let on = platform::starts_with_windows();
-                    if setting(ui, Glyph::Windows, SKY, "Start with Windows", End::Switch(on)).clicked
-                        && let Err(why) = platform::set_starts_with_windows(!on)
-                    {
-                        app.complain(why);
-                    }
-                    rule(ui);
-                }
-                app.shortcut_line(ui);
-                rule(ui);
-                let on = app.settings.fills;
-                if lined(ui, Some((Glyph::Person, GRASS)), "Fill in logins", "With the same keys, where you sign in", End::Switch(on)).clicked {
-                    app.settings.fills = !on;
-                    app.settle();
-                    app.save_settings();
-                }
-                rule(ui);
-                let on = !app.settings.still;
-                if setting(ui, Glyph::Spark, SUN, "Animations", End::Switch(on)).clicked {
-                    app.settings.still = on;
-                    app.settle();
-                    app.save_settings();
-                }
-                rule(ui);
-                let on = app.settings.sounds;
-                if setting(ui, Glyph::Speaker, ROSE, "Sounds", End::Switch(on)).clicked {
-                    app.settings.sounds = !on;
-                    app.settle();
-                    app.save_settings();
-                    // So it's clear at once what they're like.
-                    sound::play(Sound::Open);
-                }
-                app.come_and_go(ui, "volume", on, |app, ui| {
-                    rule(ui);
-                    let at = Volume::ALL.iter().position(|v| *v == app.settings.volume).unwrap_or(1);
-                    if let Some(to) = setting(ui, Glyph::Sliders, SKY, "Volume", End::Choice(&["Quiet", "Normal", "Loud"], at)).chosen {
-                        app.settings.volume = Volume::ALL[to];
-                        app.settle();
-                        app.save_settings();
-                        sound::play(Sound::Open);
+            group(ui, "After copying", |ui| {
+                const AFTERS: [(After, &str); 3] = [(After::Close, "Close"), (After::Code, "Show the code"), (After::Stay, "Stay open")];
+                let whole = ui.available_rect_before_wrap();
+                let inside = Rect::from_min_size(whole.min + vec2(12.0, 0.0), vec2(whole.width() - 24.0, 104.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| {
+                    for ((after, name), rect) in AFTERS.into_iter().zip(beside::<3>(ui, 104.0)) {
+                        let (pressed, on) = pick_tile(ui, rect, "After copying", name, app.settings.after == after);
+                        let acts = egui::Id::unique(("acts", name));
+                        let acted = motion::run(ui.ctx(), acts, ACTS).unwrap_or(ACTS);
+                        after_drawing(ui.painter(), pos2(rect.center().x, rect.min.y + 41.0), after, on, acted);
+                        if pressed && app.settings.after != after {
+                            motion::begin(ui.ctx(), acts);
+                            app.settings.after = after;
+                            app.save_settings();
+                        }
                     }
                 });
+                ui.add_space(7.0);
             });
-            app.come_and_go(ui, "taken", !platform::shortcut_works(), |_, ui| {
-                remark(ui, &format!("Another program is using these keys, so they won't open {NAME}. Choose others, or close that program."));
-            });
-            app.come_and_go(ui, "calm", !app.settings.still && platform::wants_calm(), |_, ui| {
-                remark(ui, "Windows has its animations turned off, so there are none here either.");
-            });
-
-            app.advanced(ui, |app, ui| {
-                let on = usize::from(app.settings.icon_settings);
-                if let Some(to) = setting(ui, Glyph::Mouse, GRASS, "Right-click the icon", End::Choice(&["Menu", "Settings"], on)).chosen {
-                    app.settings.icon_settings = to == 1;
-                    app.settle();
-                    app.save_settings();
-                }
-                rule(ui);
-                let at = Size::ALL.iter().position(|s| *s == app.settings.size).unwrap_or(0);
-                if let Some(to) = setting(ui, Glyph::Larger, GRAPE, "Size", End::Choice(&["Normal", "Large", "Larger"], at)).chosen {
-                    app.settings.size = Size::ALL[to];
-                    app.settle();
-                    app.save_settings();
-                }
-            });
+            gap(ui);
+            app.columns(ui, Self::opening, Self::senses);
         });
     }
 
-    /// The last card of a section: a switch, and under it what hardly anyone needs. It's one switch for all of them.
-    fn advanced(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
-        gap(ui);
-        card(ui, |ui| {
-            let on = self.settings.advanced;
-            if setting(ui, Glyph::Sliders, SLATE, "Advanced options", End::Switch(on)).clicked {
-                self.settings.advanced = !on;
+    /// The left half of General: how it's opened.
+    fn opening(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Opening", |ui| {
+            if platform::CAN_REMEMBER {
+                let on = platform::starts_with_windows();
+                if setting(ui, Glyph::Windows, "Start with Windows", End::Switch(on)).clicked
+                    && let Err(why) = platform::set_starts_with_windows(!on)
+                {
+                    self.complain(why);
+                }
+                rule(ui);
+            }
+            self.shortcut_line(ui);
+            rule(ui);
+            let on = self.settings.fills;
+            if lined(ui, Some(Glyph::Person), "Fill in logins", "With the same keys, to sign in", End::Switch(on)).clicked {
+                self.settings.fills = !on;
+                self.settle();
                 self.save_settings();
             }
-            self.come_and_go(ui, "advanced", on, |app, ui| {
+            rule(ui);
+            let on = usize::from(self.settings.icon_settings);
+            if let Some(to) = setting(ui, Glyph::Mouse, "Right-click the icon", End::Choice(&["Menu", "Settings"], on)).chosen {
+                self.settings.icon_settings = to == 1;
+                self.settle();
+                self.save_settings();
+            }
+        });
+        self.come_and_go(ui, "taken", !platform::shortcut_works(), |_, ui| {
+            remark(ui, &format!("Another program is using these keys, so they won't open {NAME}. Choose others, or close that program."));
+        });
+    }
+
+    /// The right half: how it looks and sounds.
+    fn senses(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Look and sound", |ui| {
+            let at = Size::ALL.iter().position(|s| *s == self.settings.size).unwrap_or(0);
+            if let Some(to) = setting(ui, Glyph::Larger, "Size", End::Choice(&["Normal", "Large", "Larger"], at)).chosen {
+                self.settings.size = Size::ALL[to];
+                self.settle();
+                self.save_settings();
+            }
+            rule(ui);
+            let on = !self.settings.still;
+            if setting(ui, Glyph::Spark, "Animations", End::Switch(on)).clicked {
+                self.settings.still = on;
+                self.settle();
+                self.save_settings();
+            }
+            rule(ui);
+            let on = self.settings.sounds;
+            if setting(ui, Glyph::Speaker, "Sounds", End::Switch(on)).clicked {
+                self.settings.sounds = !on;
+                self.settle();
+                self.save_settings();
+                // So it's clear at once what they're like.
+                sound::play(Sound::Open);
+            }
+            self.come_and_go(ui, "volume", on, |app, ui| {
                 rule(ui);
-                add(app, ui);
+                let at = Volume::ALL.iter().position(|v| *v == app.settings.volume).unwrap_or(1);
+                if let Some(to) = setting(ui, Glyph::Sliders, "Volume", End::Choice(&["Quiet", "Normal", "Loud"], at)).chosen {
+                    app.settings.volume = Volume::ALL[to];
+                    app.settle();
+                    app.save_settings();
+                    sound::play(Sound::Open);
+                }
             });
+        });
+        self.come_and_go(ui, "calm", !self.settings.still && platform::wants_calm(), |_, ui| {
+            remark(ui, "Windows has its animations turned off, so there are none here either.");
         });
     }
 
@@ -148,7 +145,7 @@ impl App {
     fn shortcut_line(&mut self, ui: &mut egui::Ui) {
         const TEXT: &str = "Open from anywhere";
         if self.listening {
-            if setting(ui, Glyph::Keyboard, GRAPE, TEXT, End::Button("Press the keys")).clicked {
+            if setting(ui, Glyph::Keyboard, TEXT, End::Button("Press the keys")).clicked {
                 self.listening = false;
             }
             let heard = ui.input(|i| {
@@ -177,14 +174,14 @@ impl App {
             }
             return;
         }
-        let mut offered: Vec<Shortcut> = Shortcut::ALL.into_iter().filter(|s| s.is_usual() || self.settings.advanced || *s == self.settings.shortcut).filter(|s| platform::writes(*s).is_none()).collect();
+        let mut offered: Vec<Shortcut> = Shortcut::ALL.into_iter().filter(|s| platform::writes(*s).is_none()).collect();
         if !offered.contains(&self.settings.shortcut) {
             offered.insert(0, self.settings.shortcut);
         }
         let mut keys: Vec<Vec<&str>> = offered.iter().map(|s| s.keys()).collect();
         keys.push(vec!["Others…"]);
         let at = offered.iter().position(|s| *s == self.settings.shortcut).unwrap_or(0);
-        match setting(ui, Glyph::Keyboard, GRAPE, TEXT, End::KeyMenu(&keys, at)).chosen {
+        match setting(ui, Glyph::Keyboard, TEXT, End::KeyMenu(&keys, at)).chosen {
             Some(to) if to == offered.len() => {
                 self.listening = true;
                 ui.ctx().memory_mut(|m| m.stop_text_input());
@@ -219,79 +216,85 @@ impl App {
             app.preview(ui);
             gap(ui);
 
-            card(ui, |ui| {
-                const TABS: [Tab; 3] = [Tab::All, Tab::Codes, Tab::Passwords];
-                let at = TABS.iter().position(|t| *t == app.settings.opens_on).unwrap_or(0);
-                if let Some(to) = setting(ui, Glyph::Window, ROSE, "Opens with", End::Choice(&["Automatic", "Codes", "Passwords"], at)).chosen {
-                    app.settings.opens_on = TABS[to];
-                    app.save_settings();
-                }
-                rule(ui);
-                let at = usize::from(app.settings.tiles);
-                if let Some(to) = setting(ui, Glyph::Windows, SUN, "Passwords as", End::Choice(&["A list", "Tiles"], at)).chosen {
-                    app.settings.tiles = to == 1;
-                    app.save_settings();
-                }
-                rule(ui);
-                const ORDERS: [Order; 2] = [Order::Used, Order::Name];
-                let at = ORDERS.iter().position(|o| *o == app.settings.order).unwrap_or(0);
-                if let Some(to) = setting(ui, Glyph::Letters, GRAPE, "First in the list", End::Choice(&["Most used", "A to Z"], at)).chosen {
-                    app.settings.order = ORDERS[to];
-                    app.save_settings();
-                    app.rebuild();
-                }
-                rule(ui);
-                const COUNTS: [usize; 5] = [3, 4, 5, 6, 8];
-                // One from before that isn't offered any more shows as the nearest that is.
-                let at = (0..COUNTS.len()).min_by_key(|i| COUNTS[*i].abs_diff(app.settings.first_look)).unwrap_or(0);
-                if let Some(to) = setting(ui, Glyph::Rows, SKY, "Rows", End::Choice(&["3", "4", "5", "6", "8"], at)).chosen {
-                    app.settings.first_look = COUNTS[to];
-                    app.save_settings();
-                }
-            });
-            gap(ui);
+            app.columns(ui, Self::list_options, Self::name_options);
+        });
+    }
 
-            card(ui, |ui| {
-                let at = usize::from(app.settings.few_names);
-                if let Some(to) = setting(ui, Glyph::Person, SUN, "Usernames", End::Choice(&["Always", "Only to tell two apart"], at)).chosen {
-                    app.settings.few_names = to == 1;
-                    app.save_settings();
-                }
-                rule(ui);
-                let on = app.settings.hide_codes;
-                if setting(ui, Glyph::Covered, GRASS, "Hide codes until you point at them", End::Switch(on)).clicked {
-                    app.settings.hide_codes = !on;
-                    app.save_settings();
-                }
-            });
+    fn list_options(&mut self, ui: &mut egui::Ui) {
+        group(ui, "The list", |ui| {
+            const TABS: [Tab; 3] = [Tab::All, Tab::Codes, Tab::Passwords];
+            let at = TABS.iter().position(|t| *t == self.settings.opens_on).unwrap_or(0);
+            if let Some(to) = setting(ui, Glyph::Window, "Opens with", End::Choice(&["Automatic", "Codes", "Passwords"], at)).chosen {
+                self.settings.opens_on = TABS[to];
+                self.save_settings();
+            }
+            rule(ui);
+            let at = usize::from(self.settings.tiles);
+            if let Some(to) = setting(ui, Glyph::Windows, "Passwords as", End::Choice(&["A list", "Tiles"], at)).chosen {
+                self.settings.tiles = to == 1;
+                self.save_settings();
+            }
+            rule(ui);
+            const ORDERS: [Order; 2] = [Order::Used, Order::Name];
+            let at = ORDERS.iter().position(|o| *o == self.settings.order).unwrap_or(0);
+            if let Some(to) = setting(ui, Glyph::Letters, "First", End::Choice(&["Most used", "A to Z"], at)).chosen {
+                self.settings.order = ORDERS[to];
+                self.save_settings();
+                self.rebuild();
+            }
+            rule(ui);
+            const COUNTS: [usize; 5] = [3, 4, 5, 6, 8];
+            // One from before that isn't offered any more shows as the nearest that is.
+            let at = (0..COUNTS.len()).min_by_key(|i| COUNTS[*i].abs_diff(self.settings.first_look)).unwrap_or(0);
+            if let Some(to) = setting(ui, Glyph::Rows, "Rows", End::Choice(&["3", "4", "5", "6", "8"], at)).chosen {
+                self.settings.first_look = COUNTS[to];
+                self.save_settings();
+            }
+        });
+    }
 
-            app.advanced(ui, |app, ui| {
-                let on = !app.settings.whole_addresses;
-                if setting(ui, Glyph::Mail, ROSE, "Shorten Gmail addresses", End::Switch(on)).clicked {
-                    app.settings.whole_addresses = on;
-                    app.save_settings();
-                }
-                rule(ui);
-                let on = app.settings.count_down;
-                if setting(ui, Glyph::Timer, SUN, "Show how long a code has left", End::Switch(on)).clicked {
-                    app.settings.count_down = !on;
-                    app.settle();
-                    app.save_settings();
-                }
-                rule(ui);
-                if let Some(to) = time(ui, Glyph::Clock, SKY, "After a password, offer its code for", &[10, 30, 60, 90, 180, 300], app.settings.code_ready, long) {
-                    app.settings.code_ready = to;
-                    app.save_settings();
-                }
-            });
+    fn name_options(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Names", |ui| {
+            let at = usize::from(self.settings.few_names);
+            if let Some(to) = setting(ui, Glyph::Person, "Usernames", End::Choice(&["Always", "Only to tell two apart"], at)).chosen {
+                self.settings.few_names = to == 1;
+                self.save_settings();
+            }
+            rule(ui);
+            let on = !self.settings.whole_addresses;
+            if setting(ui, Glyph::Mail, "Shorten Gmail addresses", End::Switch(on)).clicked {
+                self.settings.whole_addresses = on;
+                self.save_settings();
+            }
+        });
+        gap(ui);
+        group(ui, "Codes", |ui| {
+            let on = self.settings.hide_codes;
+            if setting(ui, Glyph::Covered, "Hide codes until pointed at", End::Switch(on)).clicked {
+                self.settings.hide_codes = !on;
+                self.save_settings();
+            }
+            rule(ui);
+            let on = self.settings.count_down;
+            if setting(ui, Glyph::Timer, "Show how long they last", End::Switch(on)).clicked {
+                self.settings.count_down = !on;
+                self.settle();
+                self.save_settings();
+            }
+            rule(ui);
+            if let Some(to) = time(ui, Glyph::Clock, "After a password, offer its code for", &[10, 30, 60, 90, 180, 300], self.settings.code_ready, long) {
+                self.settings.code_ready = to;
+                self.save_settings();
+            }
         });
     }
 
     pub fn security(&mut self, ui: &mut egui::Ui) {
         self.section(ui, "Security", |app, ui| {
-            let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
+            // So high that the whole page is in view.
+            let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
             preview::shaded(ui.painter(), hero, Color32::from_rgb(0x2C, 0x83, 0x45), Color32::from_rgb(0x1D, 0x35, 0x26));
-            let tile = Rect::from_min_size(hero.min + vec2(18.0, 18.0), Vec2::splat(52.0));
+            let tile = Rect::from_min_size(hero.min + Vec2::splat(15.0), Vec2::splat(50.0));
             ui.painter().rect_filled(tile, CornerRadius::same(14), Color32::from_rgb(0x0F, 0x2D, 0x1A));
             glyph(ui.painter(), Glyph::Lock, tile.shrink(12.5), Color32::from_rgb(0x7F, 0xE0, 0xA5));
             line(ui.painter(), pos2(tile.max.x + 15.0, hero.center().y - 21.0), 240.0, "Encrypted", bold(17.0), look().text);
@@ -306,80 +309,73 @@ impl App {
             app.checkup(ui);
             gap(ui);
 
-            card(ui, |ui| {
-                if let Some(to) = time(ui, Glyph::Timer, SUN, "Lock when unused for", if app.settings.advanced { &[1, 2, 5, 10, 15, 20, 30, 45, 60] } else { &[5, 15, 30, 60] }, app.settings.lock_after.max(1), minutes) {
-                    app.settings.lock_after = to;
-                    app.save_settings();
-                }
-                rule(ui);
-                if let Some(to) = time(ui, Glyph::Sheets, ROSE, "Clear what was copied after", if app.settings.advanced { &[5, 10, 15, 20, 30, 45, 60] } else { &[10, 30, 60] }, app.settings.clear_after, seconds) {
-                    app.settings.clear_after = to;
-                    app.save_settings();
-                }
-                // It's never out of sight while it's off.
-                app.come_and_go(ui, "with windows", !app.settings.advanced && !app.settings.with_windows, |app, ui| {
-                    rule(ui);
-                    app.with_windows_line(ui);
-                });
-                if platform::CAN_REMEMBER {
-                    rule(ui);
-                    if setting(ui, Glyph::Clock, SKY, "Keep codes unlocked on this PC", End::Switch(app.remember)).clicked {
-                        app.remember = !app.remember;
-                        if let Err(why) = app.set_remembered(app.remember) {
-                            app.remember = !app.remember;
-                            app.complain(why);
-                        }
-                    }
-                }
-                rule(ui);
-                if setting(ui, Glyph::Again, GRASS, "New passwords", End::Into(&count(app.settings.make_length as u64, "character"))).clicked {
-                    app.go(Page::Making(Zeroizing::default()));
-                }
-                rule(ui);
-                if setting(ui, Glyph::Key, GRAPE, "Master password", End::Into("Change")).clicked {
-                    app.go(Page::ChangePassword);
-                }
-            });
-            app.come_and_go(ui, "remembered", app.remember, |_, ui| remark(ui, "Codes show without your password. Saved passwords always need it."));
-            if app.moved {
-                return;
-            }
-
-            app.advanced(ui, |app, ui| {
-                app.with_windows_line(ui);
-                rule(ui);
-                let on = app.settings.lock_closed;
-                if setting(ui, Glyph::Door, SUN, "Lock as soon as it's closed", End::Switch(on)).clicked {
-                    app.settings.lock_closed = !on;
-                    app.save_settings();
-                }
-                rule(ui);
-                if let Some(to) = time(ui, Glyph::Covered, SKY, "Cover a shown password after", &[0, 5, 10, 20, 30, 60], app.settings.cover_after, |many| if many == 0 { "Never".into() } else { seconds(many) }) {
-                    app.settings.cover_after = to;
-                    app.save_settings();
-                }
-                if platform::CAN_REMEMBER {
-                    rule(ui);
-                    let on = app.settings.unseen;
-                    if setting(ui, Glyph::Screen, ROSE, "Hide from screen sharing and screenshots", End::Switch(on)).clicked {
-                        if app.window.hide_from_capture(!on) {
-                            app.settings.unseen = !on;
-                            app.save_settings();
-                        } else {
-                            app.complain("Windows refused that.");
-                        }
-                    }
-                }
-            });
+            app.columns(ui, Self::locking, Self::covering);
         });
     }
 
-    fn with_windows_line(&mut self, ui: &mut egui::Ui) {
-        let on = self.settings.with_windows;
-        if setting(ui, Glyph::Lock, GRASS, "Lock when Windows locks or sleeps", End::Switch(on)).clicked {
-            self.settings.with_windows = !on;
-            self.save_settings();
-        }
+    fn locking(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Locking", |ui| {
+            if let Some(to) = time(ui, Glyph::Timer, "If unused for", &[1, 2, 5, 10, 15, 20, 30, 45, 60], self.settings.lock_after.max(1), minutes) {
+                self.settings.lock_after = to;
+                self.save_settings();
+            }
+            rule(ui);
+            let on = self.settings.with_windows;
+            if lined(ui, Some(Glyph::Lock), "With Windows", "When it locks or sleeps", End::Switch(on)).clicked {
+                self.settings.with_windows = !on;
+                self.save_settings();
+            }
+            rule(ui);
+            let on = self.settings.lock_closed;
+            if setting(ui, Glyph::Door, "As soon as it's closed", End::Switch(on)).clicked {
+                self.settings.lock_closed = !on;
+                self.save_settings();
+            }
+            if platform::CAN_REMEMBER {
+                rule(ui);
+                if lined(ui, Some(Glyph::Clock), "Keep codes unlocked", "Saved passwords stay locked", End::Switch(self.remember)).clicked {
+                    self.remember = !self.remember;
+                    if let Err(why) = self.set_remembered(self.remember) {
+                        self.remember = !self.remember;
+                        self.complain(why);
+                    }
+                }
+            }
+            rule(ui);
+            if setting(ui, Glyph::Key, "Master password", End::Into("Change")).clicked {
+                self.go(Page::ChangePassword);
+            }
+        });
+    }
+
+    fn covering(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Passwords", |ui| {
+            if setting(ui, Glyph::Again, "New passwords", End::Into(&count(self.settings.make_length as u64, "character"))).clicked {
+                self.go(Page::Making(Zeroizing::default()));
+            }
+            rule(ui);
+            if let Some(to) = time(ui, Glyph::Sheets, "Clear what was copied after", &[5, 10, 15, 20, 30, 45, 60], self.settings.clear_after, seconds) {
+                self.settings.clear_after = to;
+                self.save_settings();
+            }
+            rule(ui);
+            if let Some(to) = time(ui, Glyph::Covered, "Cover a shown password after", &[0, 5, 10, 20, 30, 60], self.settings.cover_after, |many| if many == 0 { "Never".into() } else { seconds(many) }) {
+                self.settings.cover_after = to;
+                self.save_settings();
+            }
+            if platform::CAN_REMEMBER {
+                rule(ui);
+                let on = self.settings.unseen;
+                if lined(ui, Some(Glyph::Screen), "Hide from screenshots", "And from screen sharing", End::Switch(on)).clicked {
+                    if self.window.hide_from_capture(!on) {
+                        self.settings.unseen = !on;
+                        self.save_settings();
+                    } else {
+                        self.complain("Windows refused that.");
+                    }
+                }
+            }
+        });
     }
 
     /// What new passwords are made of, with one to look at. It isn't kept anywhere.
@@ -412,7 +408,7 @@ impl App {
         card(ui, |ui| {
             let now = self.settings.make_length;
             let number = now.to_string();
-            setting(ui, Glyph::Rows, SKY, "Length", End::Text(&number));
+            setting(ui, Glyph::Rows, "Length", End::Text(&number));
             let y = ui.cursor().min.y - LINE / 2.0;
             let end = ui.max_rect().max.x - 54.0;
             let to = entry::length_slider(ui, Rect::from_min_max(pos2(end - 260.0, y - 11.0), pos2(end, y + 11.0)), now);
@@ -421,12 +417,12 @@ impl App {
             }
             rule(ui);
             let on = self.settings.make_symbols;
-            if setting(ui, Glyph::Signs, SUN, "Symbols", End::Switch(on)).clicked {
+            if setting(ui, Glyph::Signs, "Symbols", End::Switch(on)).clicked {
                 (self.settings.make_symbols, again) = (!on, true);
             }
             rule(ui);
             let on = !self.settings.make_lookalikes;
-            if setting(ui, Glyph::Larger, GRAPE, "Leave out letters that look alike", End::Switch(on)).clicked {
+            if setting(ui, Glyph::Larger, "Leave out letters that look alike", End::Switch(on)).clicked {
                 (self.settings.make_lookalikes, again) = (on, true);
             }
         });
@@ -450,19 +446,19 @@ impl App {
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         card(ui, |ui| {
-            let all: [(Glyph, Color32, &str, &[&str]); 6] = [
-                (Glyph::Key, SKY, "Copy the password", &["Enter"]),
-                (Glyph::Clock, SUN, "Copy the code", &["Shift", "Enter"]),
-                (Glyph::Person, GRAPE, "Copy the username", &["Ctrl", "Enter"]),
-                (Glyph::Sliders, SLATE, "Open it, or right-click", &["Ctrl", "→"]),
-                (Glyph::Rows, ROSE, "Codes or passwords", &["Tab"]),
-                (Glyph::Door, GRASS, "Close", &["Esc"]),
+            let all: [(Glyph, &str, &[&str]); 6] = [
+                (Glyph::Key, "Copy the password", &["Enter"]),
+                (Glyph::Clock, "Copy the code", &["Shift", "Enter"]),
+                (Glyph::Person, "Copy the username", &["Ctrl", "Enter"]),
+                (Glyph::Sliders, "Open it, or right-click", &["Ctrl", "→"]),
+                (Glyph::Rows, "Codes or passwords", &["Tab"]),
+                (Glyph::Door, "Close", &["Esc"]),
             ];
-            for (at, (picture, colour, text, keys)) in all.into_iter().enumerate() {
+            for (at, (picture, text, keys)) in all.into_iter().enumerate() {
                 if at > 0 {
                     rule(ui);
                 }
-                setting(ui, picture, colour, text, End::Keys(keys));
+                setting(ui, picture, text, End::Keys(keys));
             }
         });
     }
@@ -495,17 +491,17 @@ impl App {
             ui.painter().text(pos2(spot.center().x, spot.min.y + 118.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
 
             let counts = [
-                (Glyph::Key, SKY, app.contents.logins.max(app.logins().len()), "Passwords"),
-                (Glyph::Clock, SUN, app.contents.accounts.len(), "Codes"),
-                (Glyph::Folder, GRAPE, app.contents.groups.len(), "Groups"),
+                (Glyph::Key, app.contents.logins.max(app.logins().len()), "Passwords"),
+                (Glyph::Clock, app.contents.accounts.len(), "Codes"),
+                (Glyph::Folder, app.contents.groups.len(), "Groups"),
             ];
             if notice::has_card(&app.updates) {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
                 notice::card(ui, rect, &app.updates, NAME);
             } else {
-                for ((picture, colour, many, words), rect) in counts.into_iter().zip(beside::<3>(ui, 104.0)) {
+                for ((picture, many, words), rect) in counts.into_iter().zip(beside::<3>(ui, 104.0)) {
                     ui.painter().rect_filled(rect, CornerRadius::same(14), CARD);
-                    number_tile(ui.painter(), rect, picture, colour, &counted(ui, words, app.stage.visit, many).to_string(), words);
+                    number_tile(ui.painter(), rect, picture, ICON, &counted(ui, words, app.stage.visit, many).to_string(), words);
                 }
             }
             gap(ui);
@@ -515,17 +511,17 @@ impl App {
             }
             gap(ui);
             card(ui, |ui| {
-                if setting(ui, Glyph::Keyboard, ROSE, "Keys in the popup", End::Into("")).clicked {
+                if setting(ui, Glyph::Keyboard, "Keys in the popup", End::Into("")).clicked {
                     app.go(Page::Keys);
                 }
                 rule(ui);
-                if setting(ui, Glyph::Folder, GRASS, "Files", End::Into("")).clicked {
+                if setting(ui, Glyph::Folder, "Files", End::Into("")).clicked {
                     platform::show_folder(&app.folder);
                 }
                 // The icon has no menu then, which is where this is otherwise.
                 if app.settings.icon_settings {
                     rule(ui);
-                    if setting(ui, Glyph::Power, ROSE, &format!("Quit {NAME}"), End::Into("")).clicked {
+                    if setting(ui, Glyph::Power, &format!("Quit {NAME}"), End::Into("")).clicked {
                         app.quit();
                     }
                 }
@@ -585,7 +581,7 @@ fn after_drawing(painter: &egui::Painter, middle: egui::Pos2, after: After, on: 
 }
 
 /// A setting that's a length of time. One that was set by hand in the file is offered as well.
-fn time(ui: &mut egui::Ui, picture: Glyph, colour: Color32, text: &str, offered: &[u64], now: u64, say: fn(u64) -> String) -> Option<u64> {
+fn time(ui: &mut egui::Ui, picture: Glyph, text: &str, offered: &[u64], now: u64, say: fn(u64) -> String) -> Option<u64> {
     let mut times = offered.to_vec();
     if let Err(place) = times.binary_search(&now) {
         times.insert(place, now);
@@ -593,7 +589,7 @@ fn time(ui: &mut egui::Ui, picture: Glyph, colour: Color32, text: &str, offered:
     let names: Vec<String> = times.iter().map(|t| say(*t)).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let at = times.iter().position(|t| *t == now)?;
-    setting(ui, picture, colour, text, End::Menu(&names, at)).chosen.map(|to| times[to])
+    setting(ui, picture, text, End::Menu(&names, at)).chosen.map(|to| times[to])
 }
 
 fn count(many: u64, what: &str) -> String {

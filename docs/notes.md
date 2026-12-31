@@ -13,7 +13,7 @@ One program, no installer, and online only to look for new versions if that's sw
   password in. The next page's code goes the same way.
 - **Groups:** type a group's whole name and only its logins show. Backspace leaves it. Groups are made in the settings.
 - **Settings** (the cog): add, change and remove passwords and codes, groups, import and backup, locking, how the popup looks and
-  opens, your own keys to open it, and what new passwords are made of. Rarer ones are under "Advanced options" in each section.
+  opens, your own keys to open it, and what new passwords are made of.
 - **Your own logos:** press the icon at the top of a password or code, then "Add your own logo", or drop or paste a picture there. PNG, JPG,
   WebP, BMP and ICO work. It comes by itself for everything with that name. Its small pencil says what else it goes with, such as a
   second name or a site, and removes it. Or put pictures in `%APPDATA%\Stash\logos`, named after what they're for

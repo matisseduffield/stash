@@ -796,10 +796,6 @@ fn every_option_is_kept() {
     s.settings(Section::General);
     s.click("After copying: Stay");
     s.click("Animations");
-    assert!(!s.sees("Right-click the icon"));
-    s.click("Advanced options");
-    // They come up from nothing.
-    s.wait(1);
     s.click("Right-click the icon: Settings");
     s.click("Size: Large");
     s.wait(2);
@@ -812,18 +808,18 @@ fn every_option_is_kept() {
     s.scroll(-900.0);
     s.click("After a password, offer");
     s.click("3 minutes");
-    s.click("First in the list: A to Z");
+    s.click("First: A to Z");
     s.click("Shorten Gmail");
     s.click("Hide codes");
-    s.click("Show how long");
+    s.click("Show how long they");
     s.click("Security");
-    s.click("Lock when Windows");
-    s.click("Lock when unused");
+    s.click("With Windows");
+    s.click("If unused for");
     s.click("45 minutes");
     s.click("Clear what was copied");
     s.click("5 seconds");
     s.scroll(-900.0);
-    s.click("Lock as soon as");
+    s.click("As soon as");
     s.click("Cover a shown");
     s.click("10 seconds");
     let now = saved(&s);
@@ -832,17 +828,6 @@ fn every_option_is_kept() {
     assert_eq!((now.after, now.still, now.first_look, now.order), (After::Stay, false, 8, Order::Name));
     assert_eq!((now.whole_addresses, now.hide_codes, now.count_down, now.with_windows), (true, true, false, false));
     assert_eq!((now.lock_after, now.clear_after), (45, 5));
-    assert!(now.advanced);
-    // What was chosen there stays, and can be seen, once those are out of sight again.
-    s.click("General");
-    s.click("Advanced options");
-    s.click("Security");
-    assert!(s.sees("45 minutes") && s.sees("Lock when Windows"));
-    s.click("Lock when Windows");
-    // The animations are on by now.
-    s.time += 1.0;
-    s.wait(2);
-    assert!(!s.sees("Lock when Windows"));
 }
 
 /// Accounts of nobody, for the pictures.
@@ -909,7 +894,6 @@ fn keys_of_ones_own() {
 #[test]
 fn everything_can_be_larger() {
     let mut s = mixed();
-    s.app.settings.advanced = true;
     s.settings(Section::General);
     let at = s.ctx.pixels_per_point();
     s.click("Size: Larger");
@@ -993,7 +977,6 @@ fn usernames_only_where_they_help() {
 #[test]
 fn a_shortcut_someone_else_has() {
     let mut s = mixed();
-    s.app.settings.advanced = true;
     s.settings(Section::General);
     s.click("Open from anywhere: Ctrl Alt 2");
     s.click("Alt `");
@@ -1031,7 +1014,7 @@ fn a_shortcut_never_takes_a_letter_away() {
 fn escape_closes_a_menu_before_the_settings() {
     let mut s = mixed();
     s.settings(Section::Security);
-    s.click("Lock when unused");
+    s.click("If unused for");
     assert!(s.sees("30 minutes"));
     s.keys(&[Key::Escape]);
     assert!(s.app.in_settings && !s.sees("30 minutes"));
@@ -1132,7 +1115,7 @@ fn from_the_check_to_a_password_and_back() {
 fn the_settings_move_and_then_rest() {
     let mut s = mixed();
     s.app.contents.groups = vec![group("A", &[])];
-    (s.app.settings.still, s.app.settings.advanced) = (false, true);
+    s.app.settings.still = false;
     s.app.settle();
     s.settings(Section::General);
     let rests = |s: &mut Screen, what: &str| {
@@ -1151,12 +1134,10 @@ fn the_settings_move_and_then_rest() {
     s.click("Security");
     let on_its_way = titles(&s, "Security");
     // While that is still coming in.
-    s.click("Lock when Windows");
+    s.click("With Windows");
     assert!(!s.app.settings.with_windows);
-    s.app.settings.advanced = false;
-    s.click("Lock when Windows");
-    rests(&mut s, "a line that leaves");
-    assert!(!s.sees("Lock when Windows"));
+    s.click("With Windows");
+    rests(&mut s, "a switch");
     s.app.say("Something happened.");
     s.wait(1);
     rests(&mut s, "a section");
@@ -1171,7 +1152,7 @@ fn the_settings_move_and_then_rest() {
     s.click("After copying: Stay");
     rests(&mut s, "a choice");
     s.click("Popup");
-    s.click("First in the list: A to Z");
+    s.click("First: A to Z");
     // The preview only draws again for its code.
     rests(&mut s, "the preview");
     s.click("Groups");
@@ -1409,7 +1390,7 @@ fn the_settings_fit_on_a_low_screen() {
     // 1366 x 768 at 125%, and 1920 x 1080 at 200%.
     for high in [566.0, 492.0] {
         let mut s = made_up();
-        (s.app.settings.advanced, s.high) = (true, high);
+        s.high = high;
         for section in [Section::Passwords, Section::Codes, Section::Groups, Section::General, Section::Popup, Section::Security, Section::Import, Section::Phone, Section::About] {
             s.settings(section);
             s.wait(2);
@@ -1841,8 +1822,6 @@ fn parts_of_an_earlier_export_dont_count() {
 #[test]
 fn unusual_codes_are_under_more() {
     let mut s = typing(github(), "Zebra", KEYS[0]);
-    assert!(!s.sees("More"));
-    s.app.settings.advanced = true;
     s.wait(1);
     s.click("More");
     s.click("Kind: Counter");
@@ -1858,7 +1837,6 @@ fn unusual_codes_are_under_more() {
 #[test]
 fn steam_has_a_key_of_its_own() {
     let mut s = typing(github(), "", "");
-    s.app.settings.advanced = true;
     s.wait(1);
     s.click("More");
     s.click("Kind: Steam");
@@ -2543,7 +2521,6 @@ fn closing_it_oneself_isnt_news() {
     // Closed by the lock it is, whatever page that was.
     let mut s = mixed();
     s.settings(Section::General);
-    s.click("Advanced");
     s.app.go(Page::Keys);
     s.app.lock_and_say("Locked.".into());
     s.event(Event::Opened);
