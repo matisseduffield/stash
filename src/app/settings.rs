@@ -5,8 +5,11 @@ use stash::logins::REMOVED;
 use std::mem::{Discriminant, discriminant};
 
 pub const SIZE: Vec2 = vec2(860.0, 580.0);
-const SIDE: f32 = 184.0;
-pub const LINE: f32 = 46.0;
+const SIDE: f32 = 192.0;
+pub const LINE: f32 = 40.0;
+/// The same with a second line under its words, or with its choices there because they don't fit beside them.
+const DEEP: f32 = 54.0;
+const LOW: f32 = 72.0;
 const EDGE: f32 = 24.0;
 /// The lines of the sidebar, and what one takes up along with the space under it.
 const SPOT: f32 = 34.0;
@@ -26,16 +29,16 @@ pub enum Section {
 }
 
 /// In the order they're listed: what's kept here, how it all behaves, and About at the very bottom.
-const SECTIONS: [(Section, &str, Glyph, [u8; 3]); 9] = [
-    (Section::Passwords, "Passwords", Glyph::Key, [71, 142, 247]),
-    (Section::Codes, "Codes", Glyph::Clock, [243, 156, 18]),
-    (Section::Groups, "Groups", Glyph::Folder, [157, 125, 246]),
-    (Section::General, "General", Glyph::Sliders, [107, 114, 128]),
-    (Section::Popup, "Popup", Glyph::Window, [232, 92, 140]),
-    (Section::Security, "Security", Glyph::Lock, [52, 168, 83]),
-    (Section::Import, "Backup", Glyph::Save, [14, 165, 181]),
-    (Section::Phone, "Phone", Glyph::Phone, [238, 104, 82]),
-    (Section::About, "About", Glyph::Info, [107, 114, 128]),
+const SECTIONS: [(Section, &str, Glyph); 9] = [
+    (Section::Passwords, "Passwords", Glyph::Key),
+    (Section::Codes, "Codes", Glyph::Clock),
+    (Section::Groups, "Groups", Glyph::Folder),
+    (Section::General, "General", Glyph::Sliders),
+    (Section::Popup, "Popup", Glyph::Window),
+    (Section::Security, "Security", Glyph::Lock),
+    (Section::Import, "Backup", Glyph::Save),
+    (Section::Phone, "Phone", Glyph::Phone),
+    (Section::About, "About", Glyph::Info),
 ];
 
 /// What sits at the right of a line.
@@ -197,7 +200,7 @@ impl App {
         }
         self.sidebar(ui, side);
 
-        let close = Rect::from_center_size(pos2(whole.max.x - 30.0, whole.min.y + 31.0), Vec2::splat(26.0));
+        let close = Rect::from_center_size(pos2(whole.max.x - 28.0, whole.min.y + 33.0), Vec2::splat(26.0));
         let answer = ui.interact(close, egui::Id::unique("close"), Sense::click());
         answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close settings"));
         let near = lit(ui, &answer);
@@ -210,7 +213,7 @@ impl App {
         let room = if listed { self.list_column(ui, pane) } else { pane };
         // Something in the list was pressed, so all of it is drawn again right away.
         if !listed || !self.moved {
-            let inside = if self.fills() { room } else { Rect::from_min_max(room.min + vec2(EDGE, 18.0), room.max - vec2(EDGE, 0.0)) };
+            let inside = if self.fills() { room } else { Rect::from_min_max(room.min + vec2(EDGE, 20.0), room.max - vec2(EDGE, 0.0)) };
             let deep = match &self.page {
                 Page::Settings => 0,
                 Page::Match { then, .. } if !then.is_empty() => 2,
@@ -235,19 +238,23 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut egui::Ui, side: Rect) {
         let look = look();
-        line(ui.painter(), side.min + vec2(18.0, 21.0), 140.0, NAME, bold(16.0), look.text);
+        if let Some(picture) = self.own_picture(ui.ctx()) {
+            let spot = Rect::from_center_size(side.min + vec2(33.0, 33.0), Vec2::splat(28.0));
+            ui.painter().image(picture.id(), spot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        line(ui.painter(), side.min + vec2(56.0, 23.0), 110.0, NAME, bold(16.0), look.text);
         let foot = side.max.y - 10.0 - SPOT;
         let top = |section: Section| {
             let at = SECTIONS.iter().position(|(s, ..)| *s == section).unwrap_or(0) as f32;
             match section {
                 Section::About => foot,
-                Section::Passwords | Section::Codes | Section::Groups => side.min.y + 56.0 + STEP * at,
-                _ => side.min.y + 56.0 + STEP * at + 18.0,
+                Section::Passwords | Section::Codes | Section::Groups => side.min.y + 61.0 + STEP * at,
+                _ => side.min.y + 61.0 + STEP * at + 18.0,
             }
         };
         let spot = |y: f32| Rect::from_min_size(pos2(side.min.x + 10.0, y), vec2(SIDE - 20.0, SPOT));
         let counts = [self.contents.logins.max(self.logins().len()), self.contents.accounts.len(), self.contents.groups.len()];
-        for (i, (section, name, picture, colour)) in SECTIONS.into_iter().enumerate() {
+        for (i, (section, name, picture)) in SECTIONS.into_iter().enumerate() {
             let spot = spot(top(section));
             let answer = ui.interact(spot, egui::Id::unique(("section", name)), Sense::click());
             let on = self.section == section;
@@ -258,7 +265,7 @@ impl App {
             ui.painter().rect_filled(spot.shrink2(vec2(6.0, 2.5) * (1.0 - full)), CornerRadius::same(9), white(26.0 * full));
             ring(ui, spot, 9, &answer, look.text);
             let hop = if on { (full * std::f32::consts::PI).sin() } else { 0.0 };
-            badge(ui.painter(), pos2(spot.min.x + 20.0, spot.center().y), 22.0 + 2.5 * hop, picture, tone(colour));
+            sign(ui.painter(), pos2(spot.min.x + 20.0, spot.center().y), 18.0 + 2.0 * hop, picture, ICON.lerp_to_gamma(look.text, full));
             let mut end = spot.max.x - 10.0;
             if let Some(count) = counts.get(i).filter(|n| **n > 0) {
                 end = ui.painter().text(pos2(end, spot.center().y), Align2::RIGHT_CENTER, count, medium(12.5), look.quiet.gamma_multiply(0.85)).min.x - 6.0;
@@ -365,6 +372,28 @@ impl App {
                 })
                 .inner
         })
+    }
+
+    /// Cards in two columns, each as long as it gets.
+    pub fn columns(&mut self, ui: &mut egui::Ui, left: impl FnOnce(&mut Self, &mut egui::Ui), right: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        const BETWEEN: f32 = 12.0;
+        let room = ui.available_rect_before_wrap();
+        let wide = ((room.width() - BETWEEN) / 2.0).floor();
+        let column = |ui: &mut egui::Ui, name: &str, from: f32| {
+            let mut column = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(Rect::from_min_size(pos2(from, room.min.y), vec2(wide, room.height()))));
+            column.spacing_mut().item_spacing.y = 0.0;
+            column
+        };
+        let mut first = column(ui, "left", room.min.x);
+        left(self, &mut first);
+        let mut low = first.min_rect().max.y;
+        // Something in it may have led somewhere else.
+        if !self.moved {
+            let mut second = column(ui, "right", room.max.x - wide);
+            right(self, &mut second);
+            low = low.max(second.min_rect().max.y);
+        }
+        ui.allocate_rect(Rect::from_min_max(room.min, pos2(room.max.x, low)), Sense::hover());
     }
 
     pub fn removed(&self) -> usize {
@@ -554,7 +583,6 @@ pub const GRASS: Color32 = LEAF;
 pub const SUN: Color32 = Color32::from_rgb(0xF0, 0x9A, 0x24);
 pub const GRAPE: Color32 = Color32::from_rgb(0x8B, 0x7B, 0xFF);
 pub const ROSE: Color32 = Color32::from_rgb(0xE8, 0x57, 0x8E);
-pub const SLATE: Color32 = Color32::from_rgb(0x6B, 0x72, 0x80);
 
 pub fn tone(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -575,11 +603,12 @@ pub fn pushed(ui: &egui::Ui, answer: &egui::Response) -> f32 {
     motion::turn(ui.ctx(), answer.id.with("pushed"), answer.is_pointer_button_down_on(), 0.08)
 }
 
-/// A small picture on a coloured square, as in the sidebar.
-pub fn badge(painter: &egui::Painter, centre: egui::Pos2, size: f32, picture: Glyph, colour: Color32) {
-    let spot = Rect::from_center_size(centre, Vec2::splat(size));
-    painter.rect_filled(spot, CornerRadius::same(if size > 24.0 { 7 } else { 6 }), colour);
-    glyph(painter, picture, spot.shrink(size * 0.19), Color32::WHITE);
+/// The one colour of every icon. Only logos have their own, and what says how something is.
+pub const ICON: Color32 = Color32::from_rgb(0x9C, 0xA1, 0xA6);
+
+/// A small picture around its middle.
+pub fn sign(painter: &egui::Painter, centre: egui::Pos2, size: f32, picture: Glyph, ink: Color32) {
+    glyph(painter, picture, Rect::from_center_size(centre, Vec2::splat(size)), ink);
 }
 
 pub fn pane_title(ui: &mut egui::Ui, text: &str, sub: &str) {
@@ -588,7 +617,7 @@ pub fn pane_title(ui: &mut egui::Ui, text: &str, sub: &str) {
     if !sub.is_empty() {
         ui.add(egui::Label::new(RichText::new(sub).color(look().quiet).font(medium(13.0))));
     }
-    ui.add_space(8.0);
+    ui.add_space(20.0);
 }
 
 /// The title of a page further in. True when its arrow is clicked.
@@ -615,7 +644,7 @@ pub fn about(ui: &mut egui::Ui, text: &str) {
 }
 
 pub fn gap(ui: &mut egui::Ui) {
-    ui.add_space(14.0 - ui.spacing().item_spacing.y);
+    ui.add_space(12.0 - ui.spacing().item_spacing.y);
 }
 
 /// A few quiet words over a card, about what's in it.
@@ -651,6 +680,17 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
             add(ui)
         })
         .inner
+}
+
+/// A card with a name.
+pub fn group<R>(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    card(ui, |ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        line(ui.painter(), rect.min + vec2(14.0, 10.0), rect.width() - 28.0, name, bold(13.0), look().quiet);
+        let inside = add(ui);
+        ui.add_space(5.0);
+        inside
+    })
 }
 
 pub fn rule(ui: &mut egui::Ui) {
@@ -755,13 +795,20 @@ pub fn entry(ui: &mut egui::Ui, text: &str, sub: &str, end: End<'_>) -> Hit {
 }
 
 /// The same with a drawing of what it's about.
-pub fn setting(ui: &mut egui::Ui, picture: Glyph, colour: Color32, text: &str, end: End<'_>) -> Hit {
-    lined(ui, Some((picture, colour)), text, "", end)
+pub fn setting(ui: &mut egui::Ui, picture: Glyph, text: &str, end: End<'_>) -> Hit {
+    lined(ui, Some(picture), text, "", end)
 }
 
-pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, sub: &str, end: End<'_>) -> Hit {
+pub fn lined(ui: &mut egui::Ui, picture: Option<Glyph>, text: &str, sub: &str, end: End<'_>) -> Hit {
     let look = look();
-    let height = if !sub.is_empty() { 56.0 } else if picture.is_some() { LINE } else { 43.0 };
+    let start = if picture.is_some() { 41.0 } else { 14.0 };
+    let low = picture.is_some() && end.widest(ui) + start + 26.0 + ui.painter().layout_no_wrap(text.to_owned(), medium(14.0), look.text).size().x > ui.available_width();
+    let height = match picture {
+        _ if low => LOW,
+        Some(_) if sub.is_empty() => LINE,
+        Some(_) => DEEP,
+        None => if sub.is_empty() { 43.0 } else { 56.0 },
+    };
     let whole = matches!(end, End::Switch(_) | End::Into(_));
     let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), height), if whole { Sense::click() } else { Sense::hover() });
     let mut hit = Hit { clicked: whole && answer.clicked(), chosen: None };
@@ -773,8 +820,11 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
             None => egui::WidgetInfo::labeled(egui::Role::Button, true, text),
         });
     }
-    let mid = rect.center().y;
-    let right = rect.max.x - 14.0;
+    // What's chosen from goes from edge to edge if it's below the words.
+    let under = low.then(|| Rect::from_min_max(pos2(rect.min.x + 13.0, rect.max.y - 36.0), pos2(rect.max.x - 13.0, rect.max.y - 8.0)));
+    let words = if low { rect.min.y + 19.0 } else { rect.center().y };
+    let mid = under.map_or(words, |under| under.center().y);
+    let right = rect.max.x - 13.0;
     let mut edge = right;
     match end {
         End::Nothing => {}
@@ -785,7 +835,7 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
             edge = ui.painter().text(pos2(edge, mid), Align2::RIGHT_CENTER, value, medium(13.5), look.quiet).min.x;
         }
         End::Switch(on) => {
-            edge = toggle(ui, answer.id, pos2(right, mid), 24.0, on).min.x;
+            edge = toggle(ui, answer.id, pos2(right, mid), 20.0, on).min.x;
             if hit.clicked {
                 sound::play(Sound::Switch);
             }
@@ -795,13 +845,19 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
         }
         End::Keys(keys) => edge = caps(ui.painter(), pos2(right, mid), keys),
         End::Choice(options, at) => {
-            let width = |text: &&str| ui.painter().layout_no_wrap((*text).to_owned(), bold(13.0), look.text).size().x;
-            let each = motion::near(ui.ctx(), (options.iter().map(width).fold(0.0, f32::max) + 24.0).max(40.0));
-            let track = Rect::from_min_max(pos2(right - each * options.len() as f32 - 6.0, mid - 14.5), pos2(right, mid + 14.5));
+            let sizes: Vec<f32> = options.iter().map(|text| word(ui, text, bold(12.5))).collect();
+            let least = sizes.iter().sum::<f32>();
+            let track = under.unwrap_or_else(|| {
+                let own = word(ui, text, medium(14.0));
+                let around = ((rect.width() - start - own - 25.0 - least - 6.0) / options.len() as f32).clamp(AROUND.0, AROUND.1).floor();
+                Rect::from_min_max(pos2(right - least - around * options.len() as f32 - 6.0, mid - 14.0), pos2(right, mid + 14.0))
+            });
+            let around = (track.width() - 6.0 - least) / options.len() as f32;
             ui.painter().rect_filled(track, CornerRadius::same(9), Color32::from_black_alpha(90));
-            let place = |i: f32| Rect::from_min_size(pos2(track.min.x + 3.0 + each * i, track.min.y + 3.0), vec2(each, 23.0));
-            for (i, option) in options.iter().enumerate() {
-                let spot = place(i as f32);
+            let mut from = track.min.x + 3.0;
+            for (i, (option, size)) in options.iter().zip(sizes).enumerate() {
+                let spot = Rect::from_min_size(pos2(from, track.min.y + 3.0), vec2(size + around, track.height() - 6.0));
+                from = spot.max.x;
                 // It grows from the middle of whatever is chosen.
                 let on = motion::turn(ui.ctx(), answer.id.with(("chosen", i)), i == at, motion::QUICK);
                 ui.painter().rect_filled(spot.shrink2(vec2(9.0, 5.0) * (1.0 - on)), CornerRadius::same(7), Color32::from_rgb(0x4A, 0x50, 0x54).gamma_multiply(on));
@@ -811,7 +867,7 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
                     ui.painter().rect_stroke(spot, CornerRadius::same(7), Stroke::new(1.0, white(120.0)), egui::StrokeKind::Inside);
                 }
                 let ink = look.quiet.lerp_to_gamma(look.text, if i == at { 1.0 } else { lit(ui, &choice) });
-                ui.painter().text(spot.center(), Align2::CENTER_CENTER, option, if i == at { bold(13.0) } else { medium(13.0) }, ink);
+                ui.painter().text(spot.center(), Align2::CENTER_CENTER, option, bold(12.5), ink);
                 if choice.clicked() && i != at {
                     hit.chosen = Some(i);
                 }
@@ -821,13 +877,17 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
         End::Menu(options, at) => {
             let width = |text: &&str| ui.painter().layout_no_wrap((*text).to_owned(), medium(13.5), look.text).size().x;
             let shown = options.get(at).copied().unwrap_or_default();
-            let spot = Rect::from_min_max(pos2(right - width(&shown) - 33.0, mid - 14.0), pos2(right + 4.0, mid + 14.0));
+            let spot = under.unwrap_or_else(|| Rect::from_min_max(pos2(right - width(&shown) - 33.0, mid - 14.0), pos2(right + 4.0, mid + 14.0)));
             let press = ui.interact(spot, answer.id.with("menu"), Sense::click());
             press.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{text}: {shown}")));
             let near = lit(ui, &press);
-            ui.painter().rect_filled(spot, CornerRadius::same(8), white(16.0 * near));
+            behind(ui, spot, low, near);
             ring(ui, spot, 8, &press, look.text);
-            ui.painter().text(pos2(spot.max.x - 28.0, mid), Align2::RIGHT_CENTER, shown, medium(13.5), look.text);
+            if low {
+                ui.painter().text(pos2(spot.min.x + 12.0, mid), Align2::LEFT_CENTER, shown, medium(13.5), look.text);
+            } else {
+                ui.painter().text(pos2(spot.max.x - 28.0, mid), Align2::RIGHT_CENTER, shown, medium(13.5), look.text);
+            }
             arrows(ui, spot, near);
             let names: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
             let wide = (options.iter().map(width).fold(0.0, f32::max) + 48.0).max(spot.width());
@@ -841,11 +901,11 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
             // Off, and the way to keys that aren't in the list, are only words.
             let words = |i: usize| options[i].is_empty() || options[i].len() == 1;
             let wide = |i: usize| if words(i) { ui.painter().layout_no_wrap(name(i), medium(13.5), look.text).size().x } else { caps_width(ui.painter(), &options[i]) };
-            let spot = Rect::from_min_max(pos2(right - wide(at) - 32.0, mid - 15.0), pos2(right + 4.0, mid + 15.0));
+            let spot = under.unwrap_or_else(|| Rect::from_min_max(pos2(right - wide(at) - 32.0, mid - 15.0), pos2(right + 4.0, mid + 15.0)));
             let press = ui.interact(spot, answer.id.with("menu"), Sense::click());
             press.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{text}: {}", name(at))));
             let near = lit(ui, &press);
-            ui.painter().rect_filled(spot, CornerRadius::same(8), white(16.0 * near));
+            behind(ui, spot, low, near);
             ring(ui, spot, 8, &press, look.text);
             let draw = |painter: &egui::Painter, end: egui::Pos2, i: usize| {
                 if words(i) {
@@ -854,7 +914,7 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
                     caps(painter, end, &options[i]);
                 }
             };
-            draw(ui.painter(), pos2(spot.max.x - 28.0, mid), at);
+            draw(ui.painter(), pos2(if low { spot.min.x + 9.0 + wide(at) } else { spot.max.x - 28.0 }, mid), at);
             arrows(ui, spot, near);
             let names: Vec<String> = (0..options.len()).map(name).collect();
             let most = (0..options.len()).map(wide).fold(0.0, f32::max) + 44.0;
@@ -868,18 +928,49 @@ pub fn lined(ui: &mut egui::Ui, picture: Option<(Glyph, Color32)>, text: &str, s
     if hit.chosen.is_some() {
         sound::play(Sound::Switch);
     }
-    let start = if picture.is_some() { 50.0 } else { 14.0 };
-    if let Some((picture, colour)) = picture {
-        badge(ui.painter(), pos2(rect.min.x + 25.0, mid), 26.0, picture, colour);
+    if low {
+        edge = rect.max.x;
     }
-    let room = edge - rect.min.x - start - 14.0;
+    if let Some(picture) = picture {
+        glyph(ui.painter(), picture, Rect::from_center_size(pos2(rect.min.x + 23.0, words), Vec2::splat(18.0)), ICON);
+    }
+    let room = edge - rect.min.x - start - if low { 14.0 } else { 6.0 };
     if sub.is_empty() {
-        line(ui.painter(), pos2(rect.min.x + start, mid - 9.0), room, text, medium(14.0), look.text);
+        line(ui.painter(), pos2(rect.min.x + start, words - 9.0), room, text, medium(14.0), look.text);
     } else {
-        line(ui.painter(), pos2(rect.min.x + start, rect.min.y + 9.0), room, text, medium(14.0), look.text);
-        line(ui.painter(), pos2(rect.min.x + start, rect.min.y + 30.0), room, sub, medium(12.0), look.quiet);
+        let top = words - if picture.is_some() { 17.0 } else { 19.0 };
+        line(ui.painter(), pos2(rect.min.x + start, top), room, text, medium(14.0), look.text);
+        line(ui.painter(), pos2(rect.min.x + start, top + if picture.is_some() { 18.5 } else { 21.0 }), room, sub, medium(12.0), look.quiet);
     }
     hit
+}
+
+/// How wide some words are.
+fn word(ui: &egui::Ui, text: &str, font: egui::FontId) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x.ceil()
+}
+
+/// Around each word of a few to choose from: this much at least, and at most.
+const AROUND: (f32, f32) = (15.0, 22.0);
+
+impl End<'_> {
+    /// How much room it takes at the end of a line whatever is chosen, so that a line never changes its height.
+    fn widest(&self, ui: &egui::Ui) -> f32 {
+        match self {
+            End::Choice(options, _) => options.iter().map(|option| word(ui, option, bold(12.5)) + AROUND.0).sum::<f32>() + 6.0,
+            End::Menu(options, _) => options.iter().map(|option| word(ui, option, medium(13.5))).fold(0.0, f32::max) + 33.0,
+            End::KeyMenu(options, _) => options.iter().map(|keys| caps_width(ui.painter(), keys)).fold(0.0, f32::max) + 32.0,
+            _ => 0.0,
+        }
+    }
+}
+
+/// What a menu opens from. Below the words it can be seen even if nobody points at it.
+fn behind(ui: &egui::Ui, spot: Rect, low: bool, near: f32) {
+    if low {
+        ui.painter().rect_filled(spot, CornerRadius::same(9), Color32::from_black_alpha(90));
+    }
+    ui.painter().rect_filled(spot, CornerRadius::same(if low { 9 } else { 8 }), white(if low { 9.0 } else { 16.0 } * near));
 }
 
 /// A button at the end of a line. Whether it was pressed, and where it starts.
@@ -936,10 +1027,11 @@ pub fn pick_tile(ui: &egui::Ui, rect: Rect, about: &str, words: &str, on: bool) 
     let on = motion::turn(ui.ctx(), answer.id.with("on"), on, motion::QUICK);
     let painter = ui.painter();
     let spot = rect.shrink(1.5 * pushed(ui, &answer));
-    let ground = CARD.lerp_to_gamma(Color32::WHITE, 0.045 * lit(ui, &answer) * (1.0 - on)).lerp_to_gamma(CARD.lerp_to_gamma(look::BLUE, 0.17), on);
+    // On a card, so a little lighter than it.
+    let ground = Color32::from_rgb(0x2A, 0x2E, 0x31).lerp_to_gamma(Color32::WHITE, 0.045 * lit(ui, &answer) * (1.0 - on)).lerp_to_gamma(Color32::from_rgb(0x1F, 0x2B, 0x40), on);
     painter.rect(spot, CornerRadius::same(14), ground, Stroke::new(1.5, look::BLUE.gamma_multiply(on)), egui::StrokeKind::Inside);
     ring(ui, spot, 14, &answer, look().text);
-    painter.text(pos2(rect.center().x, rect.max.y - 21.0), Align2::CENTER_CENTER, words, bold(13.0), look().text);
+    painter.text(pos2(rect.center().x, rect.max.y - 17.0), Align2::CENTER_CENTER, words, bold(12.5), look().text);
     if answer.clicked() {
         sound::play(Sound::Switch);
     }
@@ -965,10 +1057,10 @@ pub fn counted(ui: &egui::Ui, about: &str, visit: u32, many: usize) -> usize {
 }
 
 /// A tile with a number on it, and what there are that many of.
-pub fn number_tile(painter: &egui::Painter, rect: Rect, picture: Glyph, colour: Color32, number: &str, words: &str) {
-    badge(painter, rect.min + vec2(27.0, 27.0), 26.0, picture, colour);
-    line(painter, rect.min + vec2(14.0, 51.0), rect.width() - 28.0, number, bold(17.0), look().text);
-    line(painter, rect.min + vec2(14.0, 74.0), rect.width() - 28.0, words, medium(12.5), look().quiet);
+pub fn number_tile(painter: &egui::Painter, rect: Rect, picture: Glyph, ink: Color32, number: &str, words: &str) {
+    sign(painter, rect.min + vec2(27.0, 27.0), 18.0, picture, ink);
+    line(painter, pos2(rect.min.x + 14.0, rect.max.y - 53.0), rect.width() - 28.0, number, bold(17.0), look().text);
+    line(painter, pos2(rect.min.x + 14.0, rect.max.y - 30.0), rect.width() - 28.0, words, medium(12.5), look().quiet);
 }
 
 pub fn logo(painter: &egui::Painter, spot: Rect, picture: Option<&egui::TextureHandle>, name: &str) {
@@ -1100,8 +1192,9 @@ pub fn glyph(painter: &egui::Painter, which: Glyph, spot: Rect, ink: Color32) {
             path(&[(4.4, 20.0), (19.6, 20.0)]);
         }
         Glyph::Info => {
-            blob(12.0, 5.6, 1.9);
-            path(&[(12.0, 10.4), (12.0, 19.4)]);
+            ring(12.0, 12.0, 8.8);
+            blob(12.0, 8.2, 1.3);
+            path(&[(12.0, 11.6), (12.0, 16.0)]);
         }
         Glyph::Power => {
             path(&arc(12.0, 12.8, 8.0, 38.0, 322.0));

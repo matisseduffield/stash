@@ -43,7 +43,7 @@ impl App {
         }
         if self.passwords.is_none() {
             card(ui, |ui| {
-                if setting(ui, Glyph::Shield, GRASS, "Check your passwords", End::Button("Unlock")).clicked {
+                if setting(ui, Glyph::Shield, "Check your passwords", End::Button("Unlock")).clicked {
                     self.go(Page::Unlock);
                 }
             });
@@ -54,10 +54,9 @@ impl App {
             (Kind::Short, Glyph::Key, "Short", short(self.logins()).len()),
             (Kind::Easy, Glyph::Find, "Easy to guess", self.easy().len()),
         ];
-        for ((kind, picture, words, many), rect) in all.into_iter().zip(beside::<3>(ui, 104.0)) {
+        for ((kind, picture, words, many), rect) in all.into_iter().zip(beside::<3>(ui, 96.0)) {
             let answer = tiles::pressable(ui, ui.painter(), rect, words, &format!("{words}: {many}"), many > 0);
-            let colour = if many == 0 { GRASS } else { SUN };
-            number_tile(ui.painter(), rect, if many == 0 { Glyph::Tick } else { picture }, colour, &if many == 0 { "None".to_owned() } else { counted(ui, words, self.stage.visit, many).to_string() }, words);
+            number_tile(ui.painter(), rect, if many == 0 { Glyph::Tick } else { picture }, settings::ICON, &if many == 0 { "None".to_owned() } else { counted(ui, words, self.stage.visit, many).to_string() }, words);
             if many > 0 {
                 let ink = look().quiet.lerp_to_gamma(look().text, tiles::over(ui, &answer));
                 glyph(ui.painter(), Glyph::Right, Rect::from_center_size(pos2(rect.max.x - 19.0, rect.min.y + 27.0), Vec2::splat(13.0)), ink);

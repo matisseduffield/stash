@@ -29,11 +29,6 @@ const PLAIN: [&str; 36] = [
 impl Shortcut {
     pub const ALL: [Self; 6] = [Self::CtrlAlt2, Self::CtrlAltS, Self::CtrlAltSpace, Self::CtrlShiftSpace, Self::AltBacktick, Self::Off];
 
-    /// The others are only offered to those who ask for more.
-    pub fn is_usual(self) -> bool {
-        !matches!(self, Self::CtrlAltSpace | Self::AltBacktick)
-    }
-
     pub fn keys(self) -> Vec<&'static str> {
         match self {
             Self::CtrlAlt2 => vec!["Ctrl", "Alt", "2"],

@@ -641,13 +641,13 @@ impl App {
             if shown.is_empty() && hints.is_empty() {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if locked || (self.passwords.is_some() && self.tab() != Tab::Codes) { welcome::WIDE } else { 0.0 }), Sense::hover());
                 if locked {
-                    if welcome::wide(ui, rect, Glyph::Lock, settings::SLATE, "Unlock passwords", "To look through them too") {
+                    if welcome::wide(ui, rect, Glyph::Lock, "Unlock passwords", "To look through them too") {
                         self.note = None;
                         self.go(Page::Unlock);
                         return;
                     }
                 } else if rect.height() > 0.0 {
-                    if welcome::wide(ui, rect, Glyph::Key, welcome::BLUE, &format!("Save a password for {typed}"), "Nothing matches") {
+                    if welcome::wide(ui, rect, Glyph::Key, &format!("Save a password for {typed}"), "Nothing matches") {
                         self.open_settings(Section::Passwords);
                         // Something there may not be saved yet, and that comes first.
                         if matches!(self.page, Page::Settings) {

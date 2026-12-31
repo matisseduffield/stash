@@ -126,29 +126,21 @@ pub const WALL: Color32 = Color32::from_rgb(0x4A, 0x45, 0x66);
 fn pictures() {
     let folder = PathBuf::from(std::env::var_os("STASH_PICTURES").expect("STASH_PICTURES says where they go"));
     let save = |name: &str, s: &Screen| s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join(format!("{name}.png"))).unwrap();
-    let start = |advanced: bool| {
-        let mut s = made_up();
-        s.app.settings.advanced = advanced;
-        s
-    };
     std::thread::scope(|all| {
         for (section, name) in [(Section::General, "1 general"), (Section::Popup, "2 popup"), (Section::Security, "3 security"), (Section::About, "5 about")] {
-            let (save, start) = (&save, &start);
+            let save = &save;
             all.spawn(move || {
-                let mut s = start(false);
+                let mut s = made_up();
                 s.settings(section);
                 save(name, &s);
                 if section != Section::About {
-                    let mut s = start(true);
-                    s.settings(section);
-                    save(&format!("{name} advanced"), &s);
                     s.scroll(-900.0);
-                    save(&format!("{name} advanced below"), &s);
+                    save(&format!("{name} below"), &s);
                 }
             });
         }
         all.spawn(|| {
-            let mut s = start(false);
+            let mut s = made_up();
             for (name, stage) in [("found", renew::Stage::Found), ("getting", renew::Stage::Getting(62)), ("trouble", renew::Stage::Trouble("No internet".into())), ("done", renew::Stage::Done)] {
                 tests::found(&s, stage);
                 for (page, title) in [(Page::List, "list"), (Page::News, "page")] {
@@ -166,7 +158,7 @@ fn pictures() {
             save("update locked", &s);
         });
         all.spawn(|| {
-            let mut s = start(false);
+            let mut s = made_up();
             save("0 popup", &s);
             s.event(Event::Menu);
             save("0 menu", &s);
@@ -176,16 +168,16 @@ fn pictures() {
             s.app.lock_up(true);
             s.event(Event::Menu);
             save("0 menu locked", &s);
-            let mut s = start(false);
+            let mut s = made_up();
             s.app.settings.icon_settings = true;
             s.settings(Section::About);
             save("5 about with quit", &s);
-            let mut s = start(false);
+            let mut s = made_up();
             s.settings(Section::Import);
             save("4 backup", &s);
         });
         all.spawn(|| {
-            let mut s = start(false);
+            let mut s = made_up();
             s.app.settings.second = Some(std::env::temp_dir().join("Backups"));
             s.settings(Section::Import);
             save("4 backup elsewhere", &s);

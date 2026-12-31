@@ -1,6 +1,6 @@
 //! Going back to an earlier copy: when the file is damaged or gone, or after a mistake.
 
-use super::settings::{CARD, badge, card, glyph, hover, lit, pill, ring, rule, tone};
+use super::settings::{CARD, ICON, card, glyph, hover, lit, pill, ring, rule, sign};
 use super::*;
 use stash::vault::{Saved, Spare, Which};
 
@@ -204,10 +204,10 @@ fn copy_line(ui: &mut egui::Ui, place: Option<usize>, spare: &Spare) -> bool {
     let (name, sub) = named(spare);
     let (rect, answer) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), if place.is_some() { Sense::click() } else { Sense::hover() });
     let y = rect.center().y;
-    let (picture, colour) = match spare.kind {
-        Which::Latest => (Glyph::Save, [14, 165, 181]),
-        Which::Daily => (Glyph::Clock, [243, 156, 18]),
-        Which::Aside => (Glyph::Folder, [107, 114, 128]),
+    let picture = match spare.kind {
+        Which::Latest => Glyph::Save,
+        Which::Daily => Glyph::Clock,
+        Which::Aside => Glyph::Folder,
     };
     if place.is_some() {
         answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
@@ -216,7 +216,7 @@ fn copy_line(ui: &mut egui::Ui, place: Option<usize>, spare: &Spare) -> bool {
         let ink = look().quiet.lerp_to_gamma(look().text, lit(ui, &answer));
         glyph(ui.painter(), Glyph::Right, Rect::from_center_size(pos2(rect.max.x - 19.0, y), Vec2::splat(13.0)), ink);
     }
-    badge(ui.painter(), pos2(rect.min.x + 26.0, y), 22.0, picture, tone(colour));
+    sign(ui.painter(), pos2(rect.min.x + 26.0, y), 18.0, picture, ICON);
     line(ui.painter(), pos2(rect.min.x + 50.0, y - 17.5), rect.width() - 90.0, &name, medium(14.0), look().text);
     line(ui.painter(), pos2(rect.min.x + 50.0, y + 1.0), rect.width() - 90.0, sub, medium(12.0), look().quiet);
     answer.clicked()
