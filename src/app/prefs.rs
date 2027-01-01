@@ -482,26 +482,26 @@ impl App {
 
     pub fn about(&mut self, ui: &mut egui::Ui) {
         self.section(ui, "About", |app, ui| {
-            let (spot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 128.0), Sense::hover());
+            let (spot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 171.0), Sense::hover());
             if let Some(picture) = app.own_picture(ui.ctx()) {
                 let icon = Rect::from_center_size(pos2(spot.center().x, spot.min.y + 32.0), Vec2::splat(72.0));
                 ui.painter().image(picture.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
-            ui.painter().text(pos2(spot.center().x, spot.min.y + 86.0), Align2::CENTER_CENTER, NAME, bold(20.0), look().text);
-            ui.painter().text(pos2(spot.center().x, spot.min.y + 109.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
-
-            let counts = [
-                (Glyph::Key, app.contents.logins.max(app.logins().len()), "Passwords"),
-                (Glyph::Clock, app.contents.accounts.len(), "Codes"),
-                (Glyph::Folder, app.contents.groups.len(), "Groups"),
-            ];
+            ui.painter().text(pos2(spot.center().x, spot.min.y + 85.0), Align2::CENTER_CENTER, NAME, bold(20.0), look().text);
+            ui.painter().text(pos2(spot.center().x, spot.min.y + 107.0), Align2::CENTER_CENTER, format!("Version {VERSION}"), medium(13.0), look().quiet);
+            let mut pressed = links::row(ui, pos2(spot.center().x, spot.min.y + 141.0), NAME, VERSION);
             if notice::has_card(&app.updates) {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
                 notice::card(ui, rect, &app.updates, NAME);
             } else {
-                for ((picture, many, words), rect) in counts.into_iter().zip(beside::<3>(ui, 104.0)) {
-                    ui.painter().rect_filled(rect, CornerRadius::same(14), CARD);
-                    number_tile(ui.painter(), rect, picture, ICON, &counted(ui, words, app.stage.visit, many).to_string(), words);
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), links::NEWS), Sense::hover());
+                pressed = pressed.or(links::news(ui, rect, NAME, CHANGELOG));
+            }
+            if let Some(address) = pressed {
+                sound::play(Sound::Switch);
+                // A test presses them too.
+                if !cfg!(test) {
+                    app.open_link(&address);
                 }
             }
             gap(ui);
@@ -531,6 +531,14 @@ impl App {
             });
             remark(ui, "Stash never sends what you keep here. The logos come from Dashboard Icons, SVG Logos and Simple Icons, and belong to their companies.");
         });
+    }
+
+    /// One of the links below the version. All of them are Stash's own, and nothing that's kept in here is part of one.
+    fn open_link(&mut self, address: &str) {
+        let opened = if address.starts_with("mailto:") { platform::write_to(address) } else { platform::open_page(address) };
+        if let Err(why) = opened {
+            self.problem = why;
+        }
     }
 
     pub fn own_picture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
