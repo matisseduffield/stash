@@ -3041,30 +3041,30 @@ fn where_the_icon_was_is_saved_once_it_closes() {
 fn the_icon_has_a_menu() {
     let mut s = mixed();
     s.event(Event::Menu);
-    for name in ["Open Stash", "Lock now", "Settings", "Quit Stash"] {
+    for name in ["Lock", "Settings", "Quit"] {
         assert!(s.sees(name), "{name}");
     }
     assert!(!s.sees("Netflix") && s.app.goes_by_itself());
     // Enter copies nothing from the list that's under it.
     s.keys(&[Key::Enter]);
     assert!(s.app.copied.is_none() && s.app.menu);
-    s.click("Open Stash");
-    assert!(!s.app.menu && s.sees("Netflix"));
-    s.event(Event::Menu);
     s.click("Settings");
     assert!(s.app.in_settings && !s.app.menu && !s.sees("Quit"));
     s.event(Event::Menu);
-    s.click("Lock now");
+    s.click("Lock");
     assert!(s.app.passwords.is_none() && s.app.lock.is_none() && !s.app.menu);
-    // Locked, it shows nothing but the way in and the way out.
+    // Locked, there's nothing left to lock, and the settings ask for the password first.
     s.event(Event::Menu);
-    assert!(s.sees("Open Stash") && s.sees("Quit Stash") && !s.sees("Settings") && !s.sees("Lock now"));
+    assert!(s.sees("Settings") && s.sees("Quit") && !s.sees("Lock"));
+    s.click("Settings");
+    assert!(!s.app.in_settings && !s.app.menu && s.app.lock.is_none());
+    s.event(Event::Menu);
     s.keys(&[Key::Escape]);
     assert!(!s.app.menu);
     s.event(Event::Opened);
-    assert!(!s.sees("Quit Stash") && matches!(s.app.page, Page::Locked));
+    assert!(!s.sees("Quit") && matches!(s.app.page, Page::Locked));
     s.event(Event::Menu);
-    s.click("Quit Stash");
+    s.click("Quit");
     assert!(s.app.quitting);
 }
 
@@ -3078,7 +3078,7 @@ fn quitting_from_the_menu_loses_nothing() {
     }
     s.wait(1);
     s.event(Event::Menu);
-    s.click("Quit Stash");
+    s.click("Quit");
     assert!(!s.app.quitting && !s.app.menu && s.note().contains("isn't saved yet"), "{}", s.note());
 }
 
@@ -3136,7 +3136,7 @@ fn changes_lost_to_the_lock_are_told_about_from_the_popup_too() {
 fn locking_from_the_menu_says_what_became_of_a_change() {
     let mut s = half_changed();
     s.event(Event::Menu);
-    s.click("Lock now");
+    s.click("Lock");
     s.event(Event::Opened);
     assert_eq!(s.note(), "It locked before your changes were saved.");
     // One with a password in it was saved, and that's worth knowing.
@@ -3144,7 +3144,7 @@ fn locking_from_the_menu_says_what_became_of_a_change() {
     s.click("New password");
     s.write("Zed");
     s.event(Event::Menu);
-    s.click("Lock now");
+    s.click("Lock");
     s.event(Event::Opened);
     assert!(s.note().starts_with("Zed wasn't saved yet"), "{:?}", s.note());
 }
@@ -3432,4 +3432,48 @@ fn the_log_starts_with_this_version() {
     let (version, line) = links::newest(CHANGELOG).expect("CHANGELOG.md has no newest version");
     assert_eq!(version, VERSION, "CHANGELOG.md doesn't have this version yet");
     assert!(line.chars().count() <= 60 && !line.contains(['*', '`', '[', '#']), "{line}");
+}
+
+#[test]
+fn settings_asked_for_while_its_locked_come_after_the_password() {
+    for from_the_menu in [false, true] {
+        let mut s = mixed();
+        s.app.leave();
+        s.app.lock_up(true);
+        if from_the_menu {
+            s.event(Event::Menu);
+            s.app.to_settings();
+            s.wait(2);
+            assert!(!s.app.menu);
+        } else {
+            s.event(Event::Opened);
+            s.event(Event::Settings);
+        }
+        assert!(!s.app.in_settings && s.app.lock.is_none() && matches!(s.app.page, Page::Locked), "nothing to see without the password");
+        s.write("wrong");
+        s.keys(&[Key::Enter]);
+        s.wait(5);
+        assert!(!s.app.in_settings && s.app.lock.is_none());
+        s.app.first.clear();
+        s.write("correct horse");
+        s.keys(&[Key::Enter]);
+        s.wait(5);
+        assert!(s.app.lock.is_some() && s.app.in_settings && s.app.section == Section::General);
+    }
+}
+
+#[test]
+fn settings_asked_for_while_its_locked_dont_come_another_time() {
+    let mut s = mixed();
+    s.app.leave();
+    s.app.lock_up(true);
+    s.event(Event::Opened);
+    s.event(Event::Settings);
+    assert!(s.app.settings_next);
+    s.app.leave();
+    s.event(Event::Opened);
+    s.write("correct horse");
+    s.keys(&[Key::Enter]);
+    s.wait(5);
+    assert!(s.app.lock.is_some() && !s.app.in_settings, "the popup was opened this time");
 }

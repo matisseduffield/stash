@@ -2,6 +2,12 @@
 
 For Windows. Stash for Android has [its own list](android/CHANGELOG.md).
 
+## 1.9.3 · 1 January 2027
+A smaller right-click menu
+- The icon's menu has Lock, Settings and Quit. Everything else is in the app itself
+- A middle click on the icon opens the settings
+- Settings is in the menu while Stash is locked too. It asks for your password first
+
 ## 1.9.2 · 1 January 2027
 Clearer words, and a way to get the phone app
 - The Phone page shows where to get Stash for Android

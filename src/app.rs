@@ -444,6 +444,8 @@ pub struct App {
     group: Option<usize>,
     declined: String,
     in_settings: bool,
+    /// The settings were asked for while it was locked. They come once it's open, unless the popup was put away meanwhile.
+    settings_next: bool,
     section: Section,
     stage: settings::Stage,
     browse: browse::Browse,
@@ -616,6 +618,7 @@ impl App {
             group: None,
             declined: String::new(),
             in_settings: false,
+            settings_next: false,
             section: Section::General,
             stage: settings::Stage::default(),
             browse: Default::default(),
@@ -1064,6 +1067,7 @@ impl App {
     }
 
     fn leave(&mut self) {
+        self.settings_next = false;
         self.stop_asking();
         self.forget_typed();
         // What was typed is gone, so nobody needs to hear about it next time.
@@ -1441,6 +1445,7 @@ impl App {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Opened | Event::Menu => {
+                    self.settings_next = false;
                     self.tell_phone();
                     self.stop_asking();
                     self.sheet = None;
@@ -1495,12 +1500,8 @@ impl App {
                     }
                 }
                 Event::Settings => {
-                    // Only what's open has any to show. Otherwise the popup asks for the password first.
-                    if self.lock.is_some() && !self.in_settings {
-                        // The popup would have said it, but it came and went at once. An import that was waiting is there again.
-                        let said = self.note.take().filter(|_| self.waiting_import.is_none());
-                        self.open_settings(Section::General);
-                        self.note = said;
+                    if !self.in_settings {
+                        self.to_settings();
                     }
                 }
                 Event::Closed => {
@@ -1538,6 +1539,21 @@ impl App {
         }
         self.hear_filled();
         self.hear_answer();
+    }
+
+    /// From the popup or its menu to the settings. Only what's open has any to show, so while it's locked the password comes first.
+    pub fn to_settings(&mut self) {
+        if self.lock.is_none() {
+            if self.menu {
+                self.leave_menu();
+            }
+            self.settings_next = matches!(self.page, Page::Locked);
+            return;
+        }
+        // The popup would have said this, but it came and went at once. An import that was waiting is there again.
+        let said = self.note.take().filter(|_| self.waiting_import.is_none());
+        self.open_settings(Section::General);
+        self.note = said;
     }
 
     /// Whether something isn't saved that would be gone.
@@ -1749,7 +1765,9 @@ impl App {
             return;
         }
         let mut height = 0.0;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(MARGIN)).show(ui, |ui| {
+        // The menu is smaller than the rest.
+        let (wide, edge) = if self.menu { (menu::MENU, menu::EDGE) } else { (WIDTH, MARGIN) };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(edge)).show(ui, |ui| {
             let mut above = 0.0;
             if !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::asks(&ctx) {
                 above = notice::ASK;
@@ -1764,7 +1782,7 @@ impl App {
                 }
             }
             let body = ui.scope(|ui| {
-                ui.set_width(WIDTH - 2.0 * MARGIN);
+                ui.set_width(wide - 2.0 * edge);
                 self.noted = false;
                 if self.menu {
                     self.menu_page(ui);
@@ -1777,10 +1795,10 @@ impl App {
                     self.draw_note(ui);
                 }
             });
-            height = above + body.response.rect.height() + 2.0 * MARGIN;
+            height = above + body.response.rect.height() + 2.0 * edge;
             if let Some(group) = self.group.and_then(|at| self.contents.groups.get(at)) {
                 // A thin edge in the group's colour, so it's plain that not everything is here.
-                let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height));
+                let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, height));
                 ui.painter().rect_stroke(edge, CornerRadius::same(8), Stroke::new(2.0, settings::tone(group.rgb()).gamma_multiply(0.75)), egui::StrokeKind::Inside);
             }
             if !self.in_settings && !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
@@ -1790,11 +1808,11 @@ impl App {
         if self.in_settings || self.draw_again(&ctx) {
             return;
         }
-        let size = (vec2(WIDTH, height) * ctx.pixels_per_point()).round();
+        let size = (vec2(wide, height) * ctx.pixels_per_point()).round();
         if size != self.size {
             self.size = size;
             #[cfg(not(windows))]
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(WIDTH, height)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(wide, height)));
             ctx.request_repaint();
         }
         if !self.waiting {
@@ -2114,6 +2132,9 @@ impl App {
         }
         if self.unlock_box(ui) {
             self.go(Page::List);
+            if std::mem::take(&mut self.settings_next) {
+                self.to_settings();
+            }
         } else if !self.moved {
             self.stay_unlocked(ui);
         }

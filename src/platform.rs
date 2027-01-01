@@ -914,6 +914,13 @@ mod windows {
         RIGHT_SETTINGS.store(on, Relaxed);
     }
 
+    /// The popup, and right away what's asked for in it: the app turns it into the settings, or asks for the password first.
+    fn to_settings(shell: &'static Shell) {
+        beside_pointer();
+        open(shell, false, false);
+        (shell.tell)(Event::Settings);
+    }
+
     /// `seeks` if it may have been opened to fill something in.
     fn open(shell: &'static Shell, menu: bool, seeks: bool) {
         let window = shell.window;
@@ -1400,11 +1407,10 @@ mod windows {
         match message {
             TRAY => {
                 match l as u32 {
-                    WM_RBUTTONUP if RIGHT_SETTINGS.load(Relaxed) => {
-                        beside_pointer();
-                        open(shell, false, false);
-                        (shell.tell)(Event::Settings);
-                    }
+                    WM_RBUTTONUP if RIGHT_SETTINGS.load(Relaxed) => to_settings(shell),
+                    // The wheel always does that. If they're open they only come to the front.
+                    WM_MBUTTONUP if SPREAD.load(Relaxed) && shell.window.visible() && shell.window.dialog().is_none() => shell.window.show(),
+                    WM_MBUTTONUP => to_settings(shell),
                     WM_LBUTTONUP => clicked(shell, false),
                     WM_RBUTTONUP => clicked(shell, true),
                     // Whoever points at the icon is about to press it.
