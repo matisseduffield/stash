@@ -583,7 +583,7 @@ impl App {
             ui.ctx().memory_mut(|m| m.request_focus(search));
         }
         let hint = if group.is_some() {
-            ("Backspace leaves", look().quiet)
+            ("Backspace to leave", look().quiet)
         } else if self.copied.is_none() && self.wants_code().is_some() {
             ("Enter copies its code", AMBER)
         } else {

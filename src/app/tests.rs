@@ -1975,7 +1975,7 @@ fn a_click_beside_the_box_keeps_the_typing() {
 fn a_long_group_name_leaves_room_to_type() {
     let mut s = Screen::with(github(), Vec::new(), vec![group("Streaming and television", &["id GitHub sam"]), group("Work", &["id GitHub sam"])]);
     s.write("work");
-    assert!(s.sees("GitHub") && s.sees("Backspace leaves") && s.sees("Work"));
+    assert!(s.sees("GitHub") && s.sees("Backspace to leave") && s.sees("Work"));
     s.keys(&[Key::Backspace]);
     s.write("streaming and television");
     // There's still room to type, and for the plus.
@@ -2928,7 +2928,7 @@ fn looking_for_versions_is_off_until_its_switched_on() {
     let mut s = Screen::with(github(), Vec::new(), Vec::new());
     s.settings(Section::About);
     let said = s.app.folder.join("updates.json");
-    assert!(!s.app.updates.on() && !said.exists() && s.sees("Asks GitHub once a day"));
+    assert!(!s.app.updates.on() && !said.exists() && s.sees("Checks GitHub once a day"));
     s.click("Tell me about new versions");
     assert!(s.app.updates.on() && std::fs::read_to_string(&said).unwrap().contains("\"on\": true"));
     s.click("Tell me about new versions");

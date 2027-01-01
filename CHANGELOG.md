@@ -2,6 +2,12 @@
 
 For Windows. Stash for Android has [its own list](android/CHANGELOG.md).
 
+## 1.9.2 · 1 January 2027
+Clearer words, and a way to get the phone app
+- The Phone page shows where to get Stash for Android
+- Security says so when your passwords are on your phone too
+- Plainer words in a few places
+
 ## 1.9.1 · 1 January 2027
 New About page, with links and what's new
 - Buttons to the website, the source code and an address to write to

@@ -22,6 +22,8 @@ pub const LETTER: &str = "Stash phone.step";
 const BETWEEN: Duration = Duration::from_secs(60);
 /// Far more than there ever is in one.
 const MOST: u64 = 48 << 20;
+/// How to get Stash on a phone.
+const ANDROID: &str = "https://github.com/matisseduffield/stash/blob/main/android/README.md";
 const AWAY: &str = "Its folder can't be reached just now.";
 
 /// The page that's open, further in than the section.
@@ -535,13 +537,16 @@ impl App {
 
     // ------------------------------------------------------------ pages
 
+    /// While they're locked it can't be told whether that phone is still in step, but there is one.
+    pub fn phone_linked(&mut self) -> bool {
+        self.phone.book.is_some() || self.passwords.is_none() && self.settings.phone.is_some() && self.phone.there(&self.folder.join(BOOK))
+    }
+
     pub fn phone_section(&mut self, ui: &mut egui::Ui) {
         pane_title(ui, "Phone", "");
         ui.spacing_mut().item_spacing.y = 0.0;
         self.scrolling(ui, "Phone", |app, ui| {
-            // While they're locked it can't be told whether that phone is still in step, but there is one.
-            let linked = app.phone.book.is_some() || app.passwords.is_none() && app.settings.phone.is_some() && app.phone.there(&app.folder.join(BOOK));
-            if linked { app.linked(ui) } else { app.unlinked(ui) }
+            if app.phone_linked() { app.linked(ui) } else { app.unlinked(ui) }
         });
     }
 
@@ -598,6 +603,12 @@ impl App {
                 self.phone.looking = Some(receive);
             }
         }
+        if card(ui, |ui| lined(ui, Some(Glyph::Phone), "Stash for Android", "Get it on your phone first", End::Button("Get it")).clicked)
+            && let Err(why) = platform::open_page(ANDROID)
+        {
+            self.complain(why);
+        }
+        gap(ui);
         let picked = self.settings.phone.clone();
         let pressed = card(ui, |ui| {
             let (title, sub) = match &picked {
@@ -652,7 +663,7 @@ impl App {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 300.0), Sense::hover());
                 let file = self.settings.phone.as_deref().map_or(LETTER.to_owned(), way);
                 let sheet = draw_qr(ui.painter(), pos2(rect.max.x - 150.0, rect.min.y + 12.0), *size, cells);
-                let steps = [("Open Stash on your phone", "Settings, Your PC"), ("Scan this code", "It opens nothing by itself"), ("Choose the file", &file), ("Type your master password", "The one from this PC")];
+                let steps = [("Open Stash on your phone", "Settings, Your PC"), ("Scan this code", "The code alone opens nothing"), ("Choose the file", &file), ("Type your master password", "The one from this PC")];
                 for (at, (text, sub)) in steps.into_iter().enumerate() {
                     let top = sheet.min.y + 6.0 + 64.0 * at as f32;
                     let spot = pos2(rect.min.x + 20.0, top + 19.0);

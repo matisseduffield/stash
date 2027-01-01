@@ -128,6 +128,11 @@ fn linked_and_both_ways() {
         phone.look(&file).unwrap();
     }
     assert_eq!(fs::read(&file).unwrap(), before);
+
+    // It isn't only on this PC any more, and the page on security doesn't say so.
+    s.settings(Section::Security);
+    s.wait(5);
+    assert!(s.sees("On this PC and your phone") && !s.sees("Kept on this PC"));
 }
 
 #[test]
@@ -534,6 +539,11 @@ fn phone_pictures() {
     s.app.note = None;
     s.wait(30);
     save("6 in step", &s);
+    s.settings(Section::Security);
+    s.wait(30);
+    save("6 security", &s);
+    s.settings(Section::Phone);
+    s.wait(30);
     s.click("Unlink");
     s.wait(5);
     save("7 unlink", &s);

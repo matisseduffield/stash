@@ -298,7 +298,7 @@ impl App {
             ui.painter().rect_filled(tile, CornerRadius::same(14), Color32::from_rgb(0x0F, 0x2D, 0x1A));
             glyph(ui.painter(), Glyph::Lock, tile.shrink(12.5), Color32::from_rgb(0x7F, 0xE0, 0xA5));
             line(ui.painter(), pos2(tile.max.x + 15.0, hero.center().y - 21.0), 240.0, "Encrypted", bold(17.0), look().text);
-            line(ui.painter(), pos2(tile.max.x + 15.0, hero.center().y + 3.0), 240.0, "Only on this PC", medium(13.0), white(180.0));
+            line(ui.painter(), pos2(tile.max.x + 15.0, hero.center().y + 3.0), 240.0, if app.phone_linked() { "On this PC and your phone" } else { "Kept on this PC" }, medium(13.0), white(180.0));
             if look::chip(ui, pos2(hero.max.x - 18.0, hero.center().y), "Lock now", true, true).0.clicked() {
                 app.lock_now();
             }
@@ -518,7 +518,7 @@ impl App {
                     app.go(Page::Keys);
                 }
                 rule(ui);
-                if setting(ui, Glyph::Folder, "Files", End::Into("")).clicked {
+                if setting(ui, Glyph::Folder, "Show its files", End::Into("")).clicked {
                     platform::show_folder(&app.folder);
                 }
                 // The icon has no menu then, which is where this is otherwise.
