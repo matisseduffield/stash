@@ -1,5 +1,10 @@
 //! Web addresses as people save them, and which of them can safely be opened.
 
+/// Whether that's an address to write to, for whatever someone writes mail with, and nothing else.
+pub fn letter(address: &str) -> bool {
+    address.strip_prefix("mailto:").is_some_and(|rest| rest.contains('@') && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"@.-_?=%".contains(&b)))
+}
+
 /// Where "Open site" goes. Only ordinary web pages: nothing that would start a program, run a script, or carry a name and
 /// password along. What comes out is put together from checked pieces, so it has no spaces, quotes or odd characters.
 pub fn page(saved: &str) -> Option<String> {

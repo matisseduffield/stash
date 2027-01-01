@@ -13,6 +13,7 @@ mod menu;
 mod mine;
 mod motion;
 mod opened;
+mod links;
 pub(crate) mod notice;
 mod paint;
 mod pair;
@@ -72,6 +73,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const WIDTH: f32 = 304.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// What each version brought. The newest is on the About page.
+const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 52.0;
 /// How tall the popup's list is at most without its rows: the search box, the filters, two groups, and a line about something else.

@@ -2406,7 +2406,7 @@ fn numbers_count_up() {
     let mut s = Screen::with(many(9), Vec::new(), Vec::new());
     s.app.settings.still = false;
     s.app.settle();
-    s.settings(Section::About);
+    s.settings(Section::Security);
     let tile = |s: &Screen| s.texts.iter().filter(|(t, r)| r.min.x > 200.0 && r.min.y > 200.0 && t.parse::<usize>().is_ok()).map(|(t, _)| t.parse::<usize>().unwrap()).max().unwrap();
     assert!(tile(&s) < 9);
     s.time += 1.0;
@@ -3402,4 +3402,34 @@ fn the_first_letters_of_a_new_password_count_too() {
         s.frame(vec![E::Text("ect".into())]);
         assert_eq!(s.app.first.as_str(), "correct");
     }
+}
+
+#[test]
+fn about_leads_to_the_site_the_source_and_someone_to_write_to() {
+    let mut s = mixed();
+    s.settings(Section::About);
+    let new = &*format!("New in {VERSION}");
+    for link in ["Website", "Source code", new, "Contact"] {
+        s.click(link);
+    }
+    s.wait(30);
+    // A PC without anything to write mail with still says where to.
+    assert!(s.sees(links::CONTACT) && !s.sees("Contact"));
+}
+
+/// Windows would start a program just as happily.
+#[test]
+fn only_an_address_to_write_to_is_opened_as_one() {
+    for wrong in ["notepad.exe", "mailto:a@b.c&calc", "mailto:a@b.c \"x\"", "https://example.com", "mailto:../x", "mailto:"] {
+        assert!(platform::write_to(wrong).is_err(), "{wrong}");
+    }
+    assert!(platform::write_to(&format!("mailto:{}?subject=Stash%201.9.1", links::CONTACT)).is_ok());
+}
+
+/// The log is written before a version goes out, and its first line has to fit into its row.
+#[test]
+fn the_log_starts_with_this_version() {
+    let (version, line) = links::newest(CHANGELOG).expect("CHANGELOG.md has no newest version");
+    assert_eq!(version, VERSION, "CHANGELOG.md doesn't have this version yet");
+    assert!(line.chars().count() <= 60 && !line.contains(['*', '`', '[', '#']), "{line}");
 }

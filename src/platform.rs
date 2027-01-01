@@ -1554,10 +1554,22 @@ mod windows {
         if stash::site::page(page).as_deref() != Some(page) {
             return Err("That isn't a web address that can be opened.".into());
         }
-        let page = wide(page);
-        let result = unsafe { ShellExecuteW(ptr::null_mut(), wide("open").as_ptr(), page.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) };
+        if give(page) { Ok(()) } else { Err("Windows couldn't open your browser.".into()) }
+    }
+
+    /// Opens whatever this person writes mail with, for a new one. Only an address to write to may come here.
+    pub fn write_to(address: &str) -> Result<(), String> {
+        if !stash::site::letter(address) {
+            return Err("That isn't an address to write to.".into());
+        }
+        if give(address) { Ok(()) } else { Err("Windows has nothing to write mail with.".into()) }
+    }
+
+    fn give(address: &str) -> bool {
+        let address = wide(address);
+        let result = unsafe { ShellExecuteW(ptr::null_mut(), wide("open").as_ptr(), address.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) };
         // Anything up to 32 is an error.
-        if result as usize > 32 { Ok(()) } else { Err("Windows couldn't open your browser.".into()) }
+        result as usize > 32
     }
 
     /// Mixed in, so that a program that simply tries everything it finds on Windows gets nothing. Never change it.
@@ -2246,6 +2258,10 @@ mod elsewhere {
     /// Nothing is opened here: there may be no browser, and tests shouldn't start one.
     pub fn open_page(page: &str) -> Result<(), String> {
         if stash::site::page(page).as_deref() == Some(page) { Ok(()) } else { Err("That isn't a web address that can be opened.".into()) }
+    }
+
+    pub fn write_to(address: &str) -> Result<(), String> {
+        if stash::site::letter(address) { Ok(()) } else { Err("That isn't an address to write to.".into()) }
     }
 
     /// The last secret copied, and which copy that was.
