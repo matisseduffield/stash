@@ -19,6 +19,8 @@
 
 Windows may warn the first time, because the program isn't signed: choose **More info**, then **Run anyway**.
 
+**On Linux?** There's a [version for Linux](https://github.com/matisseduffield/stash/releases/tag/linux-v1.11.0) too. It's new: tried on virtual desktops, but not on a real Linux PC yet.
+
 ## What's new
 
 [Every version, newest first](CHANGELOG.md).

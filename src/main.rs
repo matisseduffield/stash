@@ -38,6 +38,12 @@ fn main() -> Result<(), String> {
     if std::env::args().any(|arg| arg == boxes::FILL) {
         std::process::exit(boxes::obey());
     }
+    // For Kit, and for anyone who wonders. One that's running already hears nothing of it.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).is_some_and(|arg| arg == "--version") {
+        println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if std::env::args().any(|arg| arg == "--quit") {
         std::process::exit(i32::from(!platform::quit_running()));
     }

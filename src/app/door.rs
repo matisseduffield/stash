@@ -94,7 +94,7 @@ impl App {
         }
         let mut painter = ui.painter().with_clip_rect(pane);
         painter.multiply_opacity(1.0 - gone);
-        painter.rect_filled(pane, CornerRadius::ZERO, look().panel);
+        painter.rect_filled(pane, CornerRadius::same(platform::ROUND), look().panel);
         // The chest is gone before what comes out of it is all there.
         painter.multiply_opacity((1.0 - gone).powi(2));
         chest(&painter, middle, size, 1.0 + 0.10 * gone, motion::ease(at / 0.34));

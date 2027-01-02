@@ -190,12 +190,16 @@ impl App {
             ui.ctx().all_styles_mut(|style| style.animation_time = time);
         }
         let (side, pane) = whole.split_left_right_at_x(whole.min.x + SIDE);
-        ui.painter().rect_filled(side, CornerRadius::ZERO, SIDEBAR);
+        ui.painter().rect_filled(side, CornerRadius { nw: platform::ROUND, sw: platform::ROUND, ..CornerRadius::ZERO }, SIDEBAR);
         ui.painter().vline(side.max.x, whole.y_range(), Stroke::new(1.0, Color32::from_white_alpha(14)));
 
         // The empty strip along the top moves the window, as a title bar would.
         let strip = Rect::from_min_size(whole.min, vec2(whole.width() - 52.0, 44.0));
-        if ui.interact(strip, egui::Id::unique("move"), Sense::drag()).drag_started() {
+        let strip = ui.interact(strip, egui::Id::unique("move"), Sense::drag());
+        // On Linux the desktop takes the pointer then, and what's pressed in the strip would never hear that it was let go of.
+        let far = |by: Vec2| by.length() > 4.0;
+        let moves = if cfg!(target_os = "linux") { strip.total_drag_delta().is_some_and(|by| far(by) && !far(by - strip.drag_delta())) } else { strip.drag_started() };
+        if moves {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         self.sidebar(ui, side);

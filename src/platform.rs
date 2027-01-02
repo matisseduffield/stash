@@ -151,6 +151,7 @@ fn it_goes_right_under_the_box() {
 }
 
 /// Copies something that isn't secret, such as a username.
+#[cfg(any(not(target_os = "linux"), test))]
 pub fn copy_text(text: &str) -> Result<(), String> {
     if cfg!(test) {
         return Ok(());
@@ -199,6 +200,15 @@ mod windows {
 
     pub const CAN_SCAN: bool = true;
     pub const CAN_REMEMBER: bool = true;
+    pub const CAN_START: bool = CAN_REMEMBER;
+    pub const CAN_FILL: bool = true;
+    pub const CAN_RENEW: bool = true;
+    pub const CAN_HIDE: bool = CAN_REMEMBER;
+    pub const SYSTEM: &str = "Windows";
+    /// Windows rounds the corners itself.
+    pub const ROUND: u8 = 0;
+    /// Whether a right click on the icon is the app's to answer.
+    pub const HAS_MENU: bool = true;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
@@ -2135,12 +2145,20 @@ mod windows {
     }
 }
 
-#[cfg(any(not(windows), test))]
+/// Built for the tests as well, for those of its own. The app in them has `elsewhere`.
+#[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
+#[path = "linux.rs"]
+mod linux;
+#[cfg(all(target_os = "linux", not(test)))]
+pub use linux::*;
+
+#[cfg(any(not(any(windows, target_os = "linux")), test))]
 pub use elsewhere::*;
 
 /// Enough to work on the app and to test it. The tests use it on Windows too, so they never touch the clipboard, the registry or the
 /// icon of the copy that is in use.
-#[cfg(any(not(windows), test))]
+#[cfg(any(not(any(windows, target_os = "linux")), test))]
 mod elsewhere {
     use super::Shortcut;
     use crate::fill::{Edges, Order, Seen, Why};
@@ -2154,6 +2172,15 @@ mod elsewhere {
 
     pub const CAN_SCAN: bool = false;
     pub const CAN_REMEMBER: bool = false;
+    pub const CAN_START: bool = CAN_REMEMBER;
+    pub const CAN_FILL: bool = true;
+    pub const CAN_RENEW: bool = true;
+    pub const CAN_HIDE: bool = CAN_REMEMBER;
+    pub const SYSTEM: &str = "Windows";
+    /// Windows rounds the corners itself.
+    pub const ROUND: u8 = 0;
+    /// Whether a right click on the icon is the app's to answer.
+    pub const HAS_MENU: bool = true;
 
     #[derive(Clone, Copy, PartialEq)]
     #[allow(dead_code)]

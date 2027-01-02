@@ -889,7 +889,12 @@ pub fn coloured(painter: &Painter, rect: Rect, colour: Color32, strength: f32, p
 }
 
 /// The popup's own colour, coming or going from top to bottom.
-fn veil(painter: &Painter, rect: Rect, over: f32, under: f32) {
+fn veil(painter: &Painter, mut rect: Rect, over: f32, under: f32) {
+    // Where the app draws its own round corners, this stays clear of them. There's nothing in the margins anyway.
+    if platform::ROUND > 0 {
+        let whole = painter.ctx().content_rect().shrink2(vec2(MARGIN, 0.0));
+        (rect.min.x, rect.max.x) = (rect.min.x.max(whole.min.x), rect.max.x.min(whole.max.x));
+    }
     let mut mesh = egui::Mesh::default();
     for (y, much) in [(rect.min.y, over), (rect.max.y, under)] {
         mesh.colored_vertex(pos2(rect.min.x, y), look().panel.gamma_multiply(much));

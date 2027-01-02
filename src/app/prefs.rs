@@ -70,9 +70,9 @@ impl App {
     /// The left half of General: how it's opened.
     fn opening(&mut self, ui: &mut egui::Ui) {
         group(ui, "Opening", |ui| {
-            if platform::CAN_REMEMBER {
+            if platform::CAN_START {
                 let on = platform::starts_with_windows();
-                if setting(ui, Glyph::Windows, "Start with Windows", End::Switch(on)).clicked
+                if setting(ui, if cfg!(windows) { Glyph::Windows } else { Glyph::Power }, &format!("Start with {}", platform::SYSTEM), End::Switch(on)).clicked
                     && let Err(why) = platform::set_starts_with_windows(!on)
                 {
                     self.complain(why);
@@ -80,14 +80,19 @@ impl App {
                 rule(ui);
             }
             self.shortcut_line(ui);
-            rule(ui);
-            let on = self.settings.fills;
-            if lined(ui, Some(Glyph::Person), "Fill in logins", "With the same keys, to sign in", End::Switch(on)).clicked {
-                self.settings.fills = !on;
-                self.settle();
-                self.save_settings();
+            if !platform::HAS_MENU {
+                return;
             }
             rule(ui);
+            if platform::CAN_FILL {
+                let on = self.settings.fills;
+                if lined(ui, Some(Glyph::Person), "Fill in logins", "With the same keys, to sign in", End::Switch(on)).clicked {
+                    self.settings.fills = !on;
+                    self.settle();
+                    self.save_settings();
+                }
+                rule(ui);
+            }
             let on = usize::from(self.settings.icon_settings);
             if let Some(to) = setting(ui, Glyph::Mouse, "Right-click the icon", End::Choice(&["Menu", "Settings"], on)).chosen {
                 self.settings.icon_settings = to == 1;
@@ -137,7 +142,7 @@ impl App {
             });
         });
         self.come_and_go(ui, "calm", !self.settings.still && platform::wants_calm(), |_, ui| {
-            remark(ui, "Windows has its animations turned off, so there are none here either.");
+            remark(ui, if cfg!(windows) { "Windows has its animations turned off, so there are none here either." } else { "The computer has its animations turned off, so there are none here either." });
         });
     }
 
@@ -322,7 +327,7 @@ impl App {
             }
             rule(ui);
             let on = self.settings.with_windows;
-            if lined(ui, Some(Glyph::Lock), "With Windows", "When it locks or sleeps", End::Switch(on)).clicked {
+            if lined(ui, Some(Glyph::Lock), &format!("With {}", platform::SYSTEM), "When it locks or sleeps", End::Switch(on)).clicked {
                 self.settings.with_windows = !on;
                 self.save_settings();
             }
@@ -364,7 +369,7 @@ impl App {
                 self.settings.cover_after = to;
                 self.save_settings();
             }
-            if platform::CAN_REMEMBER {
+            if platform::CAN_HIDE {
                 rule(ui);
                 let on = self.settings.unseen;
                 if lined(ui, Some(Glyph::Screen), "Hide from screenshots", "And from screen sharing", End::Switch(on)).clicked {
@@ -506,8 +511,8 @@ impl App {
                 }
             }
             gap(ui);
-            // The Store brings new versions itself.
-            if !stash::store::from_store() {
+            // The Store brings new versions itself, and on Linux it's whoever brought this one.
+            if platform::CAN_RENEW && !stash::store::from_store() {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), notice::SWITCHES), Sense::hover());
                 if notice::switches(ui, rect, &app.updates, "While it’s locked") {
                     sound::play(Sound::Switch);

@@ -50,6 +50,17 @@ windows-sys = { version = "0.61", features = [
 raw-window-handle = "0.6"
 egui_system_font_provider = "0.38"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# KDE hands what programs of X11 copy only on while their window is in front.
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+eframe = { version = "0.38", default-features = false, features = ["glow"] }
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
+libc = "0.2"
+raw-window-handle = "0.6"
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+x11rb = { version = "0.13", features = ["randr"] }
+zbus = "5"
+
 [dev-dependencies]
 renew = { path = "renew", features = ["pretend"] }
 

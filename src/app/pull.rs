@@ -330,7 +330,7 @@ pub fn place(window: Window, size: (i32, i32)) {
 }
 
 /// Nobody pulls anything there, so only as much as it takes to build it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(target_os = "linux", not(test)))))]
 mod nowhere {
     pub struct Edges {
         pub left: i32,
@@ -352,5 +352,7 @@ mod nowhere {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(all(target_os = "linux", not(test)))]
+pub use crate::platform::{Aim, Screen};
+#[cfg(not(any(windows, all(target_os = "linux", not(test)))))]
 pub use nowhere::{Aim, Screen};

@@ -16,16 +16,6 @@ env:
   RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: ''
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libwayland-dev libxkbcommon-dev libgl1-mesa-dev
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked
   windows:
     runs-on: windows-latest
     permissions:

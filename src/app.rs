@@ -522,7 +522,8 @@ impl App {
         style(&cc.egui_ctx);
         let mut app = Self::start(&cc.egui_ctx, Window::of(cc), platform::data_folder(), quietly);
         // Not the key for this PC: that never gets a second place.
-        if !cfg!(test) {
+        // On Linux whoever brought it here brings new versions.
+        if platform::CAN_RENEW && !cfg!(test) {
             app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat", phone::BOOK]);
         }
         if !quietly {
@@ -985,7 +986,7 @@ impl App {
     }
 
     fn start_with_windows(&mut self) {
-        if platform::CAN_REMEMBER
+        if platform::CAN_START
             && self.start_along
             && let Err(why) = platform::set_starts_with_windows(true)
         {
@@ -1526,7 +1527,7 @@ impl App {
                     }
                 }
                 Event::Locked if self.settings.with_windows => {
-                    self.lock_and_say("Locked when Windows was.".into());
+                    self.lock_and_say(format!("Locked when {} was.", platform::SYSTEM));
                 }
                 // It's out of sight either way.
                 Event::Locked => {
@@ -1718,6 +1719,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        // What has to go on while it's closed is in `logic`, but for the answer from the screen.
+        #[cfg(all(target_os = "linux", not(test)))]
+        if self.window.rests() && self.scan.is_none() && !self.waiting {
+            return;
+        }
         self.draw(ui);
         // Ctrl+C in a box may well be a password, so it's kept out of the history and wiped like any other.
         let mut copied = None;
@@ -1734,7 +1740,8 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        look().panel.to_normalized_gamma_f32()
+        // Where the app rounds its own corners, there's nothing behind them.
+        if platform::ROUND > 0 { [0.0; 4] } else { look().panel.to_normalized_gamma_f32() }
     }
 }
 
@@ -1752,7 +1759,12 @@ impl App {
         self.unseen_code(&ctx);
         let look = look();
         if self.in_settings {
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel)).show(ui, |ui| self.settings_window(ui));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).corner_radius(platform::ROUND)).show(ui, |ui| {
+                // On Linux the window gets its new size a moment later, and the popup is far too small for what's in this.
+                if cfg!(windows) || cfg!(test) || ui.max_rect().width() > WIDEST {
+                    self.settings_window(ui);
+                }
+            });
             // It may just have been closed.
             if self.in_settings {
                 let size = (settings::SIZE * ctx.pixels_per_point()).round();
@@ -1778,7 +1790,7 @@ impl App {
         let mut height = 0.0;
         // The menu is smaller than the rest.
         let (wide, edge) = if self.menu { (menu::MENU, menu::EDGE) } else { (pull::wide(), MARGIN) };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(edge)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).corner_radius(platform::ROUND).inner_margin(edge)).show(ui, |ui| {
             let mut above = 0.0;
             if !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::asks(&ctx) {
                 above = notice::ASK;
@@ -2040,7 +2052,7 @@ impl App {
     }
 
     fn start_toggle(&mut self, ui: &mut egui::Ui) {
-        if platform::CAN_REMEMBER && item(ui, "Start with Windows", Some(self.start_along)) {
+        if platform::CAN_START && item(ui, &format!("Start with {}", platform::SYSTEM), Some(self.start_along)) {
             self.start_along = !self.start_along;
             self.fresh = true;
         }
