@@ -522,7 +522,6 @@ impl App {
         style(&cc.egui_ctx);
         let mut app = Self::start(&cc.egui_ctx, Window::of(cc), platform::data_folder(), quietly);
         // Not the key for this PC: that never gets a second place.
-        // On Linux whoever brought it here brings new versions.
         if platform::CAN_RENEW && !cfg!(test) {
             app.updates = notice::begin(&cc.egui_ctx, NAME, VERSION, &[SETTINGS, "vault.dat", "backups/vault latest.dat", phone::BOOK]);
         }

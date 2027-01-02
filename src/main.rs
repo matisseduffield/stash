@@ -38,6 +38,8 @@ fn main() -> Result<(), String> {
     if std::env::args().any(|arg| arg == boxes::FILL) {
         std::process::exit(boxes::obey());
     }
+    #[cfg(target_os = "linux")]
+    let _ = stash::store::own_program();
     // For Kit, and for anyone who wonders. One that's running already hears nothing of it.
     #[cfg(target_os = "linux")]
     if std::env::args().nth(1).is_some_and(|arg| arg == "--version") {

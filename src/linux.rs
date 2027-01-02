@@ -44,7 +44,7 @@ pub const CAN_SCAN: bool = true;
 pub const CAN_REMEMBER: bool = true;
 pub const CAN_START: bool = true;
 pub const CAN_FILL: bool = false;
-pub const CAN_RENEW: bool = false;
+pub const CAN_RENEW: bool = true;
 pub const CAN_HIDE: bool = false;
 pub const SYSTEM: &str = "the computer";
 /// Few desktops round a window without a frame, so it draws its own corners.
@@ -385,6 +385,9 @@ fn open(event: Event) {
 
 /// The icon or the keys: opens it, or puts it away if it's there.
 fn toggle() {
+    if is_aside() {
+        return;
+    }
     // The click may already have taken the focus, which closed it: that was the whole point of it.
     let just_closed = HIDDEN_AT.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_millis(300));
     if (is_open() && !SPREAD.load(Relaxed)) || just_closed {
@@ -417,12 +420,17 @@ impl ksni::Tray for Tray {
         NAME.into()
     }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        static ICONS: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
-        ICONS.get_or_init(|| {
+        static ICONS: [OnceLock<Vec<ksni::Icon>>; 2] = [OnceLock::new(), OnceLock::new()];
+        let dotted = DOT.load(Relaxed);
+        ICONS[usize::from(dotted)].get_or_init(|| {
             let Ok(picture) = image::load_from_memory(include_bytes!("../assets/icon.png")) else { return Vec::new() };
-            [22, 32, 48].map(|size| {
-                let small = picture.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
-                let data = small.pixels().flat_map(|dot| [dot[3], dot[0], dot[1], dot[2]]).collect();
+            [22_usize, 32, 48].map(|size| {
+                let small = picture.resize_exact(size as u32, size as u32, image::imageops::FilterType::Lanczos3).to_rgba8();
+                let mut picture = super::Picture { size, dots: small.into_raw() };
+                if dotted {
+                    crate::app::notice::dot(&mut picture);
+                }
+                let data = picture.dots.chunks_exact(4).flat_map(|dot| [dot[3], dot[0], dot[1], dot[2]]).collect();
                 ksni::Icon { width: size as i32, height: size as i32, data }
             }).into()
         }).clone()
@@ -447,12 +455,16 @@ impl ksni::Tray for Tray {
 
 static TRAY: Mutex<Option<Handle<Tray>>> = Mutex::new(None);
 
-pub fn start_shell(_: Window, heard: impl Fn(Event) + Send + Sync + 'static) -> bool {
-    let _ = TELL.set(Box::new(heard));
-    std::thread::spawn(|| match Tray.assume_sni_available(true).spawn() {
+fn show_icon() {
+    match Tray.assume_sni_available(true).spawn() {
         Ok(handle) => *TRAY.lock().unwrap() = Some(handle),
         Err(why) => eprintln!("{NAME} has no icon in the bar: {why}"),
-    });
+    }
+}
+
+pub fn start_shell(_: Window, heard: impl Fn(Event) + Send + Sync + 'static) -> bool {
+    let _ = TELL.set(Box::new(heard));
+    std::thread::spawn(show_icon);
     std::thread::spawn(hear_others);
     std::thread::spawn(hear_keys);
     std::thread::spawn(hear_sleep);
@@ -630,7 +642,7 @@ fn line_to_it() -> PathBuf {
     meeting_place().join("stash.sock")
 }
 
-static ONLY: OnceLock<std::fs::File> = OnceLock::new();
+static ONLY: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
 fn alone() -> Option<std::fs::File> {
     let _ = std::fs::create_dir_all(meeting_place());
@@ -648,7 +660,7 @@ fn say(what: &[u8]) -> bool {
 pub fn first_instance(quietly: bool) -> bool {
     for _ in 0..50 {
         if let Some(file) = alone() {
-            let _ = ONLY.set(file);
+            *ONLY.lock().unwrap() = Some(file);
             wait_for_screen();
             return true;
         }
@@ -777,7 +789,7 @@ pub fn set_starts_with_windows(on: bool) -> Result<(), String> {
     if !on {
         return if entry.exists() { std::fs::remove_file(entry).map_err(|why| why.to_string()) } else { Ok(()) };
     }
-    let program = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).ok_or("The program can't be found.")?;
+    let program = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| stash::store::own_program().map(PathBuf::from)).ok_or("The program can't be found.")?;
     let program = program.to_str().filter(|path| !path.contains('\n')).ok_or("The program is in a folder with an unusual name.")?;
     let text = format!("[Desktop Entry]\nType=Application\nName={NAME}\nExec={} --minimized\nTerminal=false\n", quoted(program));
     std::fs::create_dir_all(entry.parent().unwrap()).and_then(|()| std::fs::write(&entry, text)).map_err(|why| why.to_string())
@@ -929,11 +941,73 @@ pub fn seen() -> Option<Seen> {
     None
 }
 pub fn settle_at(_: Option<Edges>) {}
-pub fn set_dot(_: bool) {}
-pub fn step_aside() {}
-pub fn come_back(_: bool) {}
+
+static DOT: AtomicBool = AtomicBool::new(false);
+/// Whether the icon has a dot, for a new version.
+pub fn set_dot(on: bool) {
+    if DOT.swap(on, Relaxed) != on {
+        // Not from here: the bar may be asking for the old one just now.
+        std::thread::spawn(|| {
+            if let Some(handle) = TRAY.lock().unwrap().as_ref() {
+                handle.update(|_| {});
+            }
+        });
+    }
+}
+
+static ASIDE: AtomicBool = AtomicBool::new(false);
+/// The keys that open the popup, for when they're taken up again.
+static HAD: Mutex<Option<(u16, u8)>> = Mutex::new(None);
+
+fn all_masks(keys: (u16, u8), grab: bool) {
+    let Some(x) = x() else { return };
+    for mask in with_locks(keys.1) {
+        let _ = if grab { x.line.grab_key(true, x.root, mask, keys.0 as u8, GrabMode::ASYNC, GrabMode::ASYNC).map(|asked| asked.check()) } else { x.line.ungrab_key(keys.0 as u8, x.root, mask).map(|asked| asked.check()) };
+    }
+}
+
+/// Lets go of all that only one copy can have, for a new version that's about to start: the icon, the keys, and being the only one.
+/// Nothing should be written to the app's files from here on, see `is_aside`.
+pub fn step_aside() {
+    ASIDE.store(true, Relaxed);
+    if is_open() {
+        Window.hide();
+    }
+    let keys = KEYS.lock().unwrap().take();
+    if let Some(keys) = keys {
+        all_masks(keys, false);
+    }
+    *HAD.lock().unwrap() = keys;
+    remove_icon();
+    *ONLY.lock().unwrap() = None;
+}
+
+/// The new version didn't start, so this one goes on. `open` brings the popup back for whoever had it open.
+pub fn come_back(open_again: bool) {
+    *ONLY.lock().unwrap() = alone();
+    ASIDE.store(false, Relaxed);
+    show_icon();
+    if let Some(keys) = HAD.lock().unwrap().take() {
+        all_masks(keys, true);
+        *KEYS.lock().unwrap() = Some(keys);
+    }
+    // The other one may have taken the door.
+    std::thread::spawn(hear_others);
+    if open_again && !is_open() {
+        open(Event::Opened);
+    }
+}
+
+/// Whether a new version is taking over just now. The files are its own then.
 pub fn is_aside() -> bool {
-    false
+    ASIDE.load(Relaxed)
+}
+
+/// Whether something fills the whole screen. What was copied here is wiped before Stash goes, so that's no reason to wait.
+pub fn is_needed() -> bool {
+    let Some(x) = x() else { return false };
+    let front = x.numbers(x.root, "_NET_ACTIVE_WINDOW").and_then(|front| front.first().copied()).filter(|id| *id != 0);
+    front.and_then(|front| x.numbers(front, "_NET_WM_STATE")).zip(x.atom("_NET_WM_STATE_FULLSCREEN")).is_some_and(|(all, filled)| all.contains(&filled))
 }
 pub fn leave() -> ! {
     std::process::exit(0)

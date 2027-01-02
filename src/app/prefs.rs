@@ -511,7 +511,7 @@ impl App {
                 }
             }
             gap(ui);
-            // The Store brings new versions itself, and on Linux it's whoever brought this one.
+            // The Store brings new versions itself, and on Linux it may be whoever brought this one.
             if platform::CAN_RENEW && !stash::store::from_store() {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), notice::SWITCHES), Sense::hover());
                 if notice::switches(ui, rect, &app.updates, "While it’s locked") {
