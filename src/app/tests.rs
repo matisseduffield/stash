@@ -115,7 +115,7 @@ impl Screen {
     }
 
     pub fn size(&self) -> Vec2 {
-        if self.app.in_settings { settings::SIZE.min(vec2(settings::SIZE.x, self.high)) } else { vec2(WIDTH, 620.0) }
+        if self.app.in_settings { settings::SIZE.min(vec2(settings::SIZE.x, self.high)) } else { vec2(pull::across(), 620.0) }
     }
 
     /// Turns the wheel over the middle of the page.

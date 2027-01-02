@@ -311,6 +311,27 @@ fn popup_pictures() {
     s.paper.draw(&s.ctx, s.size(), 2.0, WALL).save(folder.join("k settings, tiles.png")).unwrap();
 }
 
+/// The popup pulled to each of the sizes in STASH_PULLED, as "304x0 480x560": 0 is as it comes. STASH_TAB says what's pressed first.
+#[test]
+#[ignore = "makes pictures to look at, where STASH_PICTURES says"]
+fn pulled_pictures() {
+    let folder = PathBuf::from(std::env::var_os("STASH_PICTURES").unwrap());
+    let scale = std::env::var("STASH_SCALE").ok().and_then(|scale| scale.parse().ok()).unwrap_or(2.0);
+    let mut s = tests::some();
+    s.wait(3);
+    for press in std::env::var("STASH_TAB").unwrap_or_default().split(',').filter(|press| !press.is_empty()) {
+        s.click(press);
+        s.wait(20);
+    }
+    for (at, size) in std::env::var("STASH_PULLED").unwrap().split_whitespace().enumerate() {
+        let some = |text: &str| text.parse::<f32>().ok().filter(|size| *size > 0.0);
+        let (wide, high) = size.split_once('x').unwrap();
+        pull::pull_to(some(wide), some(high));
+        s.wait(3);
+        s.paper.draw(&s.ctx, s.app.size, scale, WALL).save(folder.join(format!("p{at:03}.png"))).unwrap();
+    }
+}
+
 /// A made-up store for trying the program itself, in the folder STASH_STORE. Its password is "correct horse".
 #[test]
 #[ignore = "makes a store to try, where STASH_STORE says"]

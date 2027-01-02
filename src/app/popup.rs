@@ -3,6 +3,7 @@
 
 use super::{
     look::{Sign, sign},
+    pull::Limits,
     settings::{CARD, glyph},
     *,
 };
@@ -21,7 +22,9 @@ const BAR: f32 = 36.0;
 /// The bar with as much room over it as under it.
 const FOOT: f32 = BAR + 2.0 * SIDE;
 pub const ROUND: u8 = 13;
-const ACROSS: usize = 3;
+/// How wide a tile and a code are at least, by which there are more of them beside each other in a popup that's pulled wider.
+const TILE_WIDE: f32 = 86.0;
+const CODE_WIDE: f32 = 262.0;
 pub const TILE: f32 = 80.0;
 pub const BETWEEN_TILES: f32 = 8.0;
 pub const CODE: f32 = 58.0;
@@ -51,10 +54,21 @@ enum Form {
 pub struct Plan {
     kind: Form,
     count: usize,
+    across: usize,
     /// How far down each line is, and how high.
     lines: Vec<(f32, f32)>,
     /// How much of it can be seen at once.
     view: f32,
+}
+
+/// How much of the popup's width is for what's in it.
+fn inside() -> f32 {
+    pull::wide() - 2.0 * SIDE
+}
+
+/// How many of these fit beside each other.
+fn fit(wide: f32, between: f32) -> usize {
+    (((inside() + between) / (wide + between)) as usize).max(1)
 }
 
 impl Plan {
@@ -62,8 +76,8 @@ impl Plan {
     fn new(kind: Form, high: impl ExactSizeIterator<Item = f32>, view: f32) -> Self {
         let (across, between) = match kind {
             Form::List => (1, 0.0),
-            Form::Tiles => (ACROSS, BETWEEN_TILES),
-            Form::Codes => (1, BETWEEN_CODES),
+            Form::Tiles => (fit(TILE_WIDE, BETWEEN_TILES), BETWEEN_TILES),
+            Form::Codes => (fit(CODE_WIDE, BETWEEN_CODES), BETWEEN_CODES),
         };
         let (count, mut down) = (high.len(), 0.0);
         let mut lines = Vec::new();
@@ -71,11 +85,11 @@ impl Plan {
             lines.push((down, high));
             down += high + between;
         }
-        Self { kind, count, lines, view }
+        Self { kind, count, across, lines, view }
     }
 
     pub fn across(&self) -> usize {
-        if self.kind == Form::Tiles { ACROSS } else { 1 }
+        self.across
     }
 
     fn tall(&self) -> f32 {
@@ -117,9 +131,9 @@ impl Plan {
     fn spot(&self, at: usize) -> Rect {
         let across = self.across();
         let (top, high) = self.lines[at / across];
-        let whole = WIDTH - 2.0 * SIDE;
-        let wide = (whole - (across - 1) as f32 * BETWEEN_TILES) / across as f32;
-        Rect::from_min_size(pos2((at % across) as f32 * (wide + BETWEEN_TILES), top), vec2(wide, high))
+        let between = if self.kind == Form::Codes { BETWEEN_CODES } else { BETWEEN_TILES };
+        let wide = (inside() - (across - 1) as f32 * between) / across as f32;
+        Rect::from_min_size(pos2((at % across) as f32 * (wide + between), top), vec2(wide, high))
     }
 }
 
@@ -155,7 +169,7 @@ impl App {
     /// A small button in the top right corner, that's only a drawing.
     pub(super) fn corner_button(ui: &egui::Ui, middle: Pos2, name: &str, draw: impl FnOnce(&Painter, Rect, Color32, f32)) -> bool {
         let rect = Rect::from_center_size(middle, Vec2::splat(30.0));
-        let answer = ui.interact(rect, Id::unique(("corner", middle.x > WIDTH - 40.0, name.len())), Sense::click());
+        let answer = ui.interact(rect, Id::unique(("corner", middle.x > pull::wide() - 40.0, name.len())), Sense::click());
         answer.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         let lit = tiles::over(ui, &answer);
         ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(8), Color32::from_white_alpha((lit * 20.0) as u8));
@@ -231,11 +245,43 @@ impl App {
     }
 
     fn view(&self) -> f32 {
-        // Enough for one of anything.
+        let (itself, most) = self.heights();
+        // By itself as high as the settings say, also while something is typed. Pulled, it's what there's room for.
+        if pull::is_high() { self.pulled_high(itself, most) - HEAD - FOOT } else { self.itself() }
+    }
+
+    /// As high as the settings say. Enough for one of anything.
+    fn itself(&self) -> f32 {
         (self.room() as f32 * ROW).max(TILE)
     }
 
+    /// How high it is by itself with nothing typed, and with all there is in view.
+    fn heights(&self) -> (f32, f32) {
+        let codes = self.codes_lines(self.rows.iter().filter(|row| row.code.is_some()), 0.0).tall();
+        let logins = self.logins_lines(self.contents.logins.max(self.logins().len()), 0.0).tall();
+        let all = codes.max(logins);
+        (all.min(self.itself()), all)
+    }
+
+    fn pulled_high(&self, itself: f32, most: f32) -> f32 {
+        pull::high(HEAD + itself + FOOT, HEAD + most + FOOT)
+    }
+
+    /// What the popup can be pulled to while the list is there, and nothing is typed or open over it. `above` is what's over the list.
+    pub(super) fn limits(&self, above: f32) -> Option<Limits> {
+        let ready = matches!(self.page, Page::List) && !self.in_settings && !self.menu && self.sheet.is_none() && !self.unlocking() && above == 0.0;
+        if !ready || !self.query.trim().is_empty() || self.group.is_some() || self.rows.is_empty() {
+            return None;
+        }
+        let (itself, most) = self.heights();
+        Some(Limits { least: vec2(WIDTH, HEAD + itself + FOOT), most: vec2(super::WIDEST, HEAD + most + FOOT) })
+    }
+
     fn codes_plan<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> Plan {
+        self.codes_lines(rows, self.view())
+    }
+
+    fn codes_lines<'a>(&self, rows: impl Iterator<Item = &'a Row>, view: f32) -> Plan {
         let (mut count, mut high) = (0, CODE);
         for row in rows {
             count += 1;
@@ -244,14 +290,18 @@ impl App {
                 high = CODE_FOR;
             }
         }
-        Plan::new(Form::Codes, std::iter::repeat_n(high, count), self.view())
+        Plan::new(Form::Codes, std::iter::repeat_n(high, count), view)
     }
 
     fn logins_plan(&self, count: usize) -> Plan {
+        self.logins_lines(count, self.view())
+    }
+
+    fn logins_lines(&self, count: usize, view: f32) -> Plan {
         // While searching it's about telling them apart, so there it's always the list.
         let tiles = self.settings.tiles && self.query.trim().is_empty();
         let (kind, high) = if tiles { (Form::Tiles, TILE) } else { (Form::List, ROW) };
-        Plan::new(kind, std::iter::repeat_n(high, count), self.view())
+        Plan::new(kind, std::iter::repeat_n(high, count), view)
     }
 
     pub(super) fn plan(&self, tab: Tab, shown: &[Row]) -> Plan {
@@ -267,7 +317,7 @@ impl App {
     }
 
     pub fn list_page(&mut self, ui: &mut egui::Ui) {
-        let sheet = Rect::from_min_size(ui.cursor().min - Vec2::splat(MARGIN), vec2(WIDTH, 0.0));
+        let sheet = Rect::from_min_size(ui.cursor().min - Vec2::splat(MARGIN), vec2(pull::wide(), 0.0));
         let within = self.group;
         let shown = self.shown();
         let seen = self.seen();
@@ -387,7 +437,7 @@ impl App {
         touch.set_clip_rect(view.intersect(ui.clip_rect()));
 
         if plan.kind == Form::List {
-            let sheet = Rect::from_min_size(pos2(left, top - here) + aside, vec2(WIDTH - 2.0 * SIDE, plan.tall()));
+            let sheet = Rect::from_min_size(pos2(left, top - here) + aside, vec2(inside(), plan.tall()));
             let mut painter = painter.clone();
             painter.multiply_opacity(self.arriving(0));
             painter.rect_filled(sheet, CornerRadius::same(ROUND), CARD);
@@ -498,7 +548,7 @@ impl App {
         }
         let above = motion::turn(&ctx, Id::unique("some are above"), up > 0.0, motion::QUICK);
         if above > 0.0 {
-            veil(ui.painter(), Rect::from_min_size(pos2(sheet.min.x, top), vec2(WIDTH, 7.0)), above, 0.0);
+            veil(ui.painter(), Rect::from_min_size(pos2(sheet.min.x, top), vec2(pull::wide(), 7.0)), above, 0.0);
         }
         blurs
     }

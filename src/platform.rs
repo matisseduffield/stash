@@ -511,6 +511,27 @@ mod windows {
         Screen::at(x, y, ROOM)
     }
 
+    /// Where the popup goes just now: the screen, and how it's aimed there. `None` for the sheet under a box, which keeps its size.
+    pub fn stand() -> Option<(Screen, taskbar::Aim)> {
+        if BESIDE.lock().unwrap().is_some() {
+            return None;
+        }
+        let screen = here();
+        let aim = screen.aim(None, anchor());
+        Some((screen, aim))
+    }
+
+    /// Where the mouse is on the screen, whatever the window does meanwhile.
+    pub fn pointer_at() -> Option<(i32, i32)> {
+        let mut at = POINT { x: 0, y: 0 };
+        (unsafe { GetCursorPos(&mut at) } != 0).then_some((at.x, at.y))
+    }
+
+    /// Waits until the screen has shown the picture before, so that the next one and the window's new size come together.
+    pub fn between_pictures() {
+        unsafe { DwmFlush() };
+    }
+
     /// How high the popup can be there without covering the bar.
     pub fn free() -> Option<i32> {
         let screen = here();
@@ -2178,6 +2199,13 @@ mod elsewhere {
     pub fn anchor() -> Option<(i32, i32)> {
         None
     }
+    pub fn stand() -> Option<(crate::app::pull::Screen, crate::app::pull::Aim)> {
+        None
+    }
+    pub fn pointer_at() -> Option<(i32, i32)> {
+        None
+    }
+    pub fn between_pictures() {}
     thread_local! {
         /// For the tests: what's in front, where the popup goes, what was filled in, and how that went.
         pub static FRONT: std::cell::RefCell<Option<Seen>> = const { std::cell::RefCell::new(None) };

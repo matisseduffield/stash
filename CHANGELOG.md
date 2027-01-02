@@ -2,6 +2,12 @@
 
 For Windows. Stash for Android has [its own list](android/CHANGELOG.md).
 
+## 1.10.0 · 2 January 2027
+Pull the popup bigger
+- Drag any edge of the popup to make it bigger. Two clicks on the edge bring it back
+- More room shows more logins, and longer names in full
+- It keeps its size, and nothing changes until you pull it
+
 ## 1.9.3 · 1 January 2027
 A smaller right-click menu
 - The icon's menu has Lock, Settings and Quit. Everything else is in the app itself

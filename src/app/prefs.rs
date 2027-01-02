@@ -248,6 +248,7 @@ impl App {
             let at = (0..COUNTS.len()).min_by_key(|i| COUNTS[*i].abs_diff(self.settings.first_look)).unwrap_or(0);
             if let Some(to) = setting(ui, Glyph::Rows, "Rows", End::Choice(&["3", "4", "5", "6", "8"], at)).chosen {
                 self.settings.first_look = COUNTS[to];
+                pull::forget();
                 self.save_settings();
             }
         });

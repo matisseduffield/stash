@@ -22,6 +22,7 @@ mod pairs;
 mod picker;
 mod popup;
 mod prefs;
+pub mod pull;
 mod preview;
 mod recover;
 mod settings;
@@ -72,6 +73,8 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 pub const WIDTH: f32 = 304.0;
+/// How wide it can be pulled. Six tiles beside each other, or two codes.
+const WIDEST: f32 = 600.0;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What each version brought. The newest is on the About page.
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
@@ -567,6 +570,7 @@ impl App {
     }
 
     fn start(ctx: &egui::Context, window: Window, folder: PathBuf, quietly: bool) -> Self {
+        pull::remember(&folder);
         // It was called Sixer once. What that saved is copied over, and its own files stay as they are.
         let earlier = folder.with_file_name("Sixer");
         let moved = vault::adopt(&earlier, &folder);
@@ -1067,6 +1071,7 @@ impl App {
     }
 
     fn leave(&mut self) {
+        pull::let_go();
         self.settings_next = false;
         self.stop_asking();
         self.forget_typed();
@@ -1736,6 +1741,11 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         notice::drawn(&ctx);
+        pull::begin(&ctx, WIDEST);
+        // What someone pulled is the list, and what opens from it. The rest is as it came.
+        if self.in_settings || self.menu || self.sheet.is_some() || !matches!(self.page, Page::List | Page::Login(_)) {
+            pull::plain();
+        }
         self.take_input(&ctx);
         self.cover_again(&ctx);
         self.unseen_code(&ctx);
@@ -1766,7 +1776,7 @@ impl App {
         }
         let mut height = 0.0;
         // The menu is smaller than the rest.
-        let (wide, edge) = if self.menu { (menu::MENU, menu::EDGE) } else { (WIDTH, MARGIN) };
+        let (wide, edge) = if self.menu { (menu::MENU, menu::EDGE) } else { (pull::wide(), MARGIN) };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(look.panel).inner_margin(edge)).show(ui, |ui| {
             let mut above = 0.0;
             if !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::asks(&ctx) {
@@ -1801,8 +1811,12 @@ impl App {
                 let edge = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, height));
                 ui.painter().rect_stroke(edge, CornerRadius::same(8), Stroke::new(2.0, settings::tone(group.rgb()).gamma_multiply(0.75)), egui::StrokeKind::Inside);
             }
-            if !self.in_settings && !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, height)), &self.updates) {
+            if !self.in_settings && !self.menu && self.sheet.is_none() && matches!(self.page, Page::List | Page::Locked) && notice::badge(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, height)), &self.updates) {
                 self.go(Page::News);
+            }
+            if let Some(limits) = self.limits(above) {
+                let sheet = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, height));
+                pull::edges(ui, sheet, limits, |at| notice::on_badge(&ctx, &self.updates, sheet, at));
             }
         });
         if self.in_settings || self.draw_again(&ctx) {
@@ -1816,7 +1830,7 @@ impl App {
             ctx.request_repaint();
         }
         if !self.waiting {
-            self.window.place(Some((size.x as i32, size.y as i32)));
+            pull::place(self.window, (size.x as i32, size.y as i32));
         }
         if let Some((_, when)) = &self.copied {
             let stays = self.settings.after == After::Stay || self.waits_for_code();

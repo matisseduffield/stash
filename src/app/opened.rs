@@ -58,7 +58,7 @@ impl App {
     pub fn login_page(&mut self, ui: &mut egui::Ui, row: &Row) {
         let ctx = ui.ctx().clone();
         let sheet = ui.cursor().min - Vec2::splat(MARGIN);
-        let (left, wide) = (sheet.x + SIDE, WIDTH - 2.0 * SIDE);
+        let (left, wide) = (sheet.x + SIDE, pull::wide() - 2.0 * SIDE);
         // Opened with a key, so the keys go on from its first line.
         let first = std::mem::take(&mut self.fresh) && self.by_key;
         self.by_key = false;
@@ -101,7 +101,7 @@ impl App {
         let free = self.free.map_or(f32::INFINITY, |free| free as f32 / ctx.pixels_per_point() - 40.0);
         let hero = if beside(HERO) > free { LOW } else { HERO };
         let bottom = sheet.y + beside(hero);
-        ui.allocate_rect(Rect::from_min_max(sheet + Vec2::splat(MARGIN), pos2(sheet.x + WIDTH - MARGIN, bottom - MARGIN)), Sense::hover());
+        ui.allocate_rect(Rect::from_min_max(sheet + Vec2::splat(MARGIN), pos2(sheet.x + pull::wide() - MARGIN, bottom - MARGIN)), Sense::hover());
 
         // It comes up a little.
         let here = look::arrive(&ctx, "opened", self.visit);

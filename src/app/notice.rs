@@ -164,6 +164,11 @@ pub fn room(ctx: &egui::Context, updates: &Updates) -> f32 {
     motion::near(ctx, 28.0 * there(ctx, updates))
 }
 
+/// Whether that's where the badge is, if there is one.
+pub fn on_badge(ctx: &egui::Context, updates: &Updates, sheet: Rect, at: Pos2) -> bool {
+    there(ctx, updates) > 0.0 && corner(sheet).distance(at) <= BADGE
+}
+
 /// In the popup's corner, over everything else there. True if it was pressed: then the page comes.
 pub fn badge(ui: &egui::Ui, sheet: Rect, updates: &Updates) -> bool {
     let (ctx, stage) = (ui.ctx(), updates.stage());
