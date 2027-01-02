@@ -1,14 +1,27 @@
-<p align="center"><img src="../docs/android-pages.webp" alt="Stash for Android: codes, and passwords as a list or as tiles, with made-up accounts"></p>
+<p align="center"><img src="../docs/android-banner.webp" alt="Stash for Android: your passwords and two-factor codes on your phone"></p>
 
-<h1 align="center">Stash for Android</h1>
+<div align="center">
 
-<p align="center">Your passwords and two-factor codes on your phone.<br>
-<sub>For Android 11 and newer, on phones with a 64-bit ARM chip. That's nearly all of them. The one for Windows is <a href="../README.md">here</a>.</sub></p>
+[<img src="../docs/get-apk.webp" width="276" alt="Download for Android 11 and newer. Early version">](https://github.com/matisseduffield/stash/releases/download/android-v0.5.0/Stash.apk)[<img src="../docs/get-pc.webp" width="276" alt="Stash for Windows and Linux">](../README.md)
+
+</div>
 
 > [!NOTE]
 > This is an early version, so far only tested on a computer. Keep your passwords somewhere else as well for now.
 
+<p align="center"><img src="../docs/android-codes.webp" width="415" align="top" alt="Codes: Whose each one is, and the seconds it has left."><img src="../docs/android-groups.webp" width="415" align="top" alt="Groups: Made by you, or sorted for you in one press."><img src="../docs/android-check.webp" width="415" align="top" alt="Check-up: Finds passwords used twice, and weak ones."><img src="../docs/android-fill.webp" width="415" align="top" alt="Fills them in: In apps, and in Brave and Chrome."><img src="../docs/android-backup.webp" width="415" align="top" alt="Backup: A locked copy every day, once you switch it on."><img src="../docs/android-lock.webp" width="415" align="top" alt="Locked: Opens with a finger or your master password."></p>
+
+## And also
+
+- **Passwords as tiles or as a list,** with the username under each name. One press changes it.
+- **Moves in** from a copy of Stash on your PC, or from Bitwarden, 1Password, Chrome, Brave, KeePass and others. You see what's in it before anything is added.
+- **In step with your PC** through a locked file in your own Google Drive. This needs Stash 1.5.1 or newer on Windows.
+- **Earlier passwords** stay with their entry, and every entry can have another logo or a picture of your own.
+- **Encrypted** the same way as on Windows. Backups open with your master password too.
+
 ## Get it
+
+For Android 11 and newer, on phones with a 64-bit ARM chip. That's nearly all of them.
 
 1. On your phone, download **[Stash.apk](https://github.com/matisseduffield/stash/releases/download/android-v0.5.0/Stash.apk)** and open it. Android asks once whether your browser may install apps.
 2. Open Stash and press **Turn on** at "Look for updates?". When there's a new version, Stash asks, and one press puts it in. Android closes Stash for that, and may ask whether it can show a notice when it's done.
@@ -16,20 +29,6 @@
 Leave it off and Stash never goes online. Switched on, it asks GitHub once a day whether there's a new version, and nothing else.
 
 Coming from 0.2.0 or older? Download it once by hand and open it. Your passwords stay.
-
-## What it does
-
-- **Codes and passwords side by side**, one press or swipe apart, with the search where your thumb is. Every code says whose it is and counts down its seconds. Press it to copy it. Open a password to see or copy it.
-- **Passwords as tiles or as a list** with the username under each name. One press changes it.
-- **Bring your passwords in** from a copy of Stash on your PC, or from Bitwarden, 1Password, Chrome, Brave, KeePass and others. You see what's in it before anything is added.
-- **Groups** with a colour, which you make yourself or have sorted for you.
-- **A check-up** that finds passwords you used twice, short ones and ones that are easy to guess, on the phone itself.
-- **Earlier passwords** stay with their entry, and every entry can have another logo or a picture of your own.
-- **Fills in** passwords and codes in apps, Brave and Chrome.
-- **A backup every day**, once you switch it on: a locked copy in your own Google Drive or a folder you choose, also while Stash is closed. It opens with
-  your master password.
-- **Encrypted** the same way as on Windows, and opens with your master password or a finger. The lock is a chest that opens, and it can be told to skip that.
-- **In step with your PC** through a locked file in your own Google Drive. This needs Stash 1.5.1 or newer on Windows.
 
 ## Build it yourself
 
