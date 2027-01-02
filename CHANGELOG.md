@@ -2,6 +2,12 @@
 
 For Windows. Stash for Android has [its own list](android/CHANGELOG.md).
 
+## 1.11.1 · 2 January 2027
+On Linux, new versions can come by themselves
+- Stash asks once how you'd like them: automatically, just tell you, or never. Nothing goes online before you answer
+- Each one is checked before it's put in place, and the old one comes back if the new one doesn't start
+- Nothing changes on Windows
+
 ## 1.11.0 · 2 January 2027
 Ready for passkeys, which come in a later version
 - Passkeys saved by a later Stash are kept, also between your PC and your phone

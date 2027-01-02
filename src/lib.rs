@@ -22,10 +22,21 @@ pub mod store;
 pub mod strength;
 pub mod vault;
 
-/// The Microsoft Store is only on Windows.
+/// The Microsoft Store is only on Windows. On Linux whoever brought the app may bring new versions as well, unless that's our own package
+/// or someone unpacked it: those get them like on Windows.
 #[cfg(not(windows))]
 pub mod store {
-    pub fn from_store() -> bool { false }
+    use std::{path::{Path, PathBuf}, sync::OnceLock};
+
+    /// Where this program is. It's looked up once, at the start: when a new version has taken its place the system calls it something else.
+    pub fn own_program() -> Option<&'static Path> {
+        static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
+        OWN.get_or_init(|| std::env::current_exe().ok()).as_deref()
+    }
+    pub fn from_store() -> bool {
+        static ANSWER: OnceLock<bool> = OnceLock::new();
+        *ANSWER.get_or_init(|| own_program().is_none_or(|own| renew::brought(super::NAME, own) == renew::Brought::Theirs))
+    }
     pub fn came_along() -> bool { false }
     pub fn keep_folder(_: &std::path::Path) {}
 }

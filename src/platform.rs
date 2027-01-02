@@ -2260,6 +2260,10 @@ mod elsewhere {
     pub fn is_aside() -> bool {
         false
     }
+    #[cfg(not(windows))]
+    pub fn is_needed() -> bool {
+        false
+    }
     pub fn leave() -> ! {
         std::process::exit(0)
     }

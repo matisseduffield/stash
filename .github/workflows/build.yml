@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
     # The page alone needs no new build, and Stash for Android is built elsewhere.
-    paths-ignore: ["README.md", "docs/**", "android/**"]
+    paths-ignore: ["README.md", "docs/**", "linux/new/**", "android/**"]
   pull_request:
 
 permissions:

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[<img src="docs/get-windows.webp" width="276" alt="Download for Windows 10 and 11">](https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe)[<img src="docs/get-linux.webp" width="276" alt="Get it for Linux. New">](https://github.com/matisseduffield/stash/releases/tag/linux-v1.11.0)[<img src="docs/get-android.webp" width="276" alt="Get it for Android. Early version">](android/README.md)
+[<img src="docs/get-windows.webp" width="276" alt="Download for Windows 10 and 11">](https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe)[<img src="docs/get-linux.webp" width="276" alt="Get it for Linux. New">](https://github.com/matisseduffield/stash/releases/tag/linux-v1.11.1)[<img src="docs/get-android.webp" width="276" alt="Get it for Android. Early version">](android/README.md)
 
 </div>
 
@@ -27,11 +27,11 @@ Press **Ctrl + Alt + 2**, type a few letters, press Enter: the password is copie
 | | File | Works on |
 |---|---|---|
 | **Windows** | [Stash.exe](https://github.com/matisseduffield/stash/releases/latest/download/Stash.exe) | Windows 10 and 11. One file, nothing to install |
-| **Linux** | [Stash-1.11.0.deb](https://github.com/matisseduffield/stash/releases/download/linux-v1.11.0/Stash-1.11.0.deb) | Ubuntu 22.04, Mint 21, Debian 12 and newer, on a 64-bit PC |
-| | [Stash-1.11.0-linux.tar.gz](https://github.com/matisseduffield/stash/releases/download/linux-v1.11.0/Stash-1.11.0-linux.tar.gz) | Other Linux, 64-bit. Unpack it and start `stash` |
+| **Linux** | [Stash-1.11.1.deb](https://github.com/matisseduffield/stash/releases/download/linux-v1.11.1/Stash-1.11.1.deb) | Ubuntu 22.04, Mint 21, Debian 12 and newer, on a 64-bit PC |
+| | [Stash-1.11.1-linux.tar.gz](https://github.com/matisseduffield/stash/releases/download/linux-v1.11.1/Stash-1.11.1-linux.tar.gz) | Other Linux, 64-bit. Unpack it and start `stash` |
 | **Android** | [Stash.apk](android/README.md#get-it) | Android 11 and newer. An early version |
 
-**Linux is new.** It was tried on virtual desktops, but not on a real Linux PC yet. It can't fill in logins there yet. [More about it](https://github.com/matisseduffield/stash/releases/tag/linux-v1.11.0)
+**Linux is new.** It was tried on virtual desktops, but not on a real Linux PC yet. It can't fill in logins there yet. [More about it](https://github.com/matisseduffield/stash/releases/tag/linux-v1.11.1)
 
 On Windows, [Kit](https://github.com/matisseduffield/kit) gets all the apps in one go and keeps them new.
 
