@@ -1,5 +1,5 @@
 //! Two or three devices with one letter between them.
-use stash::{groups::Group, own, logins::{Login, Passwords}, otp::Account, step::{self, Notebook, Step, Trouble}, vault::{self, Contents, Lock}};
+use stash::{groups::Group, own, logins::{Login, Passkey, Passwords}, otp::Account, step::{self, Notebook, Step, Trouble}, vault::{self, Contents, Lock}};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -411,8 +411,8 @@ fn a_picture_of_the_code_opens_nothing() {
     assert!(!Notebook::linked(&again.code(), "the PC's").unwrap().reads(&letter).unwrap());
     assert!(Notebook::linked(&pc.code(), "the PC's").unwrap().reads(&letter).unwrap());
     assert!(pc.takes("the PC's") && !pc.takes("newer"));
-    // Not even in the code itself.
-    assert!(!pc.code().contains("PC") && pc.code().len() < 60);
+    // Not even in the code itself. Two letters alone can be there by chance.
+    assert!(!pc.code().to_uppercase().contains("THEPC") && pc.code().len() < 60);
 }
 
 #[test]
@@ -680,4 +680,58 @@ fn logos_come_along_with_a_copy() {
     open.logins.push(Login { id: "x".into(), icon: Some(format!("{}{}", own::KEPT, used.id)), ..Default::default() });
     own::bring(&mut contents, &mut open, &[drawn(50, "c"), used.clone(), not]);
     assert_eq!(open.logos.iter().map(|logo| logo.name.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+}
+
+fn passkey(id: &str, made: u64) -> Passkey {
+    Passkey { id: id.into(), site: "github.example".into(), user: Zeroizing::new("dXNlcg".into()), username: "alex".into(), key: Zeroizing::new(format!("key of {id}")), alg: -7, made, turn: 0 }
+}
+
+#[test]
+fn passkeys_go_along_and_none_is_lost() {
+    let (mut pc, mut phone, mut file) = pair();
+    // One on each side at once.
+    pc.login("github").passkeys.push(passkey("a", 1));
+    phone.login("github").passkeys.push(passkey("b", 2));
+    pc.step(&mut file, T + 10_000);
+    phone.step(&mut file, T + 11_000);
+    pc.step(&mut file, T + 12_000);
+    same(&pc, &phone);
+    let ids = |d: &mut Device| d.login("github").passkeys.iter().map(|one| one.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&mut pc), ["a", "b"]);
+
+    // Left out by something that didn't know of them: they come back, here and there.
+    pc.login("github").passkeys.clear();
+    pc.login("github").username = "changed".into();
+    pc.step(&mut file, T + 20_000);
+    phone.step(&mut file, T + 21_000);
+    same(&pc, &phone);
+    assert_eq!(ids(&mut pc), ["a", "b"]);
+    assert_eq!(phone.login("github").username, "changed");
+    pc.login("github").passkeys.remove(0);
+    pc.step(&mut file, T + 22_000);
+    assert_eq!(ids(&mut pc), ["a", "b"]);
+
+    // Removed on purpose, while the other one changes something else.
+    let one = &mut pc.login("github").passkeys[0];
+    (one.turn, one.key) = (1, Zeroizing::default());
+    phone.login("github").passkeys.push(passkey("c", 3));
+    phone.step(&mut file, T + 30_000);
+    pc.step(&mut file, T + 31_000);
+    phone.step(&mut file, T + 32_000);
+    same(&pc, &phone);
+    let here = |d: &mut Device| d.login("github").passkeys.iter().filter(|one| one.is_here()).map(|one| one.key.to_string()).collect::<Vec<_>>();
+    assert_eq!(here(&mut phone), ["key of b", "key of c"]);
+    assert!(phone.login("github").passkeys[0].key.is_empty());
+
+    // Into the bin and back with their login, and gone for good with it.
+    pc.remove("github");
+    pc.step(&mut file, T + 40_000);
+    phone.step(&mut file, T + 41_000);
+    assert_eq!(phone.open.removed[0].passkeys.len(), 3);
+    pc.open.removed.clear();
+    pc.step(&mut file, T + 50_000);
+    phone.step(&mut file, T + 51_000);
+    assert!(phone.open.removed.is_empty() && !phone.ids().contains("github"));
+    // Nothing more to say.
+    assert!(pc.step(&mut file, T + 52_000).letter.is_none());
 }

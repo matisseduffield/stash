@@ -13,6 +13,8 @@ pub struct Screen {
     pub time: f64,
     /// Everything written in the last frame, and everything that can be pressed.
     texts: Vec<(String, Rect)>,
+    /// The same, as far as it's in sight.
+    bare: Vec<(String, Rect)>,
     parts: Vec<(String, Rect)>,
     focused: bool,
     /// Files that are dropped on the next frame.
@@ -78,7 +80,7 @@ impl Screen {
         app.unlocked(Contents { accounts, groups, ..Default::default() }, Some(Passwords { logins, ..Default::default() }), lock);
         app.go(Page::List);
         app.save().unwrap();
-        let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), parts: Vec::new(), focused: true, dropped: Vec::new(), delay: Duration::MAX, high: f32::INFINITY };
+        let mut screen = Self { ctx, app, tell, paper: Paper::default(), time: 0.0, texts: Vec::new(), bare: Vec::new(), parts: Vec::new(), focused: true, dropped: Vec::new(), delay: Duration::MAX, high: f32::INFINITY };
         screen.wait(2);
         screen
     }
@@ -99,8 +101,11 @@ impl Screen {
         let mut out = self.ctx.clone().run_ui(input, |ui| self.app.draw(ui));
         self.delay = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
         self.texts.clear();
+        self.bare.clear();
         for shape in &out.shapes {
+            let from = self.texts.len();
             written(&shape.shape, &mut self.texts);
+            self.bare.extend(self.texts[from..].iter().map(|(text, rect)| (text.clone(), rect.intersect(shape.clip_rect))).filter(|(_, rect)| rect.is_positive()));
         }
         self.parts.clear();
         for (_, node) in out.platform_output.accesskit_update.take().into_iter().flat_map(|all| all.nodes) {
@@ -1995,6 +2000,28 @@ fn undo_goes_back_to_where_it_was() {
     assert_eq!(s.texts.iter().filter(|(t, _)| t == "Site 40").count(), 2, "in the list, and beside it");
 }
 
+/// The list goes on behind the glass, but the tops of the next words mustn't come out under it.
+#[test]
+fn nothing_is_written_under_the_search_bar() {
+    let mut s = some();
+    let mut behind = 0;
+    for press in ["", "Show as tiles", "Codes"] {
+        if !press.is_empty() {
+            s.click(press);
+        }
+        for high in (0..30).map(|step| 380.0 + 7.0 * step as f32) {
+            pull::pull_to(Some(460.0), Some(high));
+            s.wait(3);
+            let bar = s.bare.iter().find(|(text, _)| text == "Search").unwrap().1;
+            behind += s.bare.iter().filter(|(_, rect)| rect.max.y > bar.min.y - 8.0).count() - 1;
+            let under: Vec<_> = s.bare.iter().filter(|(_, rect)| rect.max.y > bar.max.y + 4.0).collect();
+            assert!(under.is_empty(), "{press} {high}: {under:?}");
+        }
+    }
+    pull::pull_to(None, None);
+    assert!(behind > 0, "nothing ever came near it, so this says nothing");
+}
+
 #[test]
 fn a_damaged_file_leads_to_an_earlier_copy() {
     for gone in [false, true] {
@@ -2186,6 +2213,37 @@ fn a_backup_brings_ones_own_logos_along() {
     assert!(other.app.rows.iter().all(|row| row.name == "Router" || row.icon.is_some_and(icons::is_own)), "{:?}", other.app.rows);
     let logos = &other.app.passwords.as_ref().unwrap().logos;
     assert_eq!(logos.iter().map(|logo| logo.name.as_str()).collect::<Vec<_>>(), ["Fern", "Pebble", ""]);
+}
+
+/// Also for a login that's here already, which keeps its own.
+#[test]
+fn a_backup_brings_passkeys_along() {
+    let passkey = |id: &str| stash::logins::Passkey { id: id.into(), site: "till.example".into(), key: Zeroizing::new("key".into()), ..Default::default() };
+    let mut s = Screen::with(vec![login("Till", "sam", "x"), login("Pebble", "sam", "y")], Vec::new(), Vec::new());
+    s.app.edit(|_, passwords| passwords.unwrap().logins.iter_mut().for_each(|login| login.passkeys.push(passkey(&login.title))));
+    let backup = s.app.folder.join("a.vault");
+    s.app.write_backup(&backup).unwrap();
+    let mut other = Screen::with(vec![login("Till", "sam", "x")], Vec::new(), Vec::new());
+    other.app.edit(|_, passwords| passwords.unwrap().logins[0].passkeys.push(passkey("here")));
+    other.app.in_settings = true;
+    other.app.import_now(&backup, "correct horse").unwrap();
+    let all: Vec<Vec<&str>> = other.app.logins().iter().map(|login| login.passkeys.iter().map(|one| one.id.as_str()).collect()).collect();
+    assert_eq!(all, [vec!["Till", "here"], vec!["Pebble"]]);
+}
+
+#[test]
+fn a_file_from_a_newer_stash_is_left_alone() {
+    let mut s = Screen::with(vec![login("Till", "sam", "x")], Vec::new(), Vec::new());
+    s.app.lock_up(false);
+    let mut bytes = std::fs::read(s.app.vault_path()).unwrap();
+    bytes[7] = 4;
+    std::fs::write(s.app.vault_path(), &bytes).unwrap();
+    s.wait(2);
+    s.app.first = Zeroizing::new("correct horse".into());
+    assert!(!s.app.unlock());
+    s.wait(2);
+    assert!(s.sees("newer Stash") && !s.sees("damaged") && !s.sees("earlier copy"), "{:?}", s.texts);
+    assert!(s.app.passwords.is_none() && std::fs::read(s.app.vault_path()).unwrap() == bytes);
 }
 
 #[test]

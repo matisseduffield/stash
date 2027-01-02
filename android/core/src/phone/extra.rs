@@ -202,6 +202,11 @@ impl Phone {
                     login.icon.clone_from(&from.icon);
                 }
             }
+            for (place, from) in places.iter().zip(whole).filter(|(_, from)| !from.passkeys.is_empty()) {
+                if let Some(login) = passwords.logins.iter_mut().find(|l| Some(&l.id) == place.as_ref()) {
+                    login.passkeys = logins::join_passkeys(&login.passkeys, &from.passkeys);
+                }
+            }
             passwords.logins.extend(new);
             for code in &found.codes {
                 for old in contents.accounts.iter_mut().filter(|a| a.icon.is_none() && a.secret == code.secret) {

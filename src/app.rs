@@ -801,7 +801,8 @@ impl App {
             Err(why) => {
                 self.reject(why.to_string());
                 // Also after a wrong password: the one before it opens the copies from before it was changed.
-                self.spares = self.has_spares();
+                // For a newer file there's no need of them: it's fine, and they'd lack what's new in it.
+                self.spares = why != vault::OpenError::Newer && self.has_spares();
                 if why == vault::OpenError::Unreadable {
                     self.damaged();
                 } else if self.spares && !self.vault_path().try_exists().unwrap_or(true) {

@@ -7,7 +7,7 @@ use crate::{
     rows,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use zeroize::Zeroizing;
 
 /// How many earlier passwords a login keeps, and how many removed logins can be brought back.
@@ -33,6 +33,48 @@ pub struct Login {
     /// Newest first, for when a site didn't take the new one after all.
     #[serde(default)]
     pub earlier: Vec<Earlier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passkeys: Vec<Passkey>,
+}
+
+/// What a site accepts in place of a password.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Passkey {
+    /// What the site knows it by, in URL-safe base64 without padding, as are `user` and `key`. Never used twice.
+    pub id: String,
+    /// The address it's for, which the browser vouches for. It's never used for another.
+    pub site: String,
+    /// The number the site gave the account.
+    pub user: Zeroizing<String>,
+    pub username: String,
+    /// The private key. Empty once it's removed.
+    pub key: Zeroizing<String>,
+    /// How it signs, as a COSE number. -7 is ES256.
+    pub alg: i64,
+    /// Unix seconds.
+    pub made: u64,
+    /// Goes up by one each time it's removed or put back, so it's gone while this is odd. One that's merely missing was
+    /// left out by something that didn't know of it, and comes back.
+    pub turn: u32,
+}
+
+impl Passkey {
+    pub fn is_here(&self) -> bool {
+        self.turn.is_multiple_of(2)
+    }
+}
+
+/// All the passkeys either of them has. It doesn't matter which comes first, nor how often this is done.
+pub fn join_passkeys(a: &[Passkey], b: &[Passkey]) -> Vec<Passkey> {
+    let order = |one: &Passkey| (one.turn, one.key.to_string(), one.username.clone(), one.site.clone(), one.user.to_string(), one.alg, one.made);
+    let mut all: BTreeMap<&str, &Passkey> = BTreeMap::new();
+    for one in a.iter().chain(b) {
+        all.entry(&one.id).and_modify(|known| if order(one) > order(known) { *known = one }).or_insert(one);
+    }
+    let mut all: Vec<Passkey> = all.into_values().cloned().collect();
+    all.sort_by_key(|one| one.made);
+    all
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

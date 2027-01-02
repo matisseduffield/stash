@@ -29,6 +29,8 @@ use std::{
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 8] = b"VAULT\0\0\x02";
+/// The same with passkeys in it. Stash up to 1.10 would leave them out when it saves, so it mustn't open one of these.
+const WITH_PASSKEYS: &[u8; 8] = b"VAULT\0\0\x03";
 /// Before passwords were kept here: one part, sealed with the Argon2id key itself.
 const OLD_MAGIC: &[u8; 8] = b"SIXER\0\0\x01";
 const SALT: usize = 16;
@@ -54,8 +56,10 @@ const COST: Cost = Cost { memory_kib: 64 * 1024, passes: 3, lanes: 1 };
 #[derive(Debug, PartialEq)]
 pub enum OpenError {
     WrongPassword,
-    /// Not a vault, damaged, or from a newer version.
+    /// Not a vault, or damaged.
     Unreadable,
+    /// A later version wrote it.
+    Newer,
     Io(String),
 }
 
@@ -64,6 +68,7 @@ impl std::fmt::Display for OpenError {
         match self {
             Self::WrongPassword => f.write_str("That password isn't right."),
             Self::Unreadable => f.write_str("This file is damaged, or it isn't one this version can open."),
+            Self::Newer => f.write_str("This file is from a newer Stash. Update Stash, then open it."),
             Self::Io(why) => write!(f, "The file couldn't be opened: {why}"),
         }
     }
@@ -104,6 +109,8 @@ pub struct Lock {
     salt: [u8; SALT],
     cost: Cost,
     kept: Kept,
+    /// How the file begins that `kept` is from: it's sealed along with that.
+    magic: &'static [u8; 8],
     /// The file as it was last read or written, to notice when something else has changed it.
     seen: Option<[u8; HASH]>,
 }
@@ -133,7 +140,7 @@ impl Lock {
     }
 
     fn from_master(master: &Key, salt: [u8; SALT], cost: Cost) -> Self {
-        Self { codes: part_key(master, CODES), passwords: Some(part_key(master, PASSWORDS)), salt, cost, kept: Kept::Unknown, seen: None }
+        Self { codes: part_key(master, CODES), passwords: Some(part_key(master, PASSWORDS)), salt, cost, kept: Kept::Unknown, magic: MAGIC, seen: None }
     }
 
     /// Opens the codes and nothing else.
@@ -169,8 +176,9 @@ impl Lock {
     pub fn keep(&mut self, sealed: &Sealed) {
         self.seen = Some(digest(&sealed.bytes));
         if let Some(at) = sealed.passwords {
-            let ours = sealed.bytes.starts_with(&self.header(MAGIC));
-            self.kept = if ours { Kept::Sealed(sealed.bytes[at..].to_vec()) } else { Kept::Unknown };
+            let magic = magic_of(&sealed.bytes).filter(|magic| sealed.bytes.starts_with(&self.header(magic)));
+            self.kept = if magic.is_some() { Kept::Sealed(sealed.bytes[at..].to_vec()) } else { Kept::Unknown };
+            self.magic = magic.unwrap_or(MAGIC);
         }
     }
 
@@ -181,6 +189,15 @@ impl Lock {
         }
         out
     }
+}
+
+/// Which of the two kinds this version writes it is.
+fn magic_of(bytes: &[u8]) -> Option<&'static [u8; 8]> {
+    [MAGIC, WITH_PASSKEYS].into_iter().find(|magic| bytes.starts_with(&magic[..]))
+}
+
+fn has_passkeys(passwords: &Passwords) -> bool {
+    passwords.logins.iter().chain(&passwords.removed).any(|login| !login.passkeys.is_empty())
 }
 
 fn digest(bytes: &[u8]) -> [u8; HASH] {
@@ -293,7 +310,12 @@ pub fn seal(contents: &Contents, passwords: Option<&Passwords>, lock: &Lock) -> 
         };
     }
 
-    let header = lock.header(MAGIC);
+    // Passwords that are carried over as they are stay sealed with the beginning they had.
+    let header = lock.header(match passwords {
+        Some(open) if has_passkeys(open) => WITH_PASSKEYS,
+        Some(_) => MAGIC,
+        None => lock.magic,
+    });
     let about = |part: &[u8]| [&header[..], part].concat();
     let hidden = match (passwords, &lock.passwords, &lock.kept) {
         (Some(open), Some(key), _) => encrypt(key, &about(PASSWORDS), pack(b"", open)?)?,
@@ -359,13 +381,17 @@ pub fn open(bytes: &[u8], password: &str) -> Result<(Contents, Passwords, Lock),
         let lock = Lock { seen: Some(digest(bytes)), ..Lock::new(password).map_err(OpenError::Io)? };
         return Ok((without_names(contents), Passwords::default(), lock));
     }
-    let (salt, cost) = read_header(bytes, MAGIC).ok_or(OpenError::Unreadable)?;
+    if is_newer(bytes) {
+        return Err(OpenError::Newer);
+    }
+    let magic = magic_of(bytes).ok_or(OpenError::Unreadable)?;
+    let (salt, cost) = read_header(bytes, magic).ok_or(OpenError::Unreadable)?;
     let (_, hidden) = split(bytes).ok_or(OpenError::Unreadable)?;
     let mut lock = Lock::from_master(&derive(password, &salt, cost).ok_or(OpenError::Unreadable)?, salt, cost);
     let key = lock.passwords.as_ref().ok_or(OpenError::Unreadable)?;
     match (open_part(bytes, &lock.codes), open_passwords(bytes, key)) {
         (Ok(contents), Ok(passwords)) => {
-            (lock.kept, lock.seen) = (Kept::Sealed(hidden.to_vec()), Some(digest(bytes)));
+            (lock.kept, lock.magic, lock.seen) = (Kept::Sealed(hidden.to_vec()), magic, Some(digest(bytes)));
             Ok((contents, passwords, lock))
         }
         (Err(OpenError::WrongPassword), Err(OpenError::WrongPassword)) => Err(OpenError::WrongPassword),
@@ -377,14 +403,18 @@ pub fn open(bytes: &[u8], password: &str) -> Result<(Contents, Passwords, Lock),
 /// With the key kept on this PC. For an old file that's the only key there was, and its lock keeps saving in
 /// the old format, because a new file needs the password itself.
 pub fn open_codes(bytes: &[u8], key: Key) -> Result<(Contents, Lock), OpenError> {
+    if is_newer(bytes) {
+        return Err(OpenError::Newer);
+    }
     let old = is_old(bytes);
-    let (salt, cost) = read_header(bytes, if old { OLD_MAGIC } else { MAGIC }).ok_or(OpenError::Unreadable)?;
+    let magic = magic_of(bytes).unwrap_or(MAGIC);
+    let (salt, cost) = read_header(bytes, if old { OLD_MAGIC } else { magic }).ok_or(OpenError::Unreadable)?;
     let (contents, kept) = if old {
         (without_names(open_old(bytes, &key)?), Kept::Old)
     } else {
         (open_part(bytes, &key)?, Kept::Sealed(split(bytes).ok_or(OpenError::Unreadable)?.1.to_vec()))
     };
-    Ok((contents, Lock { codes: key, passwords: None, salt, cost, kept, seen: Some(digest(bytes)) }))
+    Ok((contents, Lock { codes: key, passwords: None, salt, cost, kept, magic, seen: Some(digest(bytes)) }))
 }
 
 /// With what `Lock::keys` gave. They only fit the master password they were made from.
@@ -404,10 +434,15 @@ pub fn is_old(bytes: &[u8]) -> bool {
     bytes.starts_with(&OLD_MAGIC[..7])
 }
 
+/// From a later version of this app, which keeps something in it that this one doesn't know of.
+pub fn is_newer(bytes: &[u8]) -> bool {
+    bytes.starts_with(&MAGIC[..7]) && bytes.get(7).is_some_and(|version| *version > WITH_PASSKEYS[7] && version.is_ascii_control())
+}
+
 /// Not even the start of a vault this version can open, which can be told without the password. Power cuts leave files
 /// empty or full of zeros.
 pub fn is_broken(bytes: &[u8]) -> bool {
-    if is_old(bytes) { read_header(bytes, OLD_MAGIC).is_none() } else { read_header(bytes, MAGIC).is_none() || split(bytes).is_none() }
+    if is_old(bytes) { read_header(bytes, OLD_MAGIC).is_none() } else { !is_newer(bytes) && (magic_of(bytes).and_then(|magic| read_header(bytes, magic)).is_none() || split(bytes).is_none()) }
 }
 
 fn salt(bytes: &[u8]) -> Option<&[u8]> {

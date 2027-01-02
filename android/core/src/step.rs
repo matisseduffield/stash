@@ -11,7 +11,7 @@
 //! nor is the password, and whoever only has the letter has neither. It's one file that anything may carry. The store itself
 //! never leaves a device, and its format has nothing to do with this.
 
-use crate::{groups::Group, logins::{Earlier, Login, Passwords}, otp::Account, own, vault::{self, Contents, Key}};
+use crate::{groups::Group, logins::{self, Earlier, Login, Passkey, Passwords}, otp::Account, own, vault::{self, Contents, Key}};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::AeadInOut};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
@@ -96,6 +96,8 @@ impl Field {
                 }
                 texts.join("\n\n").into()
             }
+            // Nobody's is lost when two devices each made one.
+            PASSKEYS => all().skip(1).fold(all().next().cloned().unwrap_or_default(), |known, what| both_passkeys(&known, what)),
             "changed" => all().filter_map(Value::as_u64).max().unwrap_or(0).into(),
             // A counter that's further along is the one the site will take.
             "kind" => all().max_by_key(|kind| kind.pointer("/Counter/next").and_then(Value::as_u64)).cloned().unwrap_or_default(),
@@ -105,7 +107,20 @@ impl Field {
     }
 }
 
+/// Passkeys there are or were, in either.
+fn both_passkeys(a: &Value, b: &Value) -> Value {
+    if a == b {
+        return a.clone();
+    }
+    match (Vec::<Passkey>::deserialize(a), Vec::<Passkey>::deserialize(b)) {
+        (Ok(a), Ok(b)) => json!(logins::join_passkeys(&a, &b)),
+        (Err(_), Ok(_)) => b.clone(),
+        _ => a.clone(),
+    }
+}
+
 const PLACE: &str = "place";
+const PASSKEYS: &str = "passkeys";
 const MEMBER: &str = "has ";
 const DEVICE: &str = "device";
 
@@ -237,6 +252,8 @@ impl Board {
             let gone = item.fields.keys().filter(|field| (field.starts_with(MEMBER) || *field == "also") && !here.fields.contains_key(*field)).map(|field| (field.clone(), if field.starts_with(MEMBER) { false.into() } else { Value::Null })).collect::<Vec<_>>();
             for (field, what) in here.fields.clone().into_iter().chain(gone) {
                 let known = item.fields.get(&field).map(|known| known.value(&field));
+                // One that's only missing here isn't gone.
+                let what = known.as_ref().filter(|_| field == PASSKEYS).map_or_else(|| what.clone(), |known| both_passkeys(known, &what));
                 if known.as_ref() == Some(&what) {
                     continue;
                 }

@@ -1,6 +1,6 @@
 //! The phone's side, in a folder that's thrown away. All made up.
 use serde_json::{Value, json};
-use stash::{logins::{Login, Passwords}, otp::Account, phone::Phone, step::Notebook, vault::{self, Contents, Lock}};
+use stash::{logins::{Login, Passkey, Passwords}, otp::Account, phone::Phone, step::Notebook, vault::{self, Contents, Lock}};
 use std::{fs, path::PathBuf};
 use zeroize::Zeroizing;
 
@@ -360,6 +360,68 @@ fn a_copy_of_the_pc_comes_in_beside_what_is_here() {
     phone.lock();
     assert!(phone.unlock("on the phone").unwrap());
     assert!(phone.call("bring in", &json!({}), NOW * 1000).is_err());
+}
+
+fn passkey(id: &str) -> Passkey {
+    Passkey { id: id.into(), site: "github.com".into(), key: Zeroizing::new(format!("the key of {id}")), ..Default::default() }
+}
+
+/// What's in the file itself.
+fn there(folder: &Folder, password: &str) -> Vec<Login> {
+    vault::open(&fs::read(vault::file(&folder.0)).unwrap(), password).ok().unwrap().1.logins
+}
+
+#[test]
+fn passkeys_stay_whatever_the_phone_does_with_their_login() {
+    let folder = Folder::new("passkeys");
+    let with = |id: &str| Login { passkeys: vec![passkey(id)], ..login("g", "GitHub", "alex", "one", "github.com") };
+    let mut phone = Phone::new(&folder.0);
+    phone.take(&vault_of("made up", vec![with("a")], Contents::default()), "made up", NOW).unwrap();
+    assert_eq!(fs::read(vault::file(&folder.0)).unwrap()[7], 3);
+    let key = ask(&mut phone, "rows", json!({}))[0]["key"].clone();
+    ask(&mut phone, "save", json!({"key": key, "title": "GitHub", "username": "sam", "password": "two", "url": "github.com"}));
+    assert!(there(&folder, "made up")[0].username == "sam" && there(&folder, "made up")[0].passkeys == [passkey("a")]);
+    ask(&mut phone, "save", json!({"key": key, "title": "GitHub", "username": "alex", "password": "one", "url": "github.com"}));
+    // Nothing that's shown or copied out has the key in it.
+    for what in ["rows", "entry", "checkup"] {
+        assert!(!phone.call(what, &json!({"key": key}), NOW * 1000).is_ok_and(|all| all.to_string().contains("the key of")), "{what}");
+    }
+
+    // From a copy, beside the one that's here.
+    let copy = vault_of("on the pc", vec![with("b"), Login { passkeys: vec![passkey("c")], ..login("n", "New", "sam", "else", "new.example") }], Contents::default());
+    phone.read_file("vault.dat", &copy, Some("on the pc")).unwrap();
+    ask(&mut phone, "bring in", json!({}));
+    let all: Vec<Vec<String>> = there(&folder, "made up").iter().map(|l| l.passkeys.iter().map(|one| one.id.clone()).collect()).collect();
+    assert_eq!(all, [vec!["a", "b"], vec!["c"]]);
+
+    // Into the bin and back, and with another master password.
+    ask(&mut phone, "remove", json!({"key": key}));
+    assert_eq!(fs::read(vault::file(&folder.0)).unwrap()[7], 3);
+    ask(&mut phone, "restore", json!({"at": 0, "code": false}));
+    assert!(phone.change_password("made up", "newer", NOW).unwrap());
+    phone.lock();
+    assert!(phone.unlock("newer").unwrap());
+    assert!(there(&folder, "newer").iter().any(|l| l.title == "GitHub" && l.passkeys == [passkey("a"), passkey("b")]));
+}
+
+#[test]
+fn a_store_from_a_newer_version_waits_for_an_update() {
+    let folder = Folder::new("newer");
+    let mut phone = Phone::new(&folder.0);
+    phone.create("made up", NOW).unwrap();
+    ask(&mut phone, "save", json!({"title": "GitHub", "password": "one"}));
+    let keys = phone.keys().unwrap();
+    phone.lock();
+    let file = vault::file(&folder.0);
+    let mut bytes = fs::read(&file).unwrap();
+    bytes[7] = 4;
+    fs::write(&file, &bytes).unwrap();
+    for said in [phone.unlock("made up"), phone.unlock_keys(&keys)] {
+        assert!(said.unwrap_err().contains("newer Stash"));
+        // Not as a damaged one, which an older copy would be put in the place of.
+        assert_eq!(phone.state(), "locked");
+    }
+    assert!(phone.rescue("made up", NOW * 1000).is_err() && fs::read(&file).unwrap() == bytes);
 }
 
 #[test]

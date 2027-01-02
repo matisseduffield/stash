@@ -25,7 +25,7 @@ fn contents() -> Contents {
 fn login(title: &str, password: &str) -> Login {
     let earlier = vec![Earlier { password: Zeroizing::new("before".into()), until: 5 }];
     let notes = Zeroizing::new("line one\r\nline \"two\"\t✓".into());
-    Login { icon: None, id: Login::new_id().unwrap(), title: title.into(), username: "sam@example.com".into(), password: Zeroizing::new(password.into()), url: "https://example.com".into(), notes, changed: 9, earlier }
+    Login { icon: None, id: Login::new_id().unwrap(), title: title.into(), username: "sam@example.com".into(), password: Zeroizing::new(password.into()), url: "https://example.com".into(), notes, changed: 9, earlier, passkeys: Vec::new() }
 }
 
 fn passwords() -> Passwords {
@@ -186,9 +186,9 @@ fn damage_is_told_apart_from_a_wrong_password() {
     }
     // A later version's file is from this app, but can't be opened by it.
     let mut later = bytes.clone();
-    later[7] = 3;
+    later[7] = 4;
     assert!(is_vault(&later) && !is_old(&later));
-    assert_eq!(wrong(open(&later, "correct horse")), OpenError::Unreadable);
+    assert_eq!(wrong(open(&later, "correct horse")), OpenError::Newer);
 }
 
 /// A tampered file mustn't tie up the machine, whichever format it's in.
@@ -403,4 +403,57 @@ fn moving_in_again_after_being_interrupted() {
 fn sample_for_python() {
     let Some(path) = std::env::var_os("VAULT_SAMPLE") else { return };
     fs::write(path, saved().0).unwrap();
+}
+
+fn with_passkey() -> Passwords {
+    let mut all = passwords();
+    all.logins[1].passkeys.push(Passkey { id: "one".into(), site: "example.com".into(), key: Zeroizing::new("the private key".into()), alg: -7, made: 7, ..Default::default() });
+    all
+}
+
+#[test]
+fn a_store_with_passkeys_is_marked_and_without_them_it_is_as_before() {
+    let folder = folder("passkeys");
+    let (path, mut contents) = (file(&folder), contents());
+    let mut lock = Lock::new("correct horse").unwrap();
+    save(&folder, &mut contents, Some(&passwords()), &mut lock, 1_800_000_000).unwrap();
+    assert_eq!(fs::read(&path).unwrap()[..8], *b"VAULT\0\0\x02");
+    save(&folder, &mut contents, Some(&with_passkey()), &mut lock, 1_800_000_100).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[..8], *b"VAULT\0\0\x03");
+    assert!(is_vault(&bytes) && !is_broken(&bytes) && !is_newer(&bytes));
+    assert!(!bytes.windows(15).any(|part| part == b"the private key"));
+    // With the beginning of the other kind it isn't the same file.
+    let mut other = bytes.clone();
+    other[7] = 2;
+    assert!(open(&other, "correct horse").is_err());
+
+    // The codes alone, saved without the passwords, as when they're locked.
+    let (mut codes, mut alone) = open_codes(&bytes, lock.codes_key().clone()).unwrap();
+    codes.uses.clear();
+    save(&folder, &mut codes, None, &mut alone, 1_800_000_200).unwrap();
+    save(&folder, &mut codes, None, &mut alone, 1_800_000_300).unwrap();
+    let (again, open_again, mut lock) = open(&fs::read(&path).unwrap(), "correct horse").unwrap();
+    assert!(again.uses.is_empty() && open_again == with_passkey());
+
+    // In the bin they still count. Without any, older versions can read it again.
+    let mut bin = with_passkey();
+    let gone = bin.logins.remove(1);
+    bin.removed.push(gone);
+    save(&folder, &mut codes, Some(&bin), &mut lock, 1_800_000_400).unwrap();
+    assert_eq!(fs::read(&path).unwrap()[7], 3);
+    save(&folder, &mut codes, Some(&passwords()), &mut lock, 1_800_000_500).unwrap();
+    assert_eq!(fs::read(&path).unwrap()[7], 2);
+    save(&folder, &mut codes, None, &mut lock, 1_800_000_600).unwrap();
+    assert!(open(&fs::read(&path).unwrap(), "correct horse").unwrap().1 == passwords());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_file_from_a_later_version_is_not_called_damaged() {
+    let (mut bytes, lock) = saved();
+    bytes[7] = 4;
+    assert!(is_newer(&bytes) && is_vault(&bytes) && !is_broken(&bytes));
+    assert!(matches!(open(&bytes, "correct horse"), Err(OpenError::Newer)));
+    assert!(matches!(open_codes(&bytes, lock.codes_key().clone()), Err(OpenError::Newer)));
 }

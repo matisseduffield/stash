@@ -1,5 +1,10 @@
 # What's new in Stash for Android
 
+## 0.5.0 · 2 January 2027
+Ready for passkeys, which come in a later version
+- Passkeys saved by a later Stash are kept, also between your phone and your PC
+- A file from a newer Stash isn't called damaged anymore. It asks you to update
+
 ## 0.4.0 · 31 December 2026
 A backup every day
 - A locked copy goes to your own Google Drive or a folder you choose, also while Stash is closed

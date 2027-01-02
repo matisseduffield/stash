@@ -2,6 +2,12 @@
 
 For Windows. Stash for Android has [its own list](android/CHANGELOG.md).
 
+## 1.11.0 · 2 January 2027
+Ready for passkeys, which come in a later version
+- Passkeys saved by a later Stash are kept, also between your PC and your phone
+- A file from a newer Stash isn't called damaged anymore. It asks you to update
+- Bug fixes and improvements
+
 ## 1.10.0 · 2 January 2027
 Pull the popup bigger
 - Drag any edge of the popup to make it bigger. Two clicks on the edge bring it back

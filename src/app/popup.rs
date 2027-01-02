@@ -443,6 +443,10 @@ impl App {
             painter.rect_filled(sheet, CornerRadius::same(ROUND), CARD);
             blurs.push(Blur { rect: sheet, soft: Vec2::splat(18.0), colour: CARD, strength: 1.0 });
         }
+        if under_glass {
+            // What's in them ends behind the glass, or the tops of words come out under it.
+            painter.shrink_clip_rect(drawn.with_max_y(drawn.max.y - SIDE - BAR / 2.0));
+        }
         let mut soonest = Duration::MAX;
         let mut lit_before = 0.0;
         for (at, row) in shown.iter().enumerate() {

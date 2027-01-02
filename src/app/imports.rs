@@ -764,6 +764,7 @@ impl App {
                 notes: login.notes.clone(),
                 changed: login.changed,
                 earlier: Vec::new(),
+                passkeys: Vec::new(),
             });
             if login.id.is_empty() || taken.contains(&login.id) {
                 match Login::new_id() {
@@ -794,6 +795,10 @@ impl App {
             let at = self.logins().iter().position(|l| Some(&l.id) == place.as_ref())?;
             login.icon.is_some().then(|| (at, login.icon.clone()))
         }).collect();
+        let passkeys: Vec<(usize, Vec<logins::Passkey>)> = places.iter().zip(&review.haul.whole).filter_map(|(place, login)| {
+            let at = self.logins().iter().position(|l| Some(&l.id) == place.as_ref())?;
+            (!login.passkeys.is_empty()).then(|| (at, login.passkeys.clone()))
+        }).collect();
         let saved = self.edit(|contents, mut open| {
             for code in codes {
                 put(&mut contents.accounts, code);
@@ -813,6 +818,10 @@ impl App {
                 for (at, icon) in icons {
                     let login = &mut open.logins[at];
                     login.icon = login.icon.take().or(icon);
+                }
+                for (at, theirs) in passkeys {
+                    let login = &mut open.logins[at];
+                    login.passkeys = logins::join_passkeys(&login.passkeys, &theirs);
                 }
                 open.logins.extend(new);
             }

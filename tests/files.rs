@@ -342,9 +342,11 @@ fn a_file_that_no_password_opens() {
     Store::new(&folder, "a password").save(3, NOW).unwrap();
     let good = fs::read(file(&folder)).unwrap();
     assert!(!is_broken(&good) && !is_broken(include_bytes!("data/from-sixer.vault")));
-    for bad in [&b""[..], &vec![0; good.len()], b"hello", &good[..30], &good[..100], &[&b"VAULT\0\0\x07"[..], &good[8..]].concat()] {
+    for bad in [&b""[..], &vec![0; good.len()], b"hello", &good[..30], &good[..100], &[&b"VAULT\0\0\x01"[..], &good[8..]].concat()] {
         assert!(is_broken(bad), "{} bytes", bad.len());
     }
+    // A later version's isn't damaged.
+    assert!(!is_broken(&[&b"VAULT\0\0\x07"[..], &good[8..]].concat()));
     fs::remove_dir_all(folder).unwrap();
 }
 
